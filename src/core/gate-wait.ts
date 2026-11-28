@@ -16,6 +16,8 @@ export const GATE_START_GRACE_MS = 15_000;
 /** The gate removes its work dir just before it writes the result file. */
 const RESULT_GRACE_MS = 10_000;
 const TAIL_LINES = 20;
+// eslint-disable-next-line no-control-regex
+const ANSI = /\u001b\[[0-?]*[ -/]*[@-~]|\u001b\][^\u0007]*\u0007/g;
 
 export interface GateMarker {
   pid: number;
@@ -77,7 +79,8 @@ function tailOf(file: string | undefined): string[] {
     try {
       const size = fs.fstatSync(fd).size, length = Math.min(size, 64 * 1024), buf = Buffer.alloc(length);
       fs.readSync(fd, buf, 0, length, size - length);
-      return buf.toString('utf8').split('\n').filter((l, i, all) => l !== '' || i < all.length - 1).slice(-TAIL_LINES);
+      // The test reporter's machine lines (GATE_EVENT {...}) and terminal control sequences say nothing to a reader.
+      return buf.toString('utf8').replace(ANSI, '').split('\n').filter((l) => l.trim() !== '' && !l.startsWith('GATE_EVENT ')).slice(-TAIL_LINES);
     } finally { fs.closeSync(fd); }
   } catch { return []; }
 }

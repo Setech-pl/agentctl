@@ -18,7 +18,7 @@ function gate(name: string, pid = 4242, tier = 'quick') {
   const dir = path.join(cache, 'gate-results', SHA);
   fs.mkdirSync(dir, { recursive: true });
   const log = path.join(dir, `${tier}-${runId}-5-tests-current.log`);
-  fs.writeFileSync(log, Array.from({ length: 30 }, (_, i) => `line ${i + 1}`).join('\n') + '\n');
+  fs.writeFileSync(log, Array.from({ length: 30 }, (_, i) => `line ${i + 1}\nGATE_EVENT {"type":"test:pass"}\n\u001b[?25h`).join('\n') + '\n');
   const marker: GateMarker = { pid, tier, sha: SHA, runId, started: '2026-11-28T21:00:00.000Z', result: path.join(dir, `${tier}-${runId}.json`), step: 'tests-current', log };
   writeGateMarker(path.join(cache, `gate-work-${pid}`), marker);
   const finish = (status: 'PASS' | 'FAIL') => fs.writeFileSync(marker.result, JSON.stringify({ status, counts: { pass: 10, fail: status === 'PASS' ? 0 : 1, skip: 0 }, durationMs: 1234, ...(status === 'FAIL' ? { error: 'Error: Tests failed on current' } : {}) }));
@@ -41,6 +41,8 @@ describe('gate wait', () => {
     assert.match(text, /gate quick PASS sha=aaaaaaaaaaaa pass=10 fail=0 skip=0 duration=1234ms/);
     assert.match(text, /line 30\n---\nexit code: 0$/);
     assert.doesNotMatch(text, /line 10\n/);
+    assert.doesNotMatch(text, /GATE_EVENT|\u001b/, 'reporter lines and control sequences are left out');
+    assert.match(text, /line 11\nline 12\n/);
     assert.equal(polls, 3);
   });
 
