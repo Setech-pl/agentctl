@@ -6,7 +6,7 @@ import { validateLink, missingLinkTargets, fillTaskLinkTargets, staleProjectLink
 import { validateLaunch, ANTHROPIC_SECRET_ENV } from './safety.ts';
 import { provider, isActive, activeProviders } from './providers/registry.ts';
 import { PROVIDER_IDS } from './providers/types.ts';
-import { classNames, matrixClass, explicitOnlyModel } from './matrix.ts';
+import { classNames, matrixClass, explicitOnlyModel, dispatchMatrix, enforceOrder, inferClass, ENFORCE_MATRIX_DEFAULT } from './matrix.ts';
 import { normalizeDependencyVerdict, VERDICTS } from './outputs.ts';
 import { resolveSpecWall } from './wall-config.ts';
 import type { OutputVerdict } from './outputs.ts';
@@ -128,6 +128,14 @@ export interface ResolvedSpec {
   switchedBy?: 'flag' | 'limit';
   /** The task class (data/model-matrix.yaml) the model/effort came from. */
   class?: string;
+  /** The class the model matrix judged the order by: `class:` or, without it, the class inferred from the task name. */
+  modelClass?: string;
+  /** `modelClass` came from the task name (shown in the preview). */
+  classInferred?: boolean;
+  /** The order was outside the matrix of an enforcing provider and was rewritten: "model/effort" before and after. */
+  matrixRewrite?: { from: string; to: string };
+  /** `model_pin: true` kept an order that is outside the matrix. */
+  matrixPinned?: boolean;
   peakOk?: boolean;
   /** Non-fatal diagnostics shown in the preview (a class overridden by an explicit model/effort, a same-provider reviewer, …). */
   warnings?: string[];
@@ -220,7 +228,7 @@ export interface ResolveContext {
 /** Task IDs whose window name is one agentctl uses for itself (`watch`, `board`, `manager`). */
 export const RESERVED_TASK_IDS = ['WATCH', 'BOARD', 'MANAGER'];
 
-export const SPEC_KEYS = ['task', 'agent', 'class', 'model', 'effort', 'repos', 'links', 'setup', 'env', 'review_of', 'review', 'merge_base_check', 'report', 'pin', 'remote_control', 'weight', 'priority', 'after', 'after_verdict', 'touches', 'cohort', 'owner', 'wall', 'read_only', 'host', 'integration', 'keep_cache', 'peak_ok', 'base_task', 'reuse_worktree', 'artifacts', 'results', 'start_after', 'at', 'on_pass'];
+export const SPEC_KEYS = ['task', 'agent', 'class', 'model', 'effort', 'repos', 'links', 'setup', 'env', 'review_of', 'review', 'merge_base_check', 'report', 'pin', 'remote_control', 'weight', 'priority', 'after', 'after_verdict', 'touches', 'cohort', 'owner', 'wall', 'read_only', 'host', 'integration', 'keep_cache', 'peak_ok', 'base_task', 'reuse_worktree', 'artifacts', 'results', 'start_after', 'at', 'on_pass', 'model_pin'];
 export const REPO_KEYS = ['path', 'worktree', 'base', 'base_task', 'branch', 'setup'];
 
 function label(raw: RawSpec): string {
@@ -291,6 +299,7 @@ export function resolveSpec(raw: RawSpec, ctx: ResolveContext): ResolvedSpec {
   if (h.keep_cache !== undefined && typeof h.keep_cache !== 'boolean') p.add('keep_cache must be boolean');
   if (h.integration !== undefined && typeof h.integration !== 'boolean') p.add('integration must be boolean');
   if (h.read_only !== undefined && typeof h.read_only !== 'boolean') p.add('read_only must be boolean');
+  if (h.model_pin !== undefined && typeof h.model_pin !== 'boolean') p.add('model_pin must be boolean');
   const specAgent = (typeof h.agent === 'string' && (AGENT_NAMES as readonly string[]).includes(h.agent) ? h.agent as AgentName : parseEnumValue(h.agent, activeProviders(config), 'agent', p));
   const specEffort = parseEnumValue(h.effort, EFFORTS, 'effort', p);
   let specClass: string | undefined;
@@ -454,7 +463,8 @@ export function resolveSpec(raw: RawSpec, ctx: ResolveContext): ResolvedSpec {
     p.add(`missing "agent" (one of ${activeProviders(config).join(', ')}); or set defaults.agent in .agentctl.yaml or ${config.path}`);
   }
   // class: the model/effort come from the matrix (data/model-matrix.yaml); an explicit model/effort wins but warns.
-  const matrixEntry = specClass ? matrixClass(specClass) : undefined;
+  const dispatch = dispatchMatrix(config.modelMatrix);
+  const matrixEntry = specClass ? matrixClass(specClass, dispatch) : undefined;
   const classCell = agent && matrixEntry ? matrixEntry.cells[agent] : undefined;
   if (matrixEntry && agent && !classCell) {
     p.add(`class ${matrixEntry.name} has no ${agent} model (the matrix says none); use agent: ${PROVIDER_IDS.filter((id) => matrixEntry.cells[id]).join(' or ')} or another class`);
@@ -464,13 +474,20 @@ export function resolveSpec(raw: RawSpec, ctx: ResolveContext): ResolvedSpec {
     if (specModel && specModel !== classCell.model) classWarnings.push(`class ${matrixEntry.name} gives ${agent} ${classCell.model}/${classCell.effort}, but the spec sets model: ${specModel} — the explicit value wins`);
     if (specEffort && specEffort !== classCell.effort) classWarnings.push(`class ${matrixEntry.name} gives ${agent} ${classCell.model}/${classCell.effort}, but the spec sets effort: ${specEffort} — the explicit value wins`);
   }
-  const model = specModel ?? classCell?.model ?? project?.defaults.model ?? config.defaults.model ?? 'default';
+  const orderedModel = specModel ?? classCell?.model ?? project?.defaults.model ?? config.defaults.model ?? 'default';
   const orderedEffort = specEffort ?? classCell?.effort ?? project?.defaults.effort ?? config.defaults.effort ?? 'high';
-  const effortMapping = agent ? mapEffort({agent, model, effort: orderedEffort}) : {effort: orderedEffort};
+  // MODEL-MATRIX v1.7: an enforcing provider (codex by default) runs the class cell; `model_pin: true` keeps an order outside it.
+  const modelClass = specClass === 'perf' ? undefined : specClass ?? (reviewOf ? 'review' : task ? inferClass(task) : undefined);
+  const enforced = agent ? config.providersConfig?.[agent]?.enforceMatrix ?? ENFORCE_MATRIX_DEFAULT[agent] : false;
+  const decision = agent && modelClass ? enforceOrder({ agent, model: orderedModel, effort: orderedEffort, class: modelClass, inferred: !specClass, enforce: enforced, pin: h.model_pin === true, matrix: dispatch }) : undefined;
+  const model = decision?.model ?? orderedModel;
+  if (decision?.rewrittenFrom) { const kept = classWarnings.filter((w) => !w.endsWith('the explicit value wins')); classWarnings.length = 0; classWarnings.push(...kept); }
+  const enforcedEffort = decision?.effort ?? orderedEffort;
+  const effortMapping = agent ? mapEffort({agent, model, effort: enforcedEffort}) : {effort: enforcedEffort};
   const effort = effortMapping.effort;
   if (effortMapping.warning) classWarnings.push(effortMapping.warning);
   // Restricted models (k3.1-pro*, gpt-6-astra): an explicit `model:` or an explicit-only class, never a default.
-  if (agent && specModel === undefined && explicitOnlyModel(agent, model)) {
+  if (agent && (specModel === undefined || decision?.rewrittenFrom) && explicitOnlyModel(agent, model)) {
     const fromExplicitClass = matrixEntry?.explicit === true && classCell?.model === model;
     if (!fromExplicitClass) p.add(`${agent} ${model} runs only with an explicit model: in the spec, or from an explicit-only class (${classNames().filter((n) => matrixClass(n)?.explicit).join(', ')}); it came from ${matrixEntry ? `class ${matrixEntry.name}` : 'the configured defaults'}`);
   }
@@ -628,9 +645,14 @@ export function resolveSpec(raw: RawSpec, ctx: ResolveContext): ResolvedSpec {
     ...(h.peak_ok === true ? {peakOk: true} : {}),
     ...(h.keep_cache === true ? {keepCache: true} : {}),
     ...(h.integration === true ? {integration: true} : {}),
-    requested: { agent: agent as AgentName, model, effort: orderedEffort },
+    requested: { agent: agent as AgentName, model: orderedModel, effort: orderedEffort },
   };
   if (specClass) spec.class = specClass;
+  if (modelClass) spec.modelClass = modelClass;
+  // The inferred class decides something (and is shown) only where the provider enforces the matrix; it is recorded either way.
+  if (modelClass && !specClass && enforced) spec.classInferred = true;
+  if (decision?.rewrittenFrom) spec.matrixRewrite = { from: decision.rewrittenFrom, to: `${decision.model}/${decision.effort}` };
+  if (decision?.pinned) spec.matrixPinned = true;
   if (requestedHost === 'auto' && !ctx.placedHost) spec.placement = 'auto';
   if (perf) spec.perf = perf;
   if (typeof h.reuse_worktree === 'string') spec.reuseWorktree = h.reuse_worktree;

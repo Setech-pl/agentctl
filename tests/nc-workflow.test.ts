@@ -40,7 +40,7 @@ import { initialBoardState, applySnapshot, handleKey, promptText, runBoardEffect
 import type { BoardRow } from '../src/core/board.ts';
 const scratch = useScratch(), A = 'a'.repeat(40), B = 'b'.repeat(40);
 function fixture(name: string, yaml = '', respond?: (cmd: string, args: string[], opts: ExecOptions) => Partial<ExecResult> | undefined) {
-  const root = scratch.sub(name), config = makeConfig(root, `capacity: {snapshot: false, codex_refresh: false}\ncohort: {done_grace_s: 0}\nmcp: {allow: [new, queue, mark, hide, unhide, cohort_add, cohort_remove, cohort_note, adopt, notify_test, unblock, gc, archive]}\n${yaml}`);
+  const root = scratch.sub(name), config = makeConfig(root, `capacity: {snapshot: false, codex_refresh: false}\nproviders_config: {codex: {enforce_matrix: false}}\ncohort: {done_grace_s: 0}\nmcp: {allow: [new, queue, mark, hide, unhide, cohort_add, cohort_remove, cohort_note, adopt, notify_test, unblock, gc, archive]}\n${yaml}`);
   const tmux = new FakeTmux();
   const runner = new DiskRunner({ dryRun: false, startTime: Date.now(), respond: (cmd, args, opts) => {
     const custom = respond?.(cmd, args, opts); if (custom) return custom;

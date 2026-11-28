@@ -132,3 +132,82 @@ export function explicitOnlyModel(agent: ProviderId, model: string): boolean {
   if (agent === 'codex') return model === 'gpt-6-astra';
   return false;
 }
+
+// ---- MODEL-MATRIX v1.7: the dispatch matrix (owner decision 2026-11-28, moved forward from 0.29 item 6)
+
+/** A `model_matrix:` override in the global config: class -> provider -> {model, effort}. */
+export type MatrixOverrides = Record<string, Partial<Record<ProviderId, MatrixCell>>>;
+
+/**
+ * MODEL-MATRIX v1.7 for Codex: every class runs gpt-6.1-sol/medium, except hard and sim (gpt-6.2-sol/high), merge
+ * (gpt-6.2-sol/medium) and escalate (gpt-6-astra/high). The other providers keep the shipped class table. This overlay drives
+ * the spec key `class:` and the enforcement; the default equivalents table (`move`) keeps data/model-matrix.yaml, so a Codex
+ * gpt-6.1-sol/medium task still translates to Claude Sonnet, not to the report row.
+ */
+let v17: MatrixOverrides | undefined;
+/** Computed on first use: config.ts imports this module while it is itself being loaded. */
+export const matrixV17 = (): MatrixOverrides => (v17 ??= Object.fromEntries(classNames().map((name) => [name, {
+  codex: name === 'hard' || name === 'sim' ? { model: 'gpt-6.2-sol', effort: 'high' }
+    : name === 'merge' ? { model: 'gpt-6.2-sol', effort: 'medium' }
+      : name === 'escalate' ? { model: 'gpt-6-astra', effort: 'high' }
+        : { model: 'gpt-6.1-sol', effort: 'medium' },
+}])) as MatrixOverrides);
+
+/** The shipped matrix with the v1.7 overlay and then the user's `model_matrix:` cells. */
+export function dispatchMatrix(overrides: MatrixOverrides = {}, base: MatrixClass[] = modelMatrix()): MatrixClass[] {
+  return base.map((cls) => ({ ...cls, cells: { ...cls.cells, ...(matrixV17()[cls.name] ?? {}), ...(overrides[cls.name] ?? {}) } }));
+}
+
+/** Providers whose specs are rewritten to the matrix by default (`providers_config.<p>.enforce_matrix`). */
+export const ENFORCE_MATRIX_DEFAULT: Readonly<Record<ProviderId, boolean>> = { claude: false, codex: true, kimi: false, glm: false };
+
+/**
+ * The class a spec without `class:` gets from its task name (a spec with `review_of` is a review): -REVIEW → review, -FIX-n / -HOTFIX → bugfix, MERGE-TRAIN /
+ * INTEGRATION / -MERGE → merge, PERF / -GATE → gate, -REPORT → report, -SMOKE → smoke, -SIM → sim, -DESIGN → design; else feature.
+ */
+export function inferClass(task: string): string {
+  const t = task.toUpperCase();
+  const word = (w: string) => new RegExp(`(?:^|[-_])${w}(?:$|[-_\\d])`).test(t);
+  if (word('REVIEW') || word('REV')) return 'review';
+  if (word('FIX') || word('HOTFIX') || word('BUGFIX')) return 'bugfix';
+  if (/MERGE-TRAIN|INTEGRATION/.test(t) || word('MERGE')) return 'merge';
+  if (/PERF/.test(t) || word('GATE')) return 'gate';
+  if (word('REPORT')) return 'report';
+  if (word('SMOKE')) return 'smoke';
+  if (word('SIM')) return 'sim';
+  if (word('DESIGN')) return 'design';
+  return 'feature';
+}
+
+export interface MatrixDecision {
+  /** The class the decision used, and whether it came from the task name. */
+  class: string;
+  inferred: boolean;
+  model: string;
+  effort: Effort;
+  /** Set when the order was outside the matrix and was rewritten: "gpt-6.1-sol/high". */
+  rewrittenFrom?: string;
+  /** The order stayed outside the matrix because the spec says `model_pin: true`. */
+  pinned?: boolean;
+}
+
+/**
+ * Enforce the matrix on one resolved order: when the provider enforces it and the spec does not pin its model, a model/effort
+ * that differs from the class cell becomes the cell. A class without a cell for the provider leaves the order as it is.
+ */
+export function enforceOrder(input: { agent: ProviderId; model: string; effort: Effort; class: string; inferred: boolean; enforce: boolean; pin: boolean; matrix: MatrixClass[] }): MatrixDecision {
+  const cell = matrixClass(input.class, input.matrix)?.cells[input.agent];
+  const base: MatrixDecision = { class: input.class, inferred: input.inferred, model: input.model, effort: input.effort };
+  if (!input.enforce || !cell || (cell.model === input.model && cell.effort === input.effort)) return base;
+  if (input.pin) return { ...base, pinned: true };
+  return { ...base, model: cell.model, effort: cell.effort, rewrittenFrom: `${input.model}/${input.effort}` };
+}
+
+/** Preview lines: the class (and where it came from) and the rewrite to the matrix. */
+export function matrixPreviewLines(spec: { agent: string; model: string; effort: string; class?: string | undefined; classInferred?: boolean | undefined; matrixRewrite?: { from: string; to: string } | undefined; matrixPinned?: boolean | undefined }): string[] {
+  const lines: string[] = [];
+  if (spec.class && spec.classInferred) lines.push(`  class:    ${spec.class} (inferred from the task name)`);
+  if (spec.matrixRewrite) lines.push(`  rewritten: ${spec.agent} ${spec.matrixRewrite.from} → ${spec.matrixRewrite.to} (matrix)`);
+  if (spec.matrixPinned) lines.push(`  model_pin: ${spec.agent} ${spec.model}/${spec.effort} kept outside the matrix (class ${spec.class})`);
+  return lines;
+}

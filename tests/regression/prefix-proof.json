@@ -1167,6 +1167,19 @@
       "LIMITS0255-SHARES: global changes recompute configured percentages and keep absolute overrides"
     ]
   },
+  "MATRIX0275-ENFORCE": {
+    "rev": "v0.27.4",
+    "outcome": "FAILS",
+    "failed": 5,
+    "passed": 0,
+    "failing": [
+      "MATRIX0275-ENFORCE: a codex feature spec with gpt-6.1-sol/high runs gpt-6.1-sol/medium; requested keeps the order",
+      "MATRIX0275-ENFORCE: hard and sim run gpt-6.2-sol/high, merge gpt-6.2-sol/medium, escalate gpt-6-astra/high",
+      "MATRIX0275-ENFORCE: a task name gives the class when the spec has none",
+      "MATRIX0275-ENFORCE: model_pin: true keeps the order outside the matrix",
+      "MATRIX0275-ENFORCE: config model_matrix overrides a cell and enforce_matrix switches a provider"
+    ]
+  },
   "MCP-WRITE-PREVIEW": {
     "rev": "v0.23.1",
     "outcome": "FAILS",

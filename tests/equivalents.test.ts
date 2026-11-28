@@ -235,7 +235,7 @@ describe('ordering a provider: --agent, limits, pin, review_of', () => {
     const [author] = resolve({ task: 'NC-20', agent: 'claude', model: 'claude-opus-5-5', effort: 'high' }, 'auth');
     fs.mkdirSync(path.dirname(taskFile(config, 'nc-20')), { recursive: true });
     fs.writeFileSync(taskFile(config, 'nc-20'), renderTaskMd(recordFromSpec(author!, config, 0), 'x'));
-    const reviewer = resolve({ task: 'NC-21', agent: 'codex', model: 'gpt-6.1-sol', effort: 'high', review_of: 'NC-20' }, 'rev');
+    const reviewer = resolve({ task: 'NC-21', agent: 'codex', model: 'gpt-6.1-sol', effort: 'high', review_of: 'NC-20', model_pin: 'true' }, 'rev');
     const { ctx } = makeContext(config);
     // as ordered: a different provider, fine
     await planBatch(ctx, reviewer, {});

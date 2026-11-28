@@ -47,6 +47,8 @@ Per-chat ceilings and floor-first admission are configured in `quotas:`. See the
 |---|---|---|---|---|
 | `providers` | global | `[claude, codex]` | Active providers in order; both claude and codex are required, without duplicates. |
 | `providers_config` | mapping | `{}` | g | Per-provider launch overrides: `providers_config.glm.command` and `providers_config.glm.env` (see [GLM](#glm-zai-glm-coding-plan)). |
+| `providers_config.<p>.enforce_matrix` | boolean | `true` for codex, `false` for the others | g | Rewrite a spec whose model/effort is outside the [model matrix](#model-matrix-enforcement) cell of its class to that cell (unless the spec says `model_pin: true`). |
+| `model_matrix` | mapping | MODEL-MATRIX v1.7 | g | Cells over the built-in dispatch matrix: `{<class>: {<provider>: {model, effort}}}` (see [Model matrix enforcement](#model-matrix-enforcement)). |
 | `providers_config.glm.command` | string | `claude-glm` | g | The executable that starts GLM tasks (one name or path, no arguments). |
 | `providers_config.glm.env` | mapping | `{CLAUDE_CODE_AUTO_MODE_SERVER: "0"}` | g | Environment of every GLM task, added to the built-in default; a key you set wins over the default. The Z.ai endpoint and token (`ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`) are refused: they come only from the wrapper. |
 | `start_failure` | mapping | `{keep_window: true}` | g | What a start that did not reach the agent's input leaves behind. |
@@ -335,6 +337,7 @@ The header of a spec file, between `---` lines, followed by the prompt. Several 
 | `task` | string | required | s | Task ID: uppercase letters, digits, `-`, `_`, starting with a letter, up to 40 characters (`NC-42`). The window is the lowercase ID. |
 | `agent` | `claude` or `codex` | `defaults.agent` | s | Agent that runs the task. Required unless a `defaults.agent` is set. |
 | `class` | one of the matrix classes | none | s | Task class from [data/model-matrix.yaml](../data/model-matrix.yaml) (`report`, `simple`, `gate`, `smoke`, `feature`, `bugfix`, `review`, `merge`, `hard`, `sim`, `visual`, `visual-compare`, `design`, `creative`, `escalate`): with `agent`, the model and effort come from the matrix, before configured defaults. An explicit `model`/`effort` wins, with a preview warning when it contradicts the matrix. An unknown class is an error listing the classes; a class whose cell is `none` refuses that agent. |
+| `model_pin` | boolean | `false` | s | `true`: keep `model`/`effort` even when they are outside the model matrix of an enforcing provider (see [Model matrix enforcement](#model-matrix-enforcement)). The preview says `model_pin: … kept outside the matrix`. |
 | `model` | string | `defaults.model`, else `default` | s | Model name passed to the agent. `default`: no model flag. |
 | `effort` | `low` `medium` `high` `xhigh` `max` | `defaults.effort`, else `high` | s | Effort level. Codex has no `max`. |
 | `repos` | list | required | s | At least one repository. The agent starts in the worktree of the first one. |
@@ -751,3 +754,29 @@ Usage accounting is separate (benchmark/statistics rows show `glm`). Z.ai docume
 | `providers_config.<p>.peak_policy` | `hold` | hold or short_only; applies to new starts. |
 | `providers_config.<p>.ready_timeout_s` | `agents.<p>.ready_timeout` (60) | Base seconds a start waits for the agent's input prompt. It scales with load1/cores (factor 1–3) up to 180 s; a larger value is kept. One more capture is taken after the deadline, and a queued start waits a second time in the same window before it fails. |
 | `peak_ok` | `false` | Spec flag permitting a short_only peak start. |
+
+## Model matrix enforcement
+
+Since 0.27.5 (owner decision of 28.11, MODEL-MATRIX v1.7) the `class:` of a spec resolves through the dispatch matrix: the class table of
+[data/model-matrix.yaml](../data/model-matrix.yaml) with the v1.7 Codex column on top, and then your `model_matrix:` cells. Codex: every class
+runs `gpt-6.1-sol/medium`, except `hard` and `sim` (`gpt-6.2-sol/high`), `merge` (`gpt-6.2-sol/medium`) and `escalate` (`gpt-6-astra/high`).
+Claude, Kimi and GLM keep the class table. The default equivalents table used by `move` and `--agent` stays the shipped class table.
+
+A provider with `providers_config.<p>.enforce_matrix: true` (default for codex only) runs the matrix cell when the spec's model/effort is
+outside it; `model_pin: true` keeps the order. A spec without `class:` gets one from its task name: `review_of` or `-REVIEW`/`-REV` → review,
+`-FIX`/`-HOTFIX` (`-FIX-2`) → bugfix, `MERGE-TRAIN`, `INTEGRATION` or `-MERGE` → merge, `PERF` or `-GATE` → gate, `-REPORT` → report,
+`-SMOKE` → smoke, `-SIM` → sim, `-DESIGN` → design, otherwise feature. The preview shows `class: feature (inferred from the task name)` and
+`rewritten: codex gpt-6.1-sol/high → gpt-6.1-sol/medium (matrix)`. TASK.md keeps the order as written (`requested`) and records `model_class`
+and `matrix_rewritten`; `log` shows both orders and `stats` counts `matrix_rewritten` per agent/model/effort group.
+
+```yaml
+model_matrix:            # optional: only the cells you want to change
+  feature:
+    codex: {model: gpt-6.1-sol, effort: medium}
+  hard:
+    codex: {model: gpt-6.2-sol, effort: high}
+providers_config:
+  codex: {enforce_matrix: true}    # default
+  claude: {enforce_matrix: false}  # default
+```
+

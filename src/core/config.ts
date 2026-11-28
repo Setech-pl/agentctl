@@ -25,6 +25,8 @@ import { parseHosts, parseLocalHost, parsePlacement, parsePerf } from './hosts.t
 import type { HostConfig, LocalHostConfig, PlacementConfig, PerfConfig } from './hosts.ts';
 
 import { PROVIDER_IDS, DEFAULT_PROVIDERS } from './providers/types.ts';
+import { classNames } from './matrix.ts';
+import type { MatrixOverrides } from './matrix.ts';
 import type { ProviderId } from './providers/types.ts';
 export const AGENT_NAMES = PROVIDER_IDS;
 export type AgentName = ProviderId;
@@ -144,6 +146,8 @@ export interface GlobalConfig extends Layer {
   /** What a start that did not reach the agent's input leaves behind (`start_failure.keep_window`, default true: the window stays for diagnosis). */
   startFailure?: { keepWindow: boolean };
   launch: { graceS: number };
+  /** `model_matrix:`: the user's cells over MODEL-MATRIX v1.7 (class -> provider -> {model, effort}); absent: no overrides. */
+  modelMatrix?: MatrixOverrides;
   warnings?: string[];
   /** Absolute path of the directory that holds per-task cache folders: only the reports the agents write. */
   cache: string;
@@ -416,7 +420,7 @@ export const DEFAULT_AGENT_SETTINGS = Object.fromEntries(DEFAULT_PROVIDERS.map(i
 
 /** The keys accepted in every layer: the global config, `.agentctl.yaml` and (with a few of its own) a spec. docs/configuration.md describes each one. */
 export const LAYER_KEYS = ['worktree_root', 'worktrees', 'links', 'env', 'report', 'setup', 'close', 'defaults', 'guide', 'review'];
-export const GLOBAL_KEYS = [...LAYER_KEYS, 'overload', 'limited', 'cache', 'state_dir', 'session', 'ui', 'tmux', 'limits', 'agents', 'equivalents', 'mirror_dir', 'watch', 'notify', 'board', 'mcp', 'queue', 'collisions', 'cancel', 'usage', 'away', 'manager', 'capacity', 'disk', 'git', 'gc', 'cohort', 'delivery_confirm_s', 'preview', 'providers', 'providers_config', 'start_failure', 'start_lock_stale_s', 'launch', 'wall', 'hosts', 'placement', 'perf', 'quotas'];
+export const GLOBAL_KEYS = [...LAYER_KEYS, 'overload', 'limited', 'cache', 'state_dir', 'session', 'ui', 'tmux', 'limits', 'agents', 'equivalents', 'mirror_dir', 'watch', 'notify', 'board', 'mcp', 'queue', 'collisions', 'cancel', 'usage', 'away', 'manager', 'capacity', 'disk', 'git', 'gc', 'cohort', 'delivery_confirm_s', 'preview', 'providers', 'providers_config', 'start_failure', 'start_lock_stale_s', 'launch', 'wall', 'hosts', 'placement', 'perf', 'quotas', 'model_matrix'];
 export const LIMITS_KEYS = [...AGENT_NAMES, 'count_external', 'count_report_ready', 'heavy', 'change_policy', 'profiles', 'schedule', 'active_profile', 'timed_overrides'];
 export const DEFAULTS_KEYS = ['agent', 'model', 'effort', 'remote_control'];
 export const LINK_KEYS = ['from', 'to'];
@@ -619,6 +623,27 @@ function parseLayer(obj: Record<string, unknown>, where: string, p: Problems): L
   }
   if (obj.review !== undefined) layer.review = parseReview(obj.review, `${where}.review`, p);
   return layer;
+}
+
+/** `model_matrix: {<class>: {<provider>: {model, effort}}}`: cells over MODEL-MATRIX v1.7 for known classes and providers. */
+export function parseMatrixOverrides(value: unknown, p: Problems, where = 'config.model_matrix'): MatrixOverrides | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!isObject(value)) { p.add(`${where} must be a mapping {<class>: {<provider>: {model, effort}}}`); return undefined; }
+  const out: MatrixOverrides = {};
+  for (const [cls, cells] of Object.entries(value)) {
+    if (!classNames().includes(cls)) { p.add(`${where}.${cls}: unknown class (one of ${classNames().join(', ')})`); continue; }
+    if (!isObject(cells)) { p.add(`${where}.${cls} must be a mapping of provider -> {model, effort}`); continue; }
+    for (const [provider, cell] of Object.entries(cells)) {
+      const at = `${where}.${cls}.${provider}`;
+      if (!(PROVIDER_IDS as readonly string[]).includes(provider)) { p.add(`${at}: unknown provider (one of ${PROVIDER_IDS.join(', ')})`); continue; }
+      if (!isObject(cell)) { p.add(`${at} must be {model: <id>, effort: <${EFFORTS.join('|')}>}`); continue; }
+      checkKeys(cell, ['model', 'effort'], at, p);
+      if (typeof cell.model !== 'string' || cell.model.trim() === '') { p.add(`${at}.model must be a non-empty string`); continue; }
+      if (!(EFFORTS as readonly unknown[]).includes(cell.effort)) { p.add(`${at}.effort must be one of ${EFFORTS.join(', ')}`); continue; }
+      (out[cls] ??= {})[provider as ProviderId] = { model: cell.model.trim(), effort: cell.effort as Effort };
+    }
+  }
+  return out;
 }
 
 function parseAgentSettings(name: AgentName, v: unknown, where: string, p: Problems): AgentSettings {
@@ -1181,8 +1206,12 @@ export function loadGlobalConfig(dir: string = configDir(), now = Date.now(), te
         const value = raw.providers_config[agent], where = `config.providers_config.${agent}`;
         if (value === undefined) continue;
         if (!isObject(value)) {p.add(`${where} must be a mapping`); continue;}
-        checkKeys(value, agent === 'glm' ? ['command', 'env', 'peak', 'peak_policy', 'ready_timeout_s'] : ['peak', 'peak_policy', 'ready_timeout_s'], where, p);
+        checkKeys(value, agent === 'glm' ? ['command', 'env', 'peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix'] : ['peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix'], where, p);
         const settings: ProviderSettings = {};
+        if (value.enforce_matrix !== undefined) {
+          if (typeof value.enforce_matrix === 'boolean') settings.enforceMatrix = value.enforce_matrix;
+          else p.add(`${where}.enforce_matrix must be true or false`);
+        }
         if (value.ready_timeout_s !== undefined) {
           if (typeof value.ready_timeout_s === 'number' && Number.isFinite(value.ready_timeout_s) && value.ready_timeout_s > 0) settings.readyTimeoutS = value.ready_timeout_s;
           else p.add(`${where}.ready_timeout_s must be a positive number of seconds`);
@@ -1217,6 +1246,7 @@ export function loadGlobalConfig(dir: string = configDir(), now = Date.now(), te
       }
     }
   }
+  const modelMatrix = parseMatrixOverrides(raw.model_matrix, p);
   let startFailure: GlobalConfig['startFailure'];
   if (raw.start_failure !== undefined && raw.start_failure !== null) {
     if (!isObject(raw.start_failure)) p.add('config.start_failure must be a mapping like {keep_window: true}');
@@ -1469,7 +1499,7 @@ export function loadGlobalConfig(dir: string = configDir(), now = Date.now(), te
     const configuredUsage = usageMap[`${id}_dir`] !== undefined || ['warn', 'critical', 'queue_hold'].some(k => { const values = usageMap[k]; return isObject(values) && values[id] !== undefined; });
     if (agentMap[id] !== undefined || (isObject(raw.limits) && raw.limits[id] !== undefined) || configuredUsage) warnings.push(`${id} is not in providers; its agent/limit/usage settings are inactive`);
   }
-  const config: GlobalConfig = { ...layer, providers, launch, ...(providersConfig ? { providersConfig } : {}), ...(startFailure ? { startFailure } : {}), cache: resolvePath(cache), stateDir: resolvePath(stateDir), session, ...(ui ? { ui } : {}), ...(tmux ? { tmux } : {}), deliveryConfirmS: deliveryConfirmS as number, limits, limitSettings, limitRuntime: { timed: {} }, ...(quotas ? { quotas } : {}), countExternal, countReportReady, preview, agents, equivalents, watch, notify, away, manager, board, mcp, queue, reportSettleS, cleanWorktreeCache, cohort, overload, limited, collisions, cancel, usage, guideLang, capacity, disk, git, gc, startLockStaleS, setupTimeoutS, wall, hosts, ...(localHost ? { localHost } : {}), placement, perf, path: file, loaded: exists };
+  const config: GlobalConfig = { ...layer, providers, launch, ...(modelMatrix ? { modelMatrix } : {}), ...(providersConfig ? { providersConfig } : {}), ...(startFailure ? { startFailure } : {}), cache: resolvePath(cache), stateDir: resolvePath(stateDir), session, ...(ui ? { ui } : {}), ...(tmux ? { tmux } : {}), deliveryConfirmS: deliveryConfirmS as number, limits, limitSettings, limitRuntime: { timed: {} }, ...(quotas ? { quotas } : {}), countExternal, countReportReady, preview, agents, equivalents, watch, notify, away, manager, board, mcp, queue, reportSettleS, cleanWorktreeCache, cohort, overload, limited, collisions, cancel, usage, guideLang, capacity, disk, git, gc, startLockStaleS, setupTimeoutS, wall, hosts, ...(localHost ? { localHost } : {}), placement, perf, path: file, loaded: exists };
   if (mirror) config.mirrorDir = resolvePath(mirror);
   if (warnings.length) config.warnings = warnings;
   return effectiveLimitConfig(config, now);

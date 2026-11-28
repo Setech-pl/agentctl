@@ -103,6 +103,10 @@ export interface TaskRecord {
   requested: Order;
   observed?: { model: string; effort: string; cliVersion: string };
   observedWarning?: string;
+  /** The class the model matrix judged the order by (`class:` or inferred from the task name). */
+  modelClass?: string;
+  /** The order (requested) was outside the matrix and the matrix cell runs instead. */
+  matrixRewritten?: boolean;
   switchedBy?: 'flag' | 'limit';
   /** ISO timestamp of the last `pull --ready` that took the report. */
   pulled?: string;
@@ -172,6 +176,8 @@ export function recordFromSpec(spec: ResolvedSpec, config: GlobalConfig, started
   };
   Object.assign(record, attemptFields(record, startedMs));
   if (spec.switchedBy) record.switchedBy = spec.switchedBy;
+  if (spec.modelClass) record.modelClass = spec.modelClass;
+  if (spec.matrixRewrite) record.matrixRewritten = true;
   if (spec.reviewOf) record.reviewOf = spec.reviewOf;
   if (spec.review) record.review = spec.review;
   if (spec.reviewMode) record.reviewMode = spec.reviewMode;
@@ -203,6 +209,8 @@ export function renderTaskMd(record: TaskRecord, prompt: string): string {
     requested: record.requested,
     ...(record.observed ? { observed: record.observed } : {}),
     ...(record.observedWarning ? { observed_warning: record.observedWarning } : {}),
+    ...(record.modelClass ? { model_class: record.modelClass } : {}),
+    ...(record.matrixRewritten ? { matrix_rewritten: true } : {}),
     repos: record.repos,
     links: record.links,
     env: record.env,
@@ -377,6 +385,8 @@ function parseTaskRecordUncached(text: string): TaskRecord | undefined {
   };
   if (isObject(data.observed) && typeof data.observed.model === 'string' && typeof data.observed.effort === 'string' && typeof data.observed.cliVersion === 'string') record.observed = data.observed as TaskRecord['observed'];
   if (typeof data.observed_warning === 'string') record.observedWarning = data.observed_warning;
+  if (typeof data.model_class === 'string') record.modelClass = data.model_class;
+  if (data.matrix_rewritten === true) record.matrixRewritten = true;
   for (const [key, field] of [['delivery_output_baseline', 'deliveryOutputBaseline'], ['delivery_id', 'deliveryId'], ['delivery_started_at', 'deliveryStartedAt'], ['delivery_report_baseline', 'deliveryReportBaseline'], ['report_message_warning', 'reportMessageWarning'], ['report_confirmed', 'reportConfirmed'], ['pending_prompt', 'pendingPrompt'], ['prompt_sent_at', 'promptSentAt'], ['prompt_error', 'promptError'], ['delivery_field', 'deliveryField'], ['delivery_source', 'deliverySource'], ['delivery_enter_at', 'deliveryEnterAt']] as const) if (typeof data[key] === 'string') record[field] = data[key];
   if (['delivered', 'queued-in-agent', 'queued-in-agent-confirmed', 'not-delivered-in-field', 'stale'].includes(String(data.delivery_result))) record.deliveryResult = data.delivery_result as TaskRecord['deliveryResult'];
   for (const [key, field] of [['delivery_enters', 'deliveryEnters'], ['delivery_echo_baseline', 'deliveryEchoBaseline']] as const) if (typeof data[key] === 'number') record[field] = data[key];

@@ -52,6 +52,8 @@ Typy/domysły sprawdzono z [config.ts](../../src/core/config.ts), [spec.ts](../.
 | `providers_config` | mapping · `{}` · g | Nadpisania startu GLM. |
 | `providers_config.glm.command` | string · `claude-glm` · g | Jedna nazwa/ścieżka wrappera bez argumentów. |
 | `providers_config.glm.env` | mapping · `{CLAUDE_CODE_AUTO_MODE_SERVER: "0"}` · g | Środowisko GLM: domyślnie CLAUDE_CODE_AUTO_MODE_SERVER=0; endpoint/token odrzucone, agents/spec env wygrywa. |
+| `providers_config.<p>.enforce_matrix` | boolean · `true` dla codex, inaczej `false` · g | Spec spoza komórki macierzy dla swojej klasy (jawnej lub wywnioskowanej z nazwy zadania) dostaje model/effort z macierzy; podgląd pokazuje `rewritten: X → Y (matrix)`. |
+| `model_matrix` | mapping · MODEL-MATRIX v1.7 · g | `{<klasa>: {<dostawca>: {model, effort}}}` nad macierzą. v1.7 Codex: `gpt-6.1-sol/medium`; hard/sim `gpt-6.2-sol/high`; merge `gpt-6.2-sol/medium`; escalate `gpt-6-astra/high`. Klasa bez `class:`: z nazwy (-REVIEW → review, -FIX-n → bugfix, MERGE-TRAIN/INTEGRATION → merge, PERF → gate…) albo feature. |
 | `start_failure` | mapping · `{keep_window: true}` · g | Zachowanie po nieudanym starcie. |
 | `start_failure.keep_window` | boolean · `true` · g | Zachowaj okno diagnostyczne; zapis ekranu powstaje też przy false. Dialog człowieka nigdy nie jest zamykany. |
 | `launch` | mapping · `{grace_s: 120}` · g | Automatyczne wznowienie zakończonego okna agenta. |
@@ -81,6 +83,7 @@ Typy/domysły sprawdzono z [config.ts](../../src/core/config.ts), [spec.ts](../.
 | `task` | string · required · s | ID: litera, wielkie litery/cyfry/-/_, do 40; okno małe litery. |
 | `agent` | active claude/codex/kimi/glm · `defaults.agent` · s | Aktywny dostawca. |
 | `class` | one of the matrix classes · none · s | Klasa macierzy model/effort; jawne pola wygrywają, none odmawia. |
+| `model_pin` | boolean · `false` · s | Zachowaj `model`/`effort` spoza macierzy modeli dostawcy, który ją egzekwuje (domyślnie codex). |
 | `model` | string · `defaults.model`, else `default` · s | Alias; default pomija flagę. |
 | `effort` | `low` `medium` `high` `xhigh` `max` · `defaults.effort`, else `high` · s | Poziom adaptera: Codex bez max, Kimi low/high/max. |
 | `repos` | list · required · s | Niepusta lista; agent startuje w pierwszym worktree. |

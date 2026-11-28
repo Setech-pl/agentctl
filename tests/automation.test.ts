@@ -74,6 +74,7 @@ class Machine {
 }
 
 function specFor(config: Config, task: string, extra = '', agent = 'claude', model = 'opus'): ResolvedSpec {
+  if (agent === 'codex' && !extra.includes('model_pin')) extra = `model_pin: true\n${extra}`; // the fixture's codex model is not a matrix cell
   const dir = path.dirname(config.cache);
   const text = `---\ntask: ${task}\nagent: ${agent}\nmodel: ${model}\neffort: high\nreport: ${config.cache}/${task}.md\n${extra}repos:\n  - {path: ${dir}/app, worktree: ${dir}/app-${task}, branch: ${task.toLowerCase()}}\n---\nDo ${task}.\n`;
   return resolveSpec(splitSpecs(text)[0]!, { config, loadProject: () => undefined });

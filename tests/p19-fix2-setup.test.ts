@@ -123,7 +123,7 @@ describe('P19 FIX2: accepted starts retain their complete scope', () => {
     const e = environment('later-review', 'sleep 0.3'); await e.tick();
     const author = e.spec('AUTHOR-2'); await e.call('new', { spec: author }); await e.call('new', { spec: author, confirm: true });
     await e.tick(false);
-    const spec = e.spec('REVIEW-2').replace('agent: claude', 'agent: codex\nreview_of: AUTHOR-2');
+    const spec = e.spec('REVIEW-2').replace('agent: claude', 'agent: codex\nmodel_pin: true\nreview_of: AUTHOR-2');
     const preview = await e.call('new', { spec }); assert.ok(!preview.isError, preview.text);
     assert.match(text(await e.call('new', { spec, confirm: true })), /^Registered:/);
     await e.tick(false);

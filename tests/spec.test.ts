@@ -89,7 +89,8 @@ describe('resolveSpec', () => {
   });
 
   it('defaults model/effort and derives worktree and report', () => {
-    const [spec] = resolve('---\ntask: AB-7\nagent: codex\nrepos:\n  - path: ~/code/app\n---\nHi\n');
+    // claude does not enforce the model matrix by default, so the configured defaults apply as written.
+    const [spec] = resolve('---\ntask: AB-7\nagent: claude\nrepos:\n  - path: ~/code/app\n---\nHi\n');
     assert.ok(spec);
     assert.equal(spec.model, 'default');
     assert.equal(spec.effort, 'high');

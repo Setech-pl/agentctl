@@ -1,3 +1,4 @@
+import { matrixPreviewLines } from './matrix.ts';
 import { HostUnreachable } from './host-runner.ts';
 import { choosePlacement } from './placement.ts';
 import { perfExpired, perfScheduleHold } from './perf-queue.ts';
@@ -330,6 +331,7 @@ export function describeQueueAdd(ctx: Context, specs: ResolvedSpec[], entries: Q
     const full = overProviderLimit(limit, used);
     lines.push(`${spec.task}  ${spec.agent}/${spec.model}/${spec.effort}  priority ${spec.priority}${spec.switchedBy ? ` (ordered ${spec.requested.agent} ${spec.requested.model}/${spec.requested.effort})` : ''}`);
     if (spec.owner) lines.push(`  owner:    ${spec.owner}`);
+    lines.push(...matrixPreviewLines({ ...spec, class: spec.modelClass }));
     lines.push(`  repos:    ${spec.repos.map((r) => r.path).join(', ')}`);
     const volumes = spec.host ? [`[${spec.host}] ${config.hosts[spec.host]?.workDir ?? 'work_dir'}`] : [...new Set(spec.repos.map(worktreeVolumeLabel))];
     if (volumes.length) lines.push(`  worktree volumes: ${volumes.join(', ')}`);

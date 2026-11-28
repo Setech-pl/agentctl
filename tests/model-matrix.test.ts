@@ -71,9 +71,11 @@ it('D4: gate resolves across providers and its mapping is present in default equ
   const { makeConfig } = await import('./helpers.ts');
   const config = makeConfig(scratch.sub('gate-class'), 'providers: [claude, codex, kimi, glm]');
   const expected = {claude: 'claude-sonnet-5-5/medium', codex: 'gpt-6-luna/medium', kimi: 'k3-256k/low', glm: 'glm-5.3-flash/medium'};
+  // MODEL-MATRIX v1.7 dispatches codex gate tasks to gpt-6.1-sol/medium; the shipped table (equivalents) keeps its gate row.
+  const dispatched = {...expected, codex: 'gpt-6.1-sol/medium'};
   for (const agent of PROVIDER_IDS) {
     const spec = resolveSpec(splitSpecs(`---\ntask: GATE\nagent: ${agent}\nclass: gate\nrepos: [{path: /fixture/repo, worktree: /fixture/wt}]\n---\nRun gates.`)[0]!, {config});
-    assert.equal(`${spec.model}/${spec.effort}`, expected[agent]);
+    assert.equal(`${spec.model}/${spec.effort}`, dispatched[agent]);
   }
   assert.ok(deriveEquivalentRows().some(row => PROVIDER_IDS.every(id => row[id] === expected[id])));
 });
