@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| MATRIX0276-V18 | The Codex column of MODEL-MATRIX v1.7 dispatched hard and sim to gpt-6.2-sol/high and merge to gpt-6.2-sol/medium, a model line the owner banned on 28.11. | `tests/matrix0276.test.ts` (`^MATRIX0276-V18:`) | 0.27.6 | fails on v0.27.5 (3 failing of 3) |
 | STATUS0275-FSYNC | Every status collection rewrote and fsynced the unchanged idle-observation file of every live window (about 100 ms each on WSL: 9 s per poll for 90 windows). | `tests/native0275-capture.test.ts` (`^STATUS0275-FSYNC:`) | 0.27.5 | fails on v0.27.4 (1 failing of 1) |
 | NATIVE0275-CAPTURE | Every status collection ran tmux capture-pane for every live task window and guessed its state from the screen (4.6 s for 90 windows under load), even when the Claude registry and transcript already settled it. | `tests/native0275-capture.test.ts` (`^NATIVE0275-CAPTURE:`) | 0.27.5 | fails on v0.27.4 (2 failing of 2) |
 | USAGE0275-FAST | MCP usage spent its whole response budget in the status collection and token aggregation and answered only with the durable queue fallback (prod 0.26.5, 25 s budget). | `tests/usage0275.test.ts` (`^USAGE0275-FAST:`) | 0.27.5 | fails on v0.27.4 (2 failing of 2) |

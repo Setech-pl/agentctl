@@ -476,7 +476,7 @@ export function resolveSpec(raw: RawSpec, ctx: ResolveContext): ResolvedSpec {
   }
   const orderedModel = specModel ?? classCell?.model ?? project?.defaults.model ?? config.defaults.model ?? 'default';
   const orderedEffort = specEffort ?? classCell?.effort ?? project?.defaults.effort ?? config.defaults.effort ?? 'high';
-  // MODEL-MATRIX v1.7: an enforcing provider (codex by default) runs the class cell; `model_pin: true` keeps an order outside it.
+  // MODEL-MATRIX v1.8: an enforcing provider (codex by default) runs the class cell; `model_pin: true` keeps an order outside it.
   const modelClass = specClass === 'perf' ? undefined : specClass ?? (reviewOf ? 'review' : task ? inferClass(task) : undefined);
   const enforced = agent ? config.providersConfig?.[agent]?.enforceMatrix ?? ENFORCE_MATRIX_DEFAULT[agent] : false;
   const decision = agent && modelClass ? enforceOrder({ agent, model: orderedModel, effort: orderedEffort, class: modelClass, inferred: !specClass, enforce: enforced, pin: h.model_pin === true, matrix: dispatch }) : undefined;

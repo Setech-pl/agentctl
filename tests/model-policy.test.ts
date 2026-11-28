@@ -53,7 +53,7 @@ describe('preview validation: model and effort policy', () => {
 
   it('refuses Codex effort low', () => {
     assert.throws(() => resolve({ task: 'P-4', agent: 'codex', effort: 'low', model_pin: 'true' }), /codex.*effort "low"/);
-    // Without model_pin the enforced matrix (MODEL-MATRIX v1.7) rewrites it to the class cell before the policy check.
+    // Without model_pin the enforced matrix (MODEL-MATRIX v1.8) rewrites it to the class cell before the policy check.
     const rewritten = resolve({ task: 'P-4', agent: 'codex', effort: 'low' });
     assert.deepEqual([rewritten.model, rewritten.effort, rewritten.matrixRewrite], ['gpt-6.1-sol', 'medium', { from: 'default/low', to: 'gpt-6.1-sol/medium' }]);
   });

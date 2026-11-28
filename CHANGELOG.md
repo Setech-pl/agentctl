@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- MATRIX0276-V18 (owner decision 28.11 20:37, MODEL-MATRIX v1.8): the Codex column of the dispatch matrix no longer uses the gpt-6.2 line: hard/sim `gpt-6.1-sol/high`, merge `gpt-6.1-sol/medium`, escalate `gpt-6-astra/high`, every other class `gpt-6.1-sol/medium`. / MATRIX0276-V18 (decyzja właściciela 28.11 20:37, MODEL-MATRIX v1.8): kolumna Codex macierzy nie używa już linii gpt-6.2: hard/sim `gpt-6.1-sol/high`, merge `gpt-6.1-sol/medium`, escalate `gpt-6-astra/high`, pozostałe klasy `gpt-6.1-sol/medium`.
+
 - Live release checks follow the 0.27.4 config-rejection wording and replay deferred report acknowledgements through watch before asserting them. / Testy live wydania sprawdzają nowy komunikat o odrzuconej konfiguracji i przed asercją odtwarzają przez watch odroczone potwierdzenia raportów.
 
 - Report reads measure the 100 ms local WALL publication window on the MCP request clock; tests freeze that clock instead of depending on fsync latency (WSL) or suite load. / Odczyt raportu mierzy 100 ms okno lokalnej publikacji WALL zegarem żądania MCP; testy zamrażają ten zegar zamiast zależeć od opóźnienia fsync (WSL) lub obciążenia.

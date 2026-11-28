@@ -49,7 +49,7 @@ Per-chat ceilings and floor-first admission are configured in `quotas:`. See the
 | `providers_config` | mapping | `{}` | g | Per-provider launch overrides: `providers_config.glm.command` and `providers_config.glm.env` (see [GLM](#glm-zai-glm-coding-plan)). |
 | `providers_config.<p>.enforce_matrix` | boolean | `true` for codex, `false` for the others | g | Rewrite a spec whose model/effort is outside the [model matrix](#model-matrix-enforcement) cell of its class to that cell (unless the spec says `model_pin: true`). |
 | `providers_config.codex.hooks` | boolean | `false` | g | Also wire Codex hooks (SessionStart, UserPromptSubmit, PermissionRequest, Stop) as per-task `-c hooks.*` with one stable command (`agentctl event --from-env --agent codex`; the task travels in `AGENTCTL_TASK`). Codex runs them only after you trust that command once in Codex (`/hooks`); agentctl never bypasses hook trust. `agentctl doctor` shows the `trustStatus`. `notify` stays on either way. |
-| `model_matrix` | mapping | MODEL-MATRIX v1.7 | g | Cells over the built-in dispatch matrix: `{<class>: {<provider>: {model, effort}}}` (see [Model matrix enforcement](#model-matrix-enforcement)). |
+| `model_matrix` | mapping | MODEL-MATRIX v1.8 | g | Cells over the built-in dispatch matrix: `{<class>: {<provider>: {model, effort}}}` (see [Model matrix enforcement](#model-matrix-enforcement)). |
 | `providers_config.glm.command` | string | `claude-glm` | g | The executable that starts GLM tasks (one name or path, no arguments). |
 | `providers_config.glm.env` | mapping | `{CLAUDE_CODE_AUTO_MODE_SERVER: "0"}` | g | Environment of every GLM task, added to the built-in default; a key you set wins over the default. The Z.ai endpoint and token (`ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`) are refused: they come only from the wrapper. |
 | `start_failure` | mapping | `{keep_window: true}` | g | What a start that did not reach the agent's input leaves behind. |
@@ -759,9 +759,10 @@ Usage accounting is separate (benchmark/statistics rows show `glm`). Z.ai docume
 
 ## Model matrix enforcement
 
-Since 0.27.5 (owner decision of 28.11, MODEL-MATRIX v1.7) the `class:` of a spec resolves through the dispatch matrix: the class table of
-[data/model-matrix.yaml](../data/model-matrix.yaml) with the v1.7 Codex column on top, and then your `model_matrix:` cells. Codex: every class
-runs `gpt-6.1-sol/medium`, except `hard` and `sim` (`gpt-6.2-sol/high`), `merge` (`gpt-6.2-sol/medium`) and `escalate` (`gpt-6-astra/high`).
+Since 0.27.5 the `class:` of a spec resolves through the dispatch matrix (MODEL-MATRIX v1.8 since 0.27.6, owner decision of 28.11): the
+class table of [data/model-matrix.yaml](../data/model-matrix.yaml) with the v1.8 Codex column on top, and then your `model_matrix:` cells.
+Codex: every class runs `gpt-6.1-sol/medium`, except `hard` and `sim` (`gpt-6.1-sol/high`) and `escalate` (`gpt-6-astra/high`); `merge`
+runs `gpt-6.1-sol/medium`.
 Claude, Kimi and GLM keep the class table. The default equivalents table used by `move` and `--agent` stays the shipped class table.
 
 A provider with `providers_config.<p>.enforce_matrix: true` (default for codex only) runs the matrix cell when the spec's model/effort is
@@ -776,7 +777,7 @@ model_matrix:            # optional: only the cells you want to change
   feature:
     codex: {model: gpt-6.1-sol, effort: medium}
   hard:
-    codex: {model: gpt-6.2-sol, effort: high}
+    codex: {model: gpt-6.1-sol, effort: high}
 providers_config:
   codex: {enforce_matrix: true}    # default
   claude: {enforce_matrix: false}  # default

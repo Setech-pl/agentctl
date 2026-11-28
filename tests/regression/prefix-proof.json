@@ -1174,10 +1174,23 @@
     "passed": 0,
     "failing": [
       "MATRIX0275-ENFORCE: a codex feature spec with gpt-6.1-sol/high runs gpt-6.1-sol/medium; requested keeps the order",
-      "MATRIX0275-ENFORCE: hard and sim run gpt-6.2-sol/high, merge gpt-6.2-sol/medium, escalate gpt-6-astra/high",
+      "MATRIX0275-ENFORCE: hard and sim run gpt-6.1-sol/high, merge gpt-6.1-sol/medium, escalate gpt-6-astra/high (v1.8)",
       "MATRIX0275-ENFORCE: a task name gives the class when the spec has none",
       "MATRIX0275-ENFORCE: model_pin: true keeps the order outside the matrix",
       "MATRIX0275-ENFORCE: config model_matrix overrides a cell and enforce_matrix switches a provider"
+    ]
+  },
+  "MATRIX0276-V18": {
+    "rev": "v0.27.5",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "MATRIX0276-V18: hard and sim run gpt-6.1-sol/high, merge gpt-6.1-sol/medium, escalate gpt-6-astra/high, feature gpt-6.1-sol/medium",
+      "MATRIX0276-V18: a merge train named by its task runs gpt-6.1-sol/medium",
+      "MATRIX0276-V18: no class of the dispatch matrix gives codex a gpt-6.2 model",
+      "MATRIX0276-V18: the Codex column of MODEL-MATRIX v1.8 has no gpt-6.2 model",
+      "MATRIX0276-V18: hard and sim run gpt-6.1-sol/high, merge gpt-6.1-sol/medium, escalate gpt-6-astra/high, feature gpt-6.1-sol/medium"
     ]
   },
   "MCP-WRITE-PREVIEW": {

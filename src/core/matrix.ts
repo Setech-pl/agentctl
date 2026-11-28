@@ -133,29 +133,28 @@ export function explicitOnlyModel(agent: ProviderId, model: string): boolean {
   return false;
 }
 
-// ---- MODEL-MATRIX v1.7: the dispatch matrix (owner decision 2026-11-28, moved forward from 0.29 item 6)
+// ---- MODEL-MATRIX v1.8: the dispatch matrix (owner decisions 2026-11-28: v1.7 moved forward from 0.29 item 6; v1.8 bans gpt-6.2)
 
 /** A `model_matrix:` override in the global config: class -> provider -> {model, effort}. */
 export type MatrixOverrides = Record<string, Partial<Record<ProviderId, MatrixCell>>>;
 
 /**
- * MODEL-MATRIX v1.7 for Codex: every class runs gpt-6.1-sol/medium, except hard and sim (gpt-6.2-sol/high), merge
- * (gpt-6.2-sol/medium) and escalate (gpt-6-astra/high). The other providers keep the shipped class table. This overlay drives
- * the spec key `class:` and the enforcement; the default equivalents table (`move`) keeps data/model-matrix.yaml, so a Codex
- * gpt-6.1-sol/medium task still translates to Claude Sonnet, not to the report row.
+ * MODEL-MATRIX v1.8 for Codex: every class runs gpt-6.1-sol/medium, except hard and sim (gpt-6.1-sol/high) and escalate
+ * (gpt-6-astra/high); merge runs gpt-6.1-sol/medium. No class uses the gpt-6.2 line (banned, see `banned_models`). The other
+ * providers keep the shipped class table. This overlay drives the spec key `class:` and the enforcement; the default equivalents
+ * table (`move`) keeps data/model-matrix.yaml, so a Codex gpt-6.1-sol/medium task still translates to Claude Sonnet.
  */
-let v17: MatrixOverrides | undefined;
+let v18: MatrixOverrides | undefined;
 /** Computed on first use: config.ts imports this module while it is itself being loaded. */
-export const matrixV17 = (): MatrixOverrides => (v17 ??= Object.fromEntries(classNames().map((name) => [name, {
-  codex: name === 'hard' || name === 'sim' ? { model: 'gpt-6.2-sol', effort: 'high' }
-    : name === 'merge' ? { model: 'gpt-6.2-sol', effort: 'medium' }
-      : name === 'escalate' ? { model: 'gpt-6-astra', effort: 'high' }
-        : { model: 'gpt-6.1-sol', effort: 'medium' },
+export const matrixV18 = (): MatrixOverrides => (v18 ??= Object.fromEntries(classNames().map((name) => [name, {
+  codex: name === 'hard' || name === 'sim' ? { model: 'gpt-6.1-sol', effort: 'high' }
+    : name === 'escalate' ? { model: 'gpt-6-astra', effort: 'high' }
+      : { model: 'gpt-6.1-sol', effort: 'medium' },
 }])) as MatrixOverrides);
 
-/** The shipped matrix with the v1.7 overlay and then the user's `model_matrix:` cells. */
+/** The shipped matrix with the v1.8 overlay and then the user's `model_matrix:` cells. */
 export function dispatchMatrix(overrides: MatrixOverrides = {}, base: MatrixClass[] = modelMatrix()): MatrixClass[] {
-  return base.map((cls) => ({ ...cls, cells: { ...cls.cells, ...(matrixV17()[cls.name] ?? {}), ...(overrides[cls.name] ?? {}) } }));
+  return base.map((cls) => ({ ...cls, cells: { ...cls.cells, ...(matrixV18()[cls.name] ?? {}), ...(overrides[cls.name] ?? {}) } }));
 }
 
 /** Providers whose specs are rewritten to the matrix by default (`providers_config.<p>.enforce_matrix`). */

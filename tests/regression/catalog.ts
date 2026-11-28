@@ -28,6 +28,7 @@ export interface BugEntry {
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'MATRIX0276-V18', fixedIn: '0.27.6', symptom: 'The Codex column of MODEL-MATRIX v1.7 dispatched hard and sim to gpt-6.2-sol/high and merge to gpt-6.2-sol/medium, a model line the owner banned on 28.11.', scenarios: [s('matrix0276.test.ts', '^MATRIX0276-V18:')] },
   { id: 'STATUS0275-FSYNC', fixedIn: '0.27.5', symptom: 'Every status collection rewrote and fsynced the unchanged idle-observation file of every live window (about 100 ms each on WSL: 9 s per poll for 90 windows).', scenarios: [s('native0275-capture.test.ts', '^STATUS0275-FSYNC:')] },
   { id: 'NATIVE0275-CAPTURE', fixedIn: '0.27.5', symptom: 'Every status collection ran tmux capture-pane for every live task window and guessed its state from the screen (4.6 s for 90 windows under load), even when the Claude registry and transcript already settled it.', scenarios: [s('native0275-capture.test.ts', '^NATIVE0275-CAPTURE:')] },
   { id: 'USAGE0275-FAST', fixedIn: '0.27.5', symptom: 'MCP usage spent its whole response budget in the status collection and token aggregation and answered only with the durable queue fallback (prod 0.26.5, 25 s budget).', scenarios: [s('usage0275.test.ts', '^USAGE0275-FAST:')] },
