@@ -28,6 +28,7 @@ export interface BugEntry {
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'USAGE0275-FAST', fixedIn: '0.27.5', symptom: 'MCP usage spent its whole response budget in the status collection and token aggregation and answered only with the durable queue fallback (prod 0.26.5, 25 s budget).', scenarios: [s('usage0275.test.ts', '^USAGE0275-FAST:')] },
   { id: 'MATRIX0275-ENFORCE', fixedIn: '0.27.5', symptom: 'A Codex spec ran the model/effort it named (or the configured default) instead of the MODEL-MATRIX v1.7 cell of its class.', scenarios: [s('matrix0275-enforce.test.ts', '^MATRIX0275-ENFORCE:')] },
   { id: 'REL0274-EVENTS-IO', fixedIn: '0.27.4', proofAgainst: 'fad4532e64aad8ffc3e78fc3135e9a2efc9bbff0', symptom: 'After merging v0.26.5, every scoped events read reopened each TASK.md to count ready reports instead of reusing the indexed headers.', scenarios: [s('review0256.test.ts', '^REVIEW0256-EVENTS:')] },
   { id: 'FIELD0268-COHORT-MOVE', fixedIn: '0.27.4', proofAgainst: '0c2c5baafc9e407499534efb7ea5c5c6f56ad3ff', symptom: 'A stale header of a moved task withheld the cohort completion notice after its successor finished.', scenarios: [s('cohort.test.ts', '^FIELD0268-COHORT-MOVE:')] },

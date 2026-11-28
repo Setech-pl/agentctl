@@ -10,6 +10,7 @@ import type { StatusRow } from './status.ts';
 import { collectTaskUsage, formatReset, hhmm, openReader, readPlans, stalePlanLabel } from './usage.ts';
 import { snapshotRecords } from './taskstore.ts';
 import type { PlanState, TaskUsage } from './usage.ts';
+import type { TaskRecord } from './taskstore.ts';
 import type { UsageReader } from './usage-sources.ts';
 import { addTokens, formatTokens, freshTokens, localDay, sumBuckets, zeroTokens } from './usage-parse.ts';
 import type { PlanWindow, Tokens } from './usage-parse.ts';
@@ -78,9 +79,6 @@ export async function collectUsage(ctx: Context, opts: UsageOptions = {}): Promi
   const { config } = ctx;
   const probeNote = activeProviders(config).includes('claude') ? await refreshClaudePlan(ctx) : null;
   const now = ctx.runner.now();
-  const since = opts.since ?? '7d';
-  const sinceDay = localDay(now - parseAge(since));
-  const today = localDay(now);
   const reader = opts.reader ?? openReader(config);
   const inventory = await snapshotRecords(config, true);
   const records = inventory.all;
@@ -89,15 +87,34 @@ export async function collectUsage(ctx: Context, opts: UsageOptions = {}): Promi
   const plans = readPlans(config, reader, now, records, usage);
   if (probeNote && plans.claude) plans.claude.note = [plans.claude.note, probeNote].filter(Boolean).join('; ');
   reader.save();
+  return buildUsageReport({ now, since: opts.since, cohort: opts.cohort, providers: activeProviders(config), plans, records, usage, rows });
+}
 
+/** What a usage report is made of: the tasks, their tokens and states, the plans. The watch keeps the same parts in usage-snapshot.json. */
+export interface UsageParts {
+  now: number;
+  since?: string | undefined;
+  cohort?: string | undefined;
+  providers: AgentName[];
+  plans: ProviderValues<PlanState>;
+  records: readonly Pick<TaskRecord, 'task' | 'agent' | 'model' | 'cohort'>[];
+  usage: ReadonlyMap<string, Pick<TaskUsage, 'buckets' | 'sessions' | 'observed' | 'warning'>>;
+  rows: ReadonlyMap<string, Pick<StatusRow, 'state' | 'closed' | 'cancelled' | 'window'>>;
+}
+
+export function buildUsageReport(input: UsageParts): UsageReport {
+  const { now, plans, records, usage, rows } = input;
+  const since = input.since ?? '7d';
+  const sinceDay = localDay(now - parseAge(since));
+  const today = localDay(now);
   const providers = {} as Record<AgentName, ProviderUsage>;
-  for (const p of activeProviders(config)) providers[p] = { provider: p, today: zeroTokens(), window: zeroTokens(), byModel: {}, byDay: {} };
-  const wanted = opts.cohort === undefined ? undefined : cohortKey(opts.cohort);
+  for (const p of input.providers) providers[p] = { provider: p, today: zeroTokens(), window: zeroTokens(), byModel: {}, byDay: {} };
+  const wanted = input.cohort === undefined ? undefined : cohortKey(input.cohort);
   const tasks: TaskUsageRow[] = [];
   const cohorts = new Map<string, CohortUsage>();
   for (const record of records) {
     if (wanted !== undefined && (record.cohort === undefined || cohortKey(record.cohort) !== wanted)) continue;
-    const u = usage.get(record.task) as TaskUsage;
+    const u = usage.get(record.task) ?? { buckets: {}, sessions: 0 };
     const inWindow = sumBuckets(u.buckets, { sinceDay });
     const row = rows.get(record.task);
     const provider = record.agent === 'unknown' ? undefined : providers[record.agent];

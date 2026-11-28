@@ -59,6 +59,7 @@ import { CollisionMemory, collisionTick } from './collisions.ts';
 import { cohortTick } from './cohort.ts';
 import { announceBlocked, QueueMemory, queueTick } from './queue.ts';
 import { usageTick } from './usage-limits.ts';
+import { refreshUsageSnapshot } from './usage-snapshot.ts';
 import { archiveDir, findRecordAnywhere, readTaskRecord, setHeaderField, TaskRecordIndex, taskFile, type RecordScan, type TaskRecord } from './taskstore.ts';
 import { hasConfiguredCandidate, syncReport } from './report-detect.ts';
 import { recordEvent } from './history.ts';
@@ -506,7 +507,14 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
   stage('disk alerts', async signal => diskTick(ctx, notifier, startLog, (await inventory()).all, disk, signal));
   stage('report deliveries', () => applyReportDeliveries(ctx));
   stage('MCP notices', () => mcpWriteNotice(ctx, async text => { await notifier.notify('agentctl', text); }));
-  stage('usage', async () => usageTick(ctx, notifier, startLog, (await inventory()).all));
+  stage('usage', async () => {
+    const records = (await inventory()).all;
+    const sent = await usageTick(ctx, notifier, startLog, records);
+    // ACTL-0275 B: the usage read fast path. The token aggregation yields to the event loop and runs at most once at a time; the
+    // stage does not wait for it, so a slow first aggregation over hundreds of archived tasks never holds up the tick.
+    void refreshUsageSnapshot(ctx, records, memory.rows).catch(error => startLog(`usage snapshot: ${error instanceof Error ? error.message : String(error)}`));
+    return sent;
+  });
   stage('phone', async () => { for (const line of await phoneTick(ctx)) await startLog(line); });
   stage('attention', async () => { const rows = allRows(); if (rows) await attentionTick(ctx, rows, notifier); }, 'task delivery and reports');
   const events: WatchEvent[] = [];

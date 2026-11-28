@@ -388,7 +388,7 @@ CLI arguments and options are generated in [commands.md](commands.md). MCP argum
 - `wall post`: `--kind &lt;kind&gt;`, `--subject &lt;text&gt;`, `--body &lt;text&gt;`, `--body-file &lt;file&gt;`, `--ref &lt;ref&gt;`, `--to &lt;who&gt;`, `--as &lt;who&gt;`
 - `wall reply`: `--body &lt;text&gt;`, `--body-file &lt;file&gt;`, `--subject &lt;text&gt;`, `--kind &lt;kind&gt;`, `--ref &lt;ref&gt;`, `--to &lt;who&gt;`, `--as &lt;who&gt;`
 - `wall status`: `--note &lt;text&gt;`, `--as &lt;who&gt;`, `--owner-confirmed`
-- `usage`: `--cohort &lt;name&gt;`, `--since &lt;age&gt;`, `--json`, `--clip`
+- `usage`: `--cohort &lt;name&gt;`, `--since &lt;age&gt;`, `--json`, `--clip`, `--fresh`
 - `resume`: `--all`, `-y, --yes`, `--dry-run`
 - `up`: `--no-attach`
 - `mark`: `--cohort &lt;name&gt;`, `--note &lt;text&gt;`, `-y, --yes`
@@ -413,7 +413,7 @@ CLI arguments and options are generated in [commands.md](commands.md). MCP argum
 - `adopt`: `--report &lt;path&gt;`, `--host &lt;host&gt;`, `--remote-report &lt;path&gt;`, `--window &lt;name&gt;`, `--worktree &lt;path&gt;`, `--agent &lt;agent&gt;`, `--model &lt;model&gt;`, `--effort &lt;effort&gt;`, `--dry-run`
 - `interrupt`: `--dry-run`
 - `attach`: `--switch-client`
-- `event`: `--task &lt;task&gt;`, `--attempt &lt;id&gt;`, `--agent &lt;agent&gt;`, `--kind &lt;kind&gt;`, `--forward-file &lt;path&gt;`, `--forward &lt;json&gt;`
+- `event`: `--task &lt;task&gt;`, `--attempt &lt;id&gt;`, `--from-env`, `--agent &lt;agent&gt;`, `--kind &lt;kind&gt;`, `--forward-file &lt;path&gt;`, `--forward &lt;json&gt;`
 - `usage-tap`: `--task &lt;task&gt;`, `--agent &lt;provider&gt;`, `--attempt &lt;id&gt;`, `--forward &lt;command&gt;`
 - `move`: `--agent &lt;agent&gt;`, `--host &lt;host&gt;`, `-y, --yes`
 - `peek`: `-n, --lines &lt;n&gt;`

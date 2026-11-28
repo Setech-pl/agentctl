@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| USAGE0275-FAST | MCP usage spent its whole response budget in the status collection and token aggregation and answered only with the durable queue fallback (prod 0.26.5, 25 s budget). | `tests/usage0275.test.ts` (`^USAGE0275-FAST:`) | 0.27.5 | pre-fix proof not run (time budget) |
 | MATRIX0275-ENFORCE | A Codex spec ran the model/effort it named (or the configured default) instead of the MODEL-MATRIX v1.7 cell of its class. | `tests/matrix0275-enforce.test.ts` (`^MATRIX0275-ENFORCE:`) | 0.27.5 | fails on v0.27.4 (5 failing of 5) |
 | REL0274-EVENTS-IO | After merging v0.26.5, every scoped events read reopened each TASK.md to count ready reports instead of reusing the indexed headers. | `tests/review0256.test.ts` (`^REVIEW0256-EVENTS:`) | 0.27.4 | fails on fad4532e64aad8ffc3e78fc3135e9a2efc9bbff0 (1 failing of 1) |
 | FIELD0268-COHORT-MOVE | A stale header of a moved task withheld the cohort completion notice after its successor finished. | `tests/cohort.test.ts` (`^FIELD0268-COHORT-MOVE:`) | 0.27.4 | fails on 0c2c5baafc9e407499534efb7ea5c5c6f56ad3ff (1 failing of 1) |

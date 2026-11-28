@@ -95,6 +95,7 @@ import { handleTap } from './core/usage-tap.ts';
 import { computeStats, logMarkdown, markTask, parseResult, RESULTS, renderLog, renderStats, selectHistory, statsMarkdown } from './core/history.ts';
 import type { Result } from './core/history.ts';
 import { usageSummaryLines } from './core/usage-limits.ts';
+import { usageFromSnapshot, snapshotUsageNote } from './core/usage-snapshot.ts';
 import { collectUsage, renderUsage, usageMarkdown } from './core/usage-report.ts';
 import { configDir, EFFORTS, loadGlobalConfig } from './core/config.ts';
 import { ConfigStore, configStatePath, configStateWarning, noteConfigState, readConfigState } from './core/config-store.ts';
@@ -1207,13 +1208,17 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
     .option('--since <age>', 'period of the token columns, whole days back: 12h, 7d, 2w (default 7d)')
     .option('--json', 'machine-readable output')
     .option('--clip', 'copy a compact Markdown table to the clipboard (to paste at the start of a chat session)')
+    .option('--fresh', 'read the session logs and plans now instead of the watch usage snapshot (slower)')
     .action(
-      guarded(async (opts: { cohort?: string; since?: string; json?: boolean; clip?: boolean }) => {
+      guarded(async (opts: { cohort?: string; since?: string; json?: boolean; clip?: boolean; fresh?: boolean }) => {
         if (opts.json && opts.clip) throw new AgentctlError('--json and --clip exclude each other');
         const ctx = contextFor(false, { migrate: false });
         const cohort = opts.cohort === undefined ? undefined : findCohort(ctx.config, opts.cohort).name;
-        const report = await collectUsage(ctx, { cohort, since: opts.since });
-        if (opts.json) return line(JSON.stringify(report, null, 2));
+        // ACTL-0275 B: a running watch keeps a usage snapshot (at most a few minutes old); --fresh reads everything now.
+        const fast = opts.fresh ? undefined : usageFromSnapshot(ctx, { cohort, since: opts.since });
+        const report = fast?.report ?? await collectUsage(ctx, { cohort, since: opts.since });
+        if (opts.json) return line(JSON.stringify(fast ? { ...report, snapshot_age_s: Math.round(fast.ageMs / 1000) } : report, null, 2));
+        if (fast && !opts.clip) line(`${snapshotUsageNote(fast)} --fresh reads the logs now.`);
         if (opts.clip) {
           const md = usageMarkdown(report);
           const copy = await writeClipboard(ctx.runner, md);

@@ -200,6 +200,25 @@ export function observationWarning(record: TaskRecord, observed: NonNullable<Tas
  * before the session did - and only when the session began before that task ended.
  */
 export function collectTaskUsage(config: GlobalConfig, reader: UsageReader, records: readonly TaskRecord[], now: number): Map<string, TaskUsage> {
+  const steps = taskUsageSteps(config, reader, records, now);
+  for (let step = steps.next(); ; step = steps.next()) if (step.done) return step.value;
+}
+
+/**
+ * The same tokens per task, yielding to the event loop every `chunk` records: the watch refreshes the usage snapshot with it
+ * (hundreds of archived tasks and their session logs) without holding up its other stages.
+ */
+export async function collectTaskUsageAsync(config: GlobalConfig, reader: UsageReader, records: readonly TaskRecord[], now: number, chunk = 25): Promise<Map<string, TaskUsage>> {
+  const steps = taskUsageSteps(config, reader, records, now, chunk);
+  for (let step = steps.next(); ; step = steps.next()) {
+    if (step.done) return step.value;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+function* taskUsageSteps(config: GlobalConfig, reader: UsageReader, records: readonly TaskRecord[], now: number, chunk = Infinity): Generator<void, Map<string, TaskUsage>> {
+  let done = 0;
+  const pause = () => ++done % chunk === 0;
   const codexScan = new Map<string, string[]>();
   const claimed = new Map<string, { record: TaskRecord; candidate: Candidate }>();
   const continuedAt = new Map<string, number>();
@@ -208,6 +227,7 @@ export function collectTaskUsage(config: GlobalConfig, reader: UsageReader, reco
     if (record.continues && Number.isFinite(started)) continuedAt.set(record.continues, Math.min(continuedAt.get(record.continues) ?? Infinity, started));
   }
   for (const record of records) {
+    if (pause()) yield;
     const started = Date.parse(record.started);
     const end = endOf(record, continuedAt);
     for (const c of candidates(config, reader, record, now, codexScan)) {
@@ -225,6 +245,7 @@ export function collectTaskUsage(config: GlobalConfig, reader: UsageReader, reco
     usage.set(record.task, { task: record.task, window: record.window, agent: record.agent, model: record.model, cohort: record.cohort ?? null, sessions: 0, buckets: {}, total: zeroTokens(), firstAt: null, lastAt: null });
   }
   for (const { record, candidate } of claimed.values()) {
+    if (pause()) yield;
     const u = usage.get(record.task) as TaskUsage;
     const files = [candidate.file, ...(adapter(candidate.provider).usage.related?.(reader, candidate.file) ?? [])];
     let counted = false;

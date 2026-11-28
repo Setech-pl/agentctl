@@ -2467,6 +2467,19 @@
     ]
   },
   "UX0228-SCOPE": {
+  "USAGE0275-FAST": {
+    "rev": "v0.27.4",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "USAGE0275-FAST: a blocked status collection does not push usage to the queue fallback",
+      "USAGE0275-FAST: an old snapshot still answers when the budget runs out, with its age, instead of the queue",
+      "USAGE0275-FAST: usage is served from the watch usage snapshot",
+      "USAGE0275-FAST: a blocked status collection does not push usage to the queue fallback",
+      "USAGE0275-FAST: an old snapshot still answers when the budget runs out, with its age, instead of the queue"
+    ]
+  },
     "rev": "v0.22.5",
     "outcome": "FAILS",
     "failed": 1,

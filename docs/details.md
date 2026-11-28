@@ -395,7 +395,9 @@ Tasks can be grouped under a name you chose: `cohort: sprint-1` in a spec, `--co
 
 ## Usage and limits
 
-`agentctl usage [--cohort X] [--since 7d] [--json] [--clip]` answers two questions before you hand out more work: how many tokens do the tasks use, and how close are the plans of Claude Code and Codex to their limits. What a provider does not tell is **n/d**; no number is ever estimated.
+`agentctl usage [--cohort X] [--since 7d] [--json] [--clip] [--fresh]` answers two questions before you hand out more work: how many tokens do the tasks use, and how close are the plans of Claude Code and Codex to their limits. What a provider does not tell is **n/d**; no number is ever estimated.
+
+Since 0.27.5 a running watch keeps `<state_dir>/usage-snapshot.json`: its plan readings and the tokens per task of the last 35 days, refreshed at most every 2 minutes by an aggregation that yields to the watch's other stages. `usage` (CLI and MCP) answers from it in a few milliseconds and says how old it is; `--fresh`, a `--since` beyond 35 days, a snapshot older than 15 minutes or no watch read the session logs now. When the MCP response budget runs out, `usage` returns the last snapshot (up to a day old, with its age) instead of the queue.
 
 **What the sources give.** Checked against Claude Code 2.1.309 and Codex 0.166.0 (the formats are the agents' own, not a documented interface: they may change).
 

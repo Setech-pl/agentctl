@@ -103,7 +103,7 @@ import { summarizeSpecs } from './summary.ts';
 import { listArchivedRecords, listTaskRecords, readTaskRecordById, readTaskPrompt, setHeaderField, taskFile } from './taskstore.ts';
 import type { TaskRecord } from './taskstore.ts';
 import { computeStats, markTask, parseResult, RESULTS, selectHistory } from './history.ts';
-import { collectUsage } from './usage-report.ts';
+import { collectUsage, renderUsage } from './usage-report.ts';
 import { planResume, resumeTasks } from './resume.ts';
 import { planGc, renderGc, gcResultLine, gcView } from './gc.ts';
 import { chatEventScope, collectEvents, renderEvents } from './chat-events.ts';
@@ -112,6 +112,8 @@ import type { LimitAssignments } from './limits.ts';
 import { requestLimitChange } from './limit-requests.ts';
 import { planLine } from './usage-report.ts';
 import { openReader, readPlans } from './usage.ts';
+import { usageFromSnapshot, snapshotUsageNote } from './usage-snapshot.ts';
+import type { SnapshotUsage } from './usage-snapshot.ts';
 import { AGENT_NAMES } from './config.ts';
 import { wallAge, findMessage, MAX_BODY_BYTES, MAX_NOTE_CHARS, MAX_REF_CHARS, MAX_REFS, MAX_SUBJECT_CHARS, OWNER_KINDS, planPost, planStatus, postMessage, readThread, readWall, renderRead, renderThread, setStatus, subscribedChannels, readableChannels, WALL_KINDS, WALL_STATUSES, wallIdentity } from './wall.ts';
 import type { PostInput, WallIdentity, WallKind, WallMessage, WallStatus } from './wall.ts';
@@ -422,9 +424,26 @@ async function runUsage(deps: McpDeps, args: { cohort?: string | undefined; sinc
     if (snapshot.version === 1 && !snapshot.degraded && age >= 0 && age < 60_000 && Array.isArray(snapshot.rows)
       && snapshot.configHash === createHash('sha256').update(JSON.stringify(ctx.config)).digest('hex')) rows = snapshot.rows;
   } catch { /* a CLI without a running watch collects status directly */ }
-  const report = await collectUsage(ctx, { cohort, since: args.since, rows });
+  // ACTL-0275 B: the watch's usage snapshot answers in O(tasks); the full collection is the path without one.
+  const fast = usageFromSnapshot(ctx, { cohort, since: args.since, rows });
+  if (fast) return usageText(fast.report, snapshotUsageNote(fast));
+  return usageText(await collectUsage(ctx, { cohort, since: args.since, rows }));
+}
+
+function usageText(report: Awaited<ReturnType<typeof collectUsage>>, note?: string): ToolResult {
   const limits = (Object.keys(report.plans) as AgentName[]).map((p) => `${p}: ${planLine(providerValue(report.plans, p), report.now)}`).join('; ');
-  return ok(`Plan limits - ${limits}. Tokens = input + output + cache writes of the tasks agentctl started (cache reads are listed apart); period: days since ${report.sinceDay}.\n\n${JSON.stringify(report, null, 2)}`);
+  return ok(`${note ? `${note}\n` : ''}Plan limits - ${limits}. Tokens = input + output + cache writes of the tasks agentctl started (cache reads are listed apart); period: days since ${report.sinceDay}.\n\n${JSON.stringify(report, null, 2)}`);
+}
+
+/** The budget fallback of `usage`: the last usage snapshot of the watch up to a day old, with its age, instead of the queue. */
+function usageBudgetFallback(ctx: Context, args: Record<string, unknown>): string | undefined {
+  let result: SnapshotUsage | undefined;
+  try {
+    const cohort = typeof args.cohort === 'string' ? findCohort(ctx.config, args.cohort).name : undefined;
+    result = usageFromSnapshot(ctx, { cohort, since: typeof args.since === 'string' ? args.since : undefined, maxAgeMs: 86_400_000 });
+  } catch { return undefined; }
+  // Compact on purpose: this text is cut to the wire budget, which a JSON report would not survive.
+  return result ? [snapshotUsageNote(result), ...renderUsage(result.report)].join('\n') : undefined;
 }
 
 async function runLog(deps: McpDeps, args: { cohort?: string | undefined; since?: string | undefined }): Promise<ToolResult> {
@@ -1603,7 +1622,7 @@ export const MCP_TOOLS: McpToolDef[] = [
     kind: 'read',
     description:
       'How many tokens the tasks used and how close the plans are to their limits. Per active provider (Claude, Codex, Kimi when enabled): the available plan windows (5 hour, weekly or monthly) with the percentage used and when it resets (windows: [] and available: false means n/d - the provider did not say; never guess a number), the tokens today and in the period; ' +
-      'per task (the active ones first) and per cohort the tokens; per model and per day. Use it BEFORE the user orders more tasks ("do we have room?"), when they ask what a task cost, or which provider has room. since: how far back the token columns go (12h, 7d, 2w; default 7d); cohort limits it to one cohort.',
+      'per task (the active ones first) and per cohort the tokens; per model and per day. With a running watch the answer comes from its usage snapshot (first line: its age; tokens refreshed at most every 2 min, plans from the watch readings); without one it is read now. Use it BEFORE the user orders more tasks ("do we have room?"), when they ask what a task cost, or which provider has room. since: how far back the token columns go (12h, 7d, 2w; default 7d); cohort limits it to one cohort.',
     input: { cohort: cohortArg.optional(), since: z.string().min(2).max(10).optional().describe('Age such as 12h, 7d, 2w. Default 7d.') },
     annotations: readOnly('Token usage and plan limits'),
     run: (deps, args) => guarded(() => runUsage(deps, args as { cohort?: string; since?: string })),
@@ -2876,6 +2895,14 @@ for (const tool of MCP_TOOLS) {
         return fail(`${tool.name} preview could not resolve task state within ${budgetS} s: ${ids.map(id => taskFile(ctx.config, windowName(id))).join(', ')}`);
       }
       const entries = readQueue(ctx.config);
+      if (tool.name === 'usage') {
+        const usage = usageBudgetFallback(ctx, args);
+        if (usage) {
+          let text = `Partial result: ${budgetS} s response budget exhausted; the last usage snapshot of the watch follows.\n${usage}`;
+          while (responseWireBytes(ok(text)) > ctx.config.mcp.maxResponseKb * 1024 && text.length > 1) text = text.slice(0, Math.max(1, Math.floor(text.length * 0.8)));
+          return { text };
+        }
+      }
       const queue = `Durable queue (${entries.length}; first 20):\n` + entries.slice(0, 20).map(e => `${e.task}${e.owner ? ` (${e.owner})` : ''}: ${e.status === 'queued' ? 'registered' : e.status}`).join('\n');
       const cached = saved.get(key);
       const stale = cached && ctx.runner.now() - cached.at > 300000;

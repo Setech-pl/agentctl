@@ -1100,6 +1100,7 @@ agentctl usage [options]
 | `--since <age>` | period of the token columns, whole days back: 12h, 7d, 2w (default 7d) |  |
 | `--json` | machine-readable output |  |
 | `--clip` | copy a compact Markdown table to the clipboard (to paste at the start of a chat session) |  |
+| `--fresh` | read the session logs and plans now instead of the watch usage snapshot (slower) |  |
 
 Examples:
 
