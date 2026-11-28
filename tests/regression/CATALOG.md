@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| POLL0276-WARN | A prompt that polled a gate with sleep 15/sleep 20 loops started without a warning; the agent spent one turn per poll (no blocking gate wait existed). | `tests/poll0276.test.ts` (`^POLL0276-WARN:`) | 0.27.6 | fails on v0.27.5 (1 failing of 2) |
 | BAN0276-MODELS | A Codex spec that named gpt-6.2-sol or gpt-6.2-astra (with model_pin: true, enforce_matrix: false or as a configured default) launched the banned model. | `tests/ban0276.test.ts` (`^BAN0276-MODELS:`) | 0.27.6 | fails on v0.27.5 (3 failing of 3) |
 | MATRIX0276-V18 | The Codex column of MODEL-MATRIX v1.7 dispatched hard and sim to gpt-6.2-sol/high and merge to gpt-6.2-sol/medium, a model line the owner banned on 28.11. | `tests/matrix0276.test.ts` (`^MATRIX0276-V18:`) | 0.27.6 | fails on v0.27.5 (3 failing of 3) |
 | STATUS0275-FSYNC | Every status collection rewrote and fsynced the unchanged idle-observation file of every live window (about 100 ms each on WSL: 9 s per poll for 90 windows). | `tests/native0275-capture.test.ts` (`^STATUS0275-FSYNC:`) | 0.27.5 | fails on v0.27.4 (1 failing of 1) |

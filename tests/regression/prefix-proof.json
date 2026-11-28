@@ -1684,6 +1684,17 @@
       "ready timeout: the window stays, start-failure-screen.txt is saved, the failure line, queue_list and peek name it; queue_retry closes the window and starts again"
     ]
   },
+  "POLL0276-WARN": {
+    "rev": "v0.27.5",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 1,
+    "failing": [
+      "POLL0276-WARN: a sleep 15 loop and \"poll every 30 s\" are flagged with the blocking-wait advice",
+      "POLL0276-WARN: the preview flags prompts that poll more often than every 5 minutes",
+      "POLL0276-WARN: a sleep 15 loop and \"poll every 30 s\" are flagged with the blocking-wait advice"
+    ]
+  },
   "QUOTA0250-CEILINGS": {
     "rev": "v0.24.0",
     "outcome": "FAILS",

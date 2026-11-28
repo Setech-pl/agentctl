@@ -94,6 +94,8 @@ Task IDs are case-insensitive and a unique prefix is enough for `attach`, `peek`
 | [`usage-tap`](#agentctl-usage-tap) | Called by Claude Code as the statusLine of a task window (set up by "new"): keeps the plan limits that Claude gives only to a statusLine, remembers the session, then runs your own statusLine command with the same input and prints its output. Always exits 0. |
 | [`move`](#agentctl-move) | Hand a task that hit its usage limit to the other provider: new window \<task>-2 in the same worktree, the original prompt plus a note to continue. Asks y/N. |
 | [`peek`](#agentctl-peek) | Print the last lines of the task window (without the agent footer), to read along without attaching. A collapsed Codex question is named with its text (from the session log or the captured expanded view). A start that failed names its saved last screen (start-failure-screen.txt), and shows it when the window is gone. |
+| [`gate`](#agentctl-gate) | Release gates of the repository an agent works in (npm run gate) as seen from $AGENTCTL_LIVE_CACHE. |
+| [`gate wait`](#agentctl-gate-wait) | Block until the gate running in $AGENTCTL_LIVE_CACHE ends, or the timeout passes, then print its result, the last lines of its newest step log and the exit code: one call (at most 10 minutes) instead of polling every few seconds. Exit code 0 PASS, 1 FAIL, 124 still running, 2 no gate result. With no gate running, the newest result in the cache answers. |
 | [`mcp`](#agentctl-mcp) | Local MCP server on stdio: lets a chat (the Claude app, Claude Code, VS Code) read status, window previews and reports. "mcp install" registers it; writing is off until mcp.allow says otherwise. |
 | [`mcp serve`](#agentctl-mcp-serve) | Serve the tools on stdin/stdout (this is what the app or Claude Code starts). Nothing else is ever printed to stdout. |
 | [`mcp check`](#agentctl-mcp-check) | Look for MCP server processes ("agentctl … mcp", started by the Claude app) that run older code than the stable copy: after "agentctl-update" the app keeps the old process until it is quit (⌘Q) and opened again. Prints a warning; stops nothing. |
@@ -1931,6 +1933,36 @@ Examples:
 ```sh
 agentctl peek TASK-42
 agentctl peek TASK-42 -n 80
+```
+
+## agentctl gate
+
+Release gates of the repository an agent works in (npm run gate) as seen from $AGENTCTL_LIVE_CACHE.
+
+Subcommands: `gate wait`.
+
+```
+agentctl gate [options] [command]
+```
+
+## agentctl gate wait
+
+Block until the gate running in $AGENTCTL_LIVE_CACHE ends, or the timeout passes, then print its result, the last lines of its newest step log and the exit code: one call (at most 10 minutes) instead of polling every few seconds. Exit code 0 PASS, 1 FAIL, 124 still running, 2 no gate result. With no gate running, the newest result in the cache answers.
+
+```
+agentctl gate wait [options]
+```
+
+| Option | Meaning | Notes |
+|---|---|---|
+| `--timeout <s>` | seconds to wait, 1-600 | default `600` |
+| `--cache <dir>` | the task cache instead of $AGENTCTL_LIVE_CACHE |  |
+
+Examples:
+
+```sh
+npm run gate -- quick > "$AGENTCTL_LIVE_CACHE/logs/gate-quick.log" 2>&1 &   # start the gate in the background
+agentctl gate wait --timeout 600   # one blocking call; exit 124: still running, call again
 ```
 
 ## agentctl mcp

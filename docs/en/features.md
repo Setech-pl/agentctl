@@ -58,6 +58,8 @@ CONSULT orchestrates 2–26 panel members from at least two active providers, 1�
 
 [Regression catalog](../../tests/regression/CATALOG.md) records deterministic bug scenarios, fixed versions and measured pre-fix proof or explicit noProof. `npm run regression` runs the catalog, and every `npm run gate -- quick|full|release` includes it. Docs/tests and package release checks run through the gate; there is no runtime automatic merging or release publication.
 
+Agent turns cost tokens, so the preview warns when a prompt polls a gate or a test run more often than every 5 minutes (`sleep 15`/`sleep 20` loops, "poll every 30 s", "co 20 s") and suggests one blocking wait of at most 10 minutes per call. `agentctl gate wait [--timeout 600]` is that wait: it blocks until the gate running in `$AGENTCTL_LIVE_CACHE` (`npm run gate`, which keeps a marker in its work dir) ends or the timeout passes, then prints the result, the last 20 lines of the newest step log and the exit code (0 PASS, 1 FAIL, 124 still running – call again, 2 no gate result). With no gate running, the newest result in the cache answers.
+
 ## Worktree references and operational details
 
 Links can refer to a repository in the same spec with {worktree:repo}, optionally {worktree:repo|fallback}; cross-task {task:TASK-ID,repo:repo}/sub/path uses recorded worktrees. Missing/ambiguous refs fail preview; stale inherited links warn and are never silently retargeted. Base task:<ID> resolves the author's recorded commit, not a moving branch at order time. new --reuse explicitly reuses a checked worktree; it does not recover an unknown provider conversation.

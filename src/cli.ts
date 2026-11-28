@@ -107,6 +107,7 @@ import { RealRunner, RecordingRunner } from './core/runner.ts';
 import type { Runner } from './core/runner.ts';
 import { resolveSendSpec, resolveSpec, splitSpecs } from './core/spec.ts';
 import type { RawSpec } from './core/spec.ts';
+import { GATE_WAIT_MAX_S, renderGateWait, waitForGates } from './core/gate-wait.ts';
 import { AgentctlError, cohortKey, cohortNameProblem, errorMessage, formatLocalTime, resolvePath, safeCwd, shellQuote, windowName } from './core/util.ts';
 
 export interface CliDeps {
@@ -1948,6 +1949,25 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
         const result = await peekTask(contextFor(false), task, count);
         for (const l of result.lines) line(l);
         if (result.startFailureScreen) line(`start failure screen: ${result.startFailureScreen}`);
+      }),
+    );
+
+  program
+    .command('gate')
+    .description('Release gates of the repository an agent works in (npm run gate) as seen from $AGENTCTL_LIVE_CACHE.')
+    .command('wait')
+    .description('Block until the gate running in $AGENTCTL_LIVE_CACHE ends, or the timeout passes, then print its result, the last lines of its newest step log and the exit code: one call (at most 10 minutes) instead of polling every few seconds. Exit code 0 PASS, 1 FAIL, 124 still running, 2 no gate result. With no gate running, the newest result in the cache answers.')
+    .option('--timeout <s>', `seconds to wait, 1-${GATE_WAIT_MAX_S}`, String(GATE_WAIT_MAX_S))
+    .option('--cache <dir>', 'the task cache instead of $AGENTCTL_LIVE_CACHE')
+    .action(
+      guarded(async (opts: { timeout: string; cache?: string }) => {
+        const timeout = /^\d+$/.test(opts.timeout) ? Number(opts.timeout) : Number.NaN;
+        if (!Number.isInteger(timeout) || timeout < 1 || timeout > GATE_WAIT_MAX_S) throw new AgentctlError(`--timeout must be a whole number of seconds from 1 to ${GATE_WAIT_MAX_S} (got "${opts.timeout}")`, 'Call it again after the timeout: one wait per call keeps each call under 10 minutes.');
+        const cache = opts.cache ?? (deps.env ?? process.env).AGENTCTL_LIVE_CACHE;
+        if (!cache) throw new AgentctlError('AGENTCTL_LIVE_CACHE is not set', 'Export the task cache directory first, or pass --cache <dir>.');
+        const result = await waitForGates(resolvePath(cache), timeout);
+        for (const l of renderGateWait(result, resolvePath(cache), timeout)) line(l);
+        exitCode = result.exitCode;
       }),
     );
 

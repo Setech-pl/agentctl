@@ -116,6 +116,7 @@ export const COMMAND_EXAMPLES: Record<string, string[]> = {
   'usage-tap': ['echo \'{"session_id":"x","rate_limits":{}}\' | agentctl usage-tap --task TASK-42   # what the statusLine of a task window runs'],
   move: ['agentctl move TASK-42                    # to the other provider, asks y/N', 'agentctl move TASK-42 --agent codex -y'],
   peek: ['agentctl peek TASK-42', 'agentctl peek TASK-42 -n 80'],
+  'gate wait': ['npm run gate -- quick > "$AGENTCTL_LIVE_CACHE/logs/gate-quick.log" 2>&1 &   # start the gate in the background', 'agentctl gate wait --timeout 600   # one blocking call; exit 124: still running, call again'],
   wall: ['agentctl wall                             # the channels, with open and unread counts'],
   'wall channels': ['agentctl wall channels', 'agentctl wall channels --as chat:nc   # what the Neon City chat sees'],
   'wall read': ['agentctl wall read nc --status open', 'agentctl wall read --id shared:sim-3        # one message, its refs, history and replies', 'agentctl wall read --since 1d --kind decision-request'],

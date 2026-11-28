@@ -36,6 +36,8 @@ export const CLI_MCP_EXCEPTIONS: Record<string, string> = {
   'ntfy-setup': 'Generates and saves a subscription secret; run locally.',
   event: 'Internal agent callback; accepts forwarding hooks and must not be callable by chat.',
   'usage-tap': 'Internal agent statusLine callback; may forward a local shell command.',
+  gate: 'Agent-side helper for the release gate of its own task cache; a chat has no gate to wait for.',
+  'gate wait': 'Blocks the calling agent for up to 10 minutes on the gate in its own $AGENTCTL_LIVE_CACHE; not a chat tool.',
   mcp: 'MCP server transport itself; cannot start a nested server over a tool call.',
   'mcp serve': 'MCP server transport itself.',
   'mcp install': 'Changes MCP client configuration.',

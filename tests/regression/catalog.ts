@@ -28,6 +28,7 @@ export interface BugEntry {
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'POLL0276-WARN', fixedIn: '0.27.6', symptom: 'A prompt that polled a gate with sleep 15/sleep 20 loops started without a warning; the agent spent one turn per poll (no blocking gate wait existed).', scenarios: [s('poll0276.test.ts', '^POLL0276-WARN:')] },
   { id: 'BAN0276-MODELS', fixedIn: '0.27.6', symptom: 'A Codex spec that named gpt-6.2-sol or gpt-6.2-astra (with model_pin: true, enforce_matrix: false or as a configured default) launched the banned model.', scenarios: [s('ban0276.test.ts', '^BAN0276-MODELS:')] },
   { id: 'MATRIX0276-V18', fixedIn: '0.27.6', symptom: 'The Codex column of MODEL-MATRIX v1.7 dispatched hard and sim to gpt-6.2-sol/high and merge to gpt-6.2-sol/medium, a model line the owner banned on 28.11.', scenarios: [s('matrix0276.test.ts', '^MATRIX0276-V18:')] },
   { id: 'STATUS0275-FSYNC', fixedIn: '0.27.5', symptom: 'Every status collection rewrote and fsynced the unchanged idle-observation file of every live window (about 100 ms each on WSL: 9 s per poll for 90 windows).', scenarios: [s('native0275-capture.test.ts', '^STATUS0275-FSYNC:')] },

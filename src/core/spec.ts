@@ -6,6 +6,7 @@ import { validateLink, missingLinkTargets, fillTaskLinkTargets, staleProjectLink
 import { validateLaunch, ANTHROPIC_SECRET_ENV } from './safety.ts';
 import { provider, isActive, activeProviders } from './providers/registry.ts';
 import { PROVIDER_IDS } from './providers/types.ts';
+import { pollWarning } from './poll-hint.ts';
 import { classNames, matrixClass, explicitOnlyModel, dispatchMatrix, enforceOrder, inferClass, ENFORCE_MATRIX_DEFAULT, bannedModelsOf, replaceBanned } from './matrix.ts';
 import { normalizeDependencyVerdict, VERDICTS } from './outputs.ts';
 import { resolveSpecWall } from './wall-config.ts';
@@ -661,6 +662,8 @@ export function resolveSpec(raw: RawSpec, ctx: ResolveContext): ResolvedSpec {
   if (requestedHost === 'auto' && !ctx.placedHost) spec.placement = 'auto';
   if (perf) spec.perf = perf;
   if (typeof h.reuse_worktree === 'string') spec.reuseWorktree = h.reuse_worktree;
+  const polls = pollWarning(raw.prompt);
+  if (polls) classWarnings.push(polls);
   if (classWarnings.length > 0) spec.warnings = classWarnings;
   if (spec.integration) spec.warnings = [...(spec.warnings ?? []), 'integration: true – overlap warnings suppressed / ostrzeżenia o nakładaniu wyciszone'];
   if (reviewOf) spec.reviewOf = reviewOf;

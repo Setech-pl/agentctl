@@ -58,6 +58,8 @@ CONSULT prowadzi 2–26 panelistów z co najmniej dwóch aktywnych dostawców, 1
 
 [Katalog regresji](../../tests/regression/CATALOG.md) zapisuje deterministyczne scenariusze błędów, wersje napraw oraz dowód sprzed poprawki lub jawne noProof. `npm run regression` uruchamia katalog, a każdy `npm run gate -- quick|full|release` go zawiera. Kontrole dokumentacji/testów i wydania przechodzą przez gate; produkt nie scala ani nie publikuje automatycznie.
 
+Tury agenta kosztują tokeny, więc podgląd ostrzega, gdy prompt odpytuje bramkę lub testy częściej niż co 5 minut (pętle `sleep 15`/`sleep 20`, "poll every 30 s", "co 20 s"), i podpowiada jedno blokujące czekanie do 10 minut na wywołanie. Tym czekaniem jest `agentctl gate wait [--timeout 600]`: blokuje, aż bramka działająca w `$AGENTCTL_LIVE_CACHE` (`npm run gate`, który trzyma znacznik w swoim katalogu roboczym) się skończy albo minie limit czasu, po czym wypisuje wynik, ostatnie 20 linii najnowszego logu kroku i kod wyjścia (0 PASS, 1 FAIL, 124 nadal trwa – wywołaj ponownie, 2 brak wyniku bramki). Gdy żadna bramka nie działa, odpowiada najnowszy wynik w cache.
+
 ## Referencje worktree i szczegóły operacyjne
 
 Linki mogą wskazywać repo tego samego spec przez {worktree:repo}, opcjonalnie {worktree:repo|fallback}; między zadaniami {task:TASK-ID,repo:repo}/sub/path używa zapisanego worktree. Brak/niejednoznaczność daje błąd podglądu; stare dziedziczone linki ostrzegają, bez samoczynnego przestawiania. Base task:<ID> rozwiązuje zapisany commit autora, nie ruchomą gałąź z czasu zlecenia. new --reuse jawnie wykorzystuje sprawdzony checkout; nie odzyskuje nieznanej rozmowy dostawcy.

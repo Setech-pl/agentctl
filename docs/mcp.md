@@ -276,6 +276,8 @@ Both are always readable without mcp.allow. MCP new/queue responses omit capacit
 | `usage-tap` | — | Internal agent statusLine callback; may forward a local shell command. |
 | `move` | `move` |  |
 | `peek` | `peek` |  |
+| `gate` | — | Agent-side helper for the release gate of its own task cache; a chat has no gate to wait for. |
+| `gate wait` | — | Blocks the calling agent for up to 10 minutes on the gate in its own $AGENTCTL_LIVE_CACHE; not a chat tool. |
 | `mcp` | — | MCP server transport itself; cannot start a nested server over a tool call. |
 | `mcp serve` | — | MCP server transport itself. |
 | `mcp check` | `mcp_check` |  |
@@ -417,6 +419,7 @@ CLI arguments and options are generated in [commands.md](commands.md). MCP argum
 - `usage-tap`: `--task &lt;task&gt;`, `--agent &lt;provider&gt;`, `--attempt &lt;id&gt;`, `--forward &lt;command&gt;`
 - `move`: `--agent &lt;agent&gt;`, `--host &lt;host&gt;`, `-y, --yes`
 - `peek`: `-n, --lines &lt;n&gt;`
+- `gate wait`: `--timeout &lt;s&gt;`, `--cache &lt;dir&gt;`
 - `mcp install`: `--desktop`, `--claude-code`, `--config &lt;file&gt;`, `--dry-run`, `-y, --yes`
 - `mcp uninstall`: `--desktop`, `--claude-code`, `--config &lt;file&gt;`, `--dry-run`, `-y, --yes`
 - `doctor`: `--timings`

@@ -10,6 +10,8 @@ import { cleanLiveCache, humanSize } from './gate-clean.ts';
 import { checkRuntime, node22Path, node26Label, node26Runtime, runtimesDir } from './runtime.ts';
 
 import { acquireLock } from './gate-lock.ts';
+import { writeGateMarker } from '../src/core/gate-wait.ts';
+import type { GateMarker } from '../src/core/gate-wait.ts';
 export { acquireLock } from './gate-lock.ts';
 
 export type Tier = 'quick' | 'full' | 'release' | 'prodshape';
@@ -178,6 +180,9 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   const output = path.join(cache, 'gate-results', sha, `${opts.tier}.json`);
   fs.mkdirSync(path.dirname(output), { recursive: true });
   const work = path.join(cache, `gate-work-${process.pid}`);
+  // `agentctl gate wait` follows this marker (removed with the work dir when the gate ends).
+  const marker: GateMarker = { pid: process.pid, tier: opts.tier, sha, runId, started: new Date(started).toISOString(), result: path.join(path.dirname(output), `${opts.tier}-${runId}.json`) };
+  writeGateMarker(work, marker);
   let release: (() => void) | undefined;
   let interrupted = false;
   let stopChild: (() => void) | undefined;
@@ -189,6 +194,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
     if (sealed) assertReleaseInputs(sealed, releaseInputs(), `before ${name}`);
     const log = path.join(path.dirname(output), `${opts.tier}-${runId}-${result.steps.length}-${name.replace(/[^a-z0-9-]/gi, '-')}.log`);
     const [cmd, wrapped] = heavyCommand(command, argv);
+    writeGateMarker(work, { ...marker, step: name, log });
     console.log(`gate: ${name}`);
     const stepStart = Date.now();
     const stream = fs.createWriteStream(log);
