@@ -203,10 +203,47 @@ export function enforceOrder(input: { agent: ProviderId; model: string; effort: 
 }
 
 /** Preview lines: the class (and where it came from) and the rewrite to the matrix. */
-export function matrixPreviewLines(spec: { agent: string; model: string; effort: string; class?: string | undefined; classInferred?: boolean | undefined; matrixRewrite?: { from: string; to: string } | undefined; matrixPinned?: boolean | undefined }): string[] {
+export function matrixPreviewLines(spec: { agent: string; model: string; effort: string; class?: string | undefined; classInferred?: boolean | undefined; matrixRewrite?: { from: string; to: string; banned?: string } | undefined; matrixPinned?: boolean | undefined }): string[] {
   const lines: string[] = [];
   if (spec.class && spec.classInferred) lines.push(`  class:    ${spec.class} (inferred from the task name)`);
-  if (spec.matrixRewrite) lines.push(`  rewritten: ${spec.agent} ${spec.matrixRewrite.from} → ${spec.matrixRewrite.to} (matrix)`);
+  if (spec.matrixRewrite) lines.push(`  rewritten: ${spec.agent} ${spec.matrixRewrite.from} → ${spec.matrixRewrite.to} (${spec.matrixRewrite.banned ? 'banned' : 'matrix'})`);
   if (spec.matrixPinned) lines.push(`  model_pin: ${spec.agent} ${spec.model}/${spec.effort} kept outside the matrix (class ${spec.class})`);
   return lines;
+}
+
+// ---- Banned models (owner decision 2026-11-28 20:37: the gpt-6.2 line is banned until revoked)
+
+/** `providers_config.<p>.banned_models` when the config does not set it: globs of model IDs that never run. */
+export const BANNED_MODELS_DEFAULT: Readonly<Record<ProviderId, readonly string[]>> = { claude: [], codex: ['gpt-6.2-*'], kimi: [], glm: [] };
+
+/** A model-ID glob: `*` any run of characters, `?` one character, everything else literal; whole ID, case-insensitive. */
+export const globRegExp = (glob: string): RegExp => new RegExp(`^${glob.split('').map((c) => c === '*' ? '.*' : c === '?' ? '.' : c.replace(/[.+^${}()|[\]\\/-]/g, '\\$&')).join('')}$`, 'i');
+
+/** The provider's banned globs: the config list (an empty list unbans everything) or the default. */
+export function bannedModelsOf(config: { providersConfig?: Partial<Record<ProviderId, { bannedModels?: string[] }>> | undefined }, agent: ProviderId): readonly string[] {
+  return config.providersConfig?.[agent]?.bannedModels ?? BANNED_MODELS_DEFAULT[agent];
+}
+
+/** The glob that bans `model`, if any. */
+export const bannedBy = (model: string, globs: readonly string[]): string | undefined => globs.find((g) => globRegExp(g).test(model));
+
+export type BanReplacement = { model: string; effort: Effort; glob: string } | { glob: string; error: string };
+
+/**
+ * A banned model is always replaced (enforce_matrix and model_pin do not matter) by the matrix cell of the class, or of feature when
+ * the class has no cell for the provider. undefined: the model is not banned. A cell that is banned too is an error, never a launch.
+ */
+export function replaceBanned(input: { agent: ProviderId; model: string; class?: string | undefined; matrix: MatrixClass[]; banned: readonly string[] }): BanReplacement | undefined {
+  const glob = bannedBy(input.model, input.banned);
+  if (!glob) return undefined;
+  const cells = [input.class, 'feature'].flatMap((name) => { const cell = name ? matrixClass(name, input.matrix)?.cells[input.agent] : undefined; return cell ? [{ name: name!, cell }] : []; });
+  const usable = cells.find((c) => !bannedBy(c.cell.model, input.banned));
+  if (usable) return { model: usable.cell.model, effort: usable.cell.effort, glob };
+  const tried = cells.map((c) => `${c.name} ${c.cell.model}`).join(', ') || 'no matrix cell';
+  return { glob, error: `${input.agent} ${input.model} is banned (providers_config.${input.agent}.banned_models: ${glob}) and the matrix has no allowed model to run instead (${tried}); set model_matrix.${input.class ?? 'feature'}.${input.agent} to an allowed model` };
+}
+
+/** `replaceBanned` against the configured dispatch matrix and ban list: resume, move and the launch guard use it. */
+export function banReplacement(config: { modelMatrix?: MatrixOverrides | undefined; providersConfig?: Partial<Record<ProviderId, { bannedModels?: string[] }>> | undefined }, agent: ProviderId, model: string, cls?: string): BanReplacement | undefined {
+  return replaceBanned({ agent, model, class: cls, matrix: dispatchMatrix(config.modelMatrix), banned: bannedModelsOf(config, agent) });
 }

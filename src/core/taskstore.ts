@@ -107,6 +107,8 @@ export interface TaskRecord {
   modelClass?: string;
   /** The order (requested) was outside the matrix and the matrix cell runs instead. */
   matrixRewritten?: boolean;
+  /** The requested model was banned (`providers_config.<p>.banned_models`): the glob that banned it; the matrix cell runs instead. */
+  bannedRewritten?: string;
   switchedBy?: 'flag' | 'limit';
   /** ISO timestamp of the last `pull --ready` that took the report. */
   pulled?: string;
@@ -178,6 +180,7 @@ export function recordFromSpec(spec: ResolvedSpec, config: GlobalConfig, started
   if (spec.switchedBy) record.switchedBy = spec.switchedBy;
   if (spec.modelClass) record.modelClass = spec.modelClass;
   if (spec.matrixRewrite) record.matrixRewritten = true;
+  if (spec.matrixRewrite?.banned) record.bannedRewritten = spec.matrixRewrite.banned;
   if (spec.reviewOf) record.reviewOf = spec.reviewOf;
   if (spec.review) record.review = spec.review;
   if (spec.reviewMode) record.reviewMode = spec.reviewMode;
@@ -211,6 +214,7 @@ export function renderTaskMd(record: TaskRecord, prompt: string): string {
     ...(record.observedWarning ? { observed_warning: record.observedWarning } : {}),
     ...(record.modelClass ? { model_class: record.modelClass } : {}),
     ...(record.matrixRewritten ? { matrix_rewritten: true } : {}),
+    ...(record.bannedRewritten ? { banned_rewritten: record.bannedRewritten } : {}),
     repos: record.repos,
     links: record.links,
     env: record.env,
@@ -387,6 +391,7 @@ function parseTaskRecordUncached(text: string): TaskRecord | undefined {
   if (typeof data.observed_warning === 'string') record.observedWarning = data.observed_warning;
   if (typeof data.model_class === 'string') record.modelClass = data.model_class;
   if (data.matrix_rewritten === true) record.matrixRewritten = true;
+  if (typeof data.banned_rewritten === 'string') record.bannedRewritten = data.banned_rewritten;
   for (const [key, field] of [['delivery_output_baseline', 'deliveryOutputBaseline'], ['delivery_id', 'deliveryId'], ['delivery_started_at', 'deliveryStartedAt'], ['delivery_report_baseline', 'deliveryReportBaseline'], ['report_message_warning', 'reportMessageWarning'], ['report_confirmed', 'reportConfirmed'], ['pending_prompt', 'pendingPrompt'], ['prompt_sent_at', 'promptSentAt'], ['prompt_error', 'promptError'], ['delivery_field', 'deliveryField'], ['delivery_source', 'deliverySource'], ['delivery_enter_at', 'deliveryEnterAt']] as const) if (typeof data[key] === 'string') record[field] = data[key];
   if (['delivered', 'queued-in-agent', 'queued-in-agent-confirmed', 'not-delivered-in-field', 'stale'].includes(String(data.delivery_result))) record.deliveryResult = data.delivery_result as TaskRecord['deliveryResult'];
   for (const [key, field] of [['delivery_enters', 'deliveryEnters'], ['delivery_echo_baseline', 'deliveryEchoBaseline']] as const) if (typeof data[key] === 'number') record[field] = data[key];

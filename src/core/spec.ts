@@ -6,7 +6,7 @@ import { validateLink, missingLinkTargets, fillTaskLinkTargets, staleProjectLink
 import { validateLaunch, ANTHROPIC_SECRET_ENV } from './safety.ts';
 import { provider, isActive, activeProviders } from './providers/registry.ts';
 import { PROVIDER_IDS } from './providers/types.ts';
-import { classNames, matrixClass, explicitOnlyModel, dispatchMatrix, enforceOrder, inferClass, ENFORCE_MATRIX_DEFAULT } from './matrix.ts';
+import { classNames, matrixClass, explicitOnlyModel, dispatchMatrix, enforceOrder, inferClass, ENFORCE_MATRIX_DEFAULT, bannedModelsOf, replaceBanned } from './matrix.ts';
 import { normalizeDependencyVerdict, VERDICTS } from './outputs.ts';
 import { resolveSpecWall } from './wall-config.ts';
 import type { OutputVerdict } from './outputs.ts';
@@ -132,8 +132,8 @@ export interface ResolvedSpec {
   modelClass?: string;
   /** `modelClass` came from the task name (shown in the preview). */
   classInferred?: boolean;
-  /** The order was outside the matrix of an enforcing provider and was rewritten: "model/effort" before and after. */
-  matrixRewrite?: { from: string; to: string };
+  /** The order was outside the matrix of an enforcing provider, or named a banned model, and was rewritten: "model/effort" before and after; `banned`: the glob that banned it. */
+  matrixRewrite?: { from: string; to: string; banned?: string };
   /** `model_pin: true` kept an order that is outside the matrix. */
   matrixPinned?: boolean;
   peakOk?: boolean;
@@ -480,14 +480,18 @@ export function resolveSpec(raw: RawSpec, ctx: ResolveContext): ResolvedSpec {
   const modelClass = specClass === 'perf' ? undefined : specClass ?? (reviewOf ? 'review' : task ? inferClass(task) : undefined);
   const enforced = agent ? config.providersConfig?.[agent]?.enforceMatrix ?? ENFORCE_MATRIX_DEFAULT[agent] : false;
   const decision = agent && modelClass ? enforceOrder({ agent, model: orderedModel, effort: orderedEffort, class: modelClass, inferred: !specClass, enforce: enforced, pin: h.model_pin === true, matrix: dispatch }) : undefined;
-  const model = decision?.model ?? orderedModel;
-  if (decision?.rewrittenFrom) { const kept = classWarnings.filter((w) => !w.endsWith('the explicit value wins')); classWarnings.length = 0; classWarnings.push(...kept); }
-  const enforcedEffort = decision?.effort ?? orderedEffort;
+  // Banned models (providers_config.<p>.banned_models; codex: gpt-6.2-*) are always replaced by the matrix cell, model_pin or not.
+  const ban = agent ? replaceBanned({ agent, model: decision?.model ?? orderedModel, class: modelClass, matrix: dispatch, banned: bannedModelsOf(config, agent) }) : undefined;
+  if (ban && 'error' in ban) p.add(ban.error);
+  const banned = ban && !('error' in ban) ? ban : undefined;
+  const model = banned?.model ?? decision?.model ?? orderedModel;
+  if (decision?.rewrittenFrom || banned) { const kept = classWarnings.filter((w) => !w.endsWith('the explicit value wins')); classWarnings.length = 0; classWarnings.push(...kept); }
+  const enforcedEffort = banned?.effort ?? decision?.effort ?? orderedEffort;
   const effortMapping = agent ? mapEffort({agent, model, effort: enforcedEffort}) : {effort: enforcedEffort};
   const effort = effortMapping.effort;
   if (effortMapping.warning) classWarnings.push(effortMapping.warning);
   // Restricted models (k3.1-pro*, gpt-6-astra): an explicit `model:` or an explicit-only class, never a default.
-  if (agent && (specModel === undefined || decision?.rewrittenFrom) && explicitOnlyModel(agent, model)) {
+  if (agent && (specModel === undefined || decision?.rewrittenFrom || banned) && explicitOnlyModel(agent, model)) {
     const fromExplicitClass = matrixEntry?.explicit === true && classCell?.model === model;
     if (!fromExplicitClass) p.add(`${agent} ${model} runs only with an explicit model: in the spec, or from an explicit-only class (${classNames().filter((n) => matrixClass(n)?.explicit).join(', ')}); it came from ${matrixEntry ? `class ${matrixEntry.name}` : 'the configured defaults'}`);
   }
@@ -651,8 +655,9 @@ export function resolveSpec(raw: RawSpec, ctx: ResolveContext): ResolvedSpec {
   if (modelClass) spec.modelClass = modelClass;
   // The inferred class decides something (and is shown) only where the provider enforces the matrix; it is recorded either way.
   if (modelClass && !specClass && enforced) spec.classInferred = true;
-  if (decision?.rewrittenFrom) spec.matrixRewrite = { from: decision.rewrittenFrom, to: `${decision.model}/${decision.effort}` };
-  if (decision?.pinned) spec.matrixPinned = true;
+  if (banned) spec.matrixRewrite = { from: `${orderedModel}/${orderedEffort}`, to: `${banned.model}/${banned.effort}`, banned: banned.glob };
+  else if (decision?.rewrittenFrom) spec.matrixRewrite = { from: decision.rewrittenFrom, to: `${decision.model}/${decision.effort}` };
+  if (decision?.pinned && !banned) spec.matrixPinned = true;
   if (requestedHost === 'auto' && !ctx.placedHost) spec.placement = 'auto';
   if (perf) spec.perf = perf;
   if (typeof h.reuse_worktree === 'string') spec.reuseWorktree = h.reuse_worktree;

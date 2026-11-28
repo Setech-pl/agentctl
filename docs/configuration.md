@@ -48,6 +48,7 @@ Per-chat ceilings and floor-first admission are configured in `quotas:`. See the
 | `providers` | global | `[claude, codex]` | Active providers in order; both claude and codex are required, without duplicates. |
 | `providers_config` | mapping | `{}` | g | Per-provider launch overrides: `providers_config.glm.command` and `providers_config.glm.env` (see [GLM](#glm-zai-glm-coding-plan)). |
 | `providers_config.<p>.enforce_matrix` | boolean | `true` for codex, `false` for the others | g | Rewrite a spec whose model/effort is outside the [model matrix](#model-matrix-enforcement) cell of its class to that cell (unless the spec says `model_pin: true`). |
+| `providers_config.<p>.banned_models` | list of globs | `["gpt-6.2-*"]` for codex, `[]` for the others | g | Model IDs that never run; a banned model is replaced by the matrix cell of its class even with `model_pin: true` (see [Banned models](#banned-models)). |
 | `providers_config.codex.hooks` | boolean | `false` | g | Also wire Codex hooks (SessionStart, UserPromptSubmit, PermissionRequest, Stop) as per-task `-c hooks.*` with one stable command (`agentctl event --from-env --agent codex`; the task travels in `AGENTCTL_TASK`). Codex runs them only after you trust that command once in Codex (`/hooks`); agentctl never bypasses hook trust. `agentctl doctor` shows the `trustStatus`. `notify` stays on either way. |
 | `model_matrix` | mapping | MODEL-MATRIX v1.8 | g | Cells over the built-in dispatch matrix: `{<class>: {<provider>: {model, effort}}}` (see [Model matrix enforcement](#model-matrix-enforcement)). |
 | `providers_config.glm.command` | string | `claude-glm` | g | The executable that starts GLM tasks (one name or path, no arguments). |
@@ -781,5 +782,21 @@ model_matrix:            # optional: only the cells you want to change
 providers_config:
   codex: {enforce_matrix: true}    # default
   claude: {enforce_matrix: false}  # default
+```
+
+### Banned models
+
+Since 0.27.6 (owner decision of 28.11 20:37) `providers_config.<p>.banned_models` lists model-ID globs that never run (`*` any run of
+characters, `?` one character, case-insensitive). The default bans the whole gpt-6.2 line for Codex (`["gpt-6.2-*"]`) until the owner
+revokes it; the other providers ban nothing. A spec, a configured default, `resume` of an older task or a `move` translation that lands on a
+banned model runs the matrix cell of its class instead (feature when the class has no cell for the provider), even with `model_pin: true` or
+`enforce_matrix: false`. The preview shows `rewritten: codex X → Y (banned)`; TASK.md keeps the order as written (`requested`) and records
+`banned_rewritten: <glob>`, and `stats --json` counts `banned_rewritten` per group. Every launch checks the ban again and refuses a banned
+model. A `model_matrix` cell that names a banned model is a config error; `banned_models: []` lifts the ban.
+
+```yaml
+providers_config:
+  codex:
+    banned_models: ["gpt-6.2-*"]   # default
 ```
 

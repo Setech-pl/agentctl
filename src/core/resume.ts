@@ -31,6 +31,7 @@ import type { TaskRecord } from './taskstore.ts';
 import { readTaskSessions } from './usage.ts';
 import { assertAgentSpawnAllowed, openAgentWindow } from './window-guard.ts';
 import { AgentctlError, plural } from './util.ts';
+import { banReplacement } from './matrix.ts';
 
 /*
  * `agentctl resume`: after a restart of the Mac (or a killed tmux server) the tasks that were at work have a worktree and no window.
@@ -53,6 +54,10 @@ export interface ResumeCandidate {
   originalPrompt?: boolean;
   explicitOnly?: boolean;
   hasReport: boolean;
+  /** The recorded model is banned: the order it had ("model/effort") and the glob; `model`/`effort` already name the replacement. */
+  banned?: { from: string; glob: string };
+  /** The recorded model is banned and the matrix has no allowed replacement: the task is not resumed. */
+  bannedError?: string;
 }
 
 /** Active tasks with a worktree and no window. Without `all`, the ones whose report is ready are left out. */
@@ -75,7 +80,10 @@ export async function findResumable(ctx: Context, opts: { all?: boolean; rows?: 
     const sessions = readTaskSessions(ctx.config, record.window);
     const sessionId = (sessions[record.agent] ?? []).at(-1)?.id;
     const originalPrompt = !sessionId && !row.tmuxLost && (Boolean(row.launchExit) || record.promptDelivery === 'launching' || Boolean(record.launchAt && record.pendingPrompt && record.promptKind !== 'followup'));
-    out.push({ ...(record.perf ? { perf: true } : {}), owner: record.owner, host: record.host, task: row.task, window: record.window, agent: record.agent, model: record.model, effort: record.effort, worktree, ...(sessionId ? { sessionId } : {}), ...(originalPrompt ? {originalPrompt} : {}), ...(legacyLaunch(record) ? {explicitOnly: true} : {}), hasReport });
+    // A task started on a model banned since (gpt-6.2-* under 0.27.5) resumes on the matrix cell of its class.
+    const ban = banReplacement(ctx.config, record.agent, record.model, record.modelClass);
+    const order = ban && !('error' in ban) ? { model: ban.model, effort: ban.effort, banned: { from: `${record.model}/${record.effort}`, glob: ban.glob } } : { model: record.model, effort: record.effort };
+    out.push({ ...(record.perf ? { perf: true } : {}), owner: record.owner, host: record.host, task: row.task, window: record.window, agent: record.agent, ...order, worktree, ...(sessionId ? { sessionId } : {}), ...(originalPrompt ? {originalPrompt} : {}), ...(legacyLaunch(record) ? {explicitOnly: true} : {}), ...(ban && 'error' in ban ? { bannedError: ban.error } : {}), hasReport });
   }
   return out;
 }
@@ -106,6 +114,7 @@ export async function planResume(ctx: Context, typed: string[], opts: { all?: bo
   const occupied: LiveWindow[] = await liveWindows(ctx);
   for (const c of chosen) {
     if (!isActive(config, c.agent)) { skipped.push({ task: c.task, reason: `provider ${c.agent} is not enabled` }); continue; }
+    if (c.bannedError) { skipped.push({ task: c.task, reason: c.bannedError }); continue; }
     if (occupied.some(w => w.window === c.window)) { skipped.push({ task: c.task, reason: 'task is already starting or running' }); continue; }
     const name = c.host ?? 'local';
     const available = hostAvailability(config, name, readHostsCache()?.hosts.find(h => h.name === name), ctx.runner.now());
@@ -120,7 +129,7 @@ export async function planResume(ctx: Context, typed: string[], opts: { all?: bo
   }
   const summary = [
     items.length === 0 ? 'Nothing to resume.' : `Resume ${items.length} task${items.length === 1 ? '' : 's'}:`,
-    ...items.map((c) => `  ${c.task}  ${c.agent}/${c.model}/${c.effort}  ${c.sessionId ? `session ${c.sessionId.slice(0, 8)}` : c.originalPrompt ? 'original prompt' : provider(c.agent).resumeLabel()}  in ${c.worktree}${c.hasReport ? '  (has a report)' : ''}`),
+    ...items.map((c) => `  ${c.task}  ${c.agent}/${c.model}/${c.effort}  ${c.sessionId ? `session ${c.sessionId.slice(0, 8)}` : c.originalPrompt ? 'original prompt' : provider(c.agent).resumeLabel()}  in ${c.worktree}${c.hasReport ? '  (has a report)' : ''}${c.banned ? `\n    rewritten: ${c.agent} ${c.banned.from} → ${c.model}/${c.effort} (banned)` : ''}`),
     ...skipped.map((s) => `  skipped ${s.task}: ${s.reason}`),
   ];
   return { items, skipped, summary };
@@ -169,6 +178,11 @@ async function startResumed(ctx: Context, plan: ResumePlan, opts: ResumeOptions)
     if (!c.host && !record.reviewMode) await assertCheckoutNotBorrowed(ctx, c.task);
     const order = { agent: c.agent, model: c.model, effort: c.effort as import('./config.ts').Effort, task: c.task };
     validateLaunch(config, order, record.env);
+    if (c.banned) {
+      await setHeaderFields(runner, taskFile(config, c.window), { model: c.model, effort: c.effort, banned_rewritten: c.banned.glob, matrix_rewritten: true });
+      Object.assign(record, { model: c.model, effort: c.effort, bannedRewritten: c.banned.glob, matrixRewritten: true });
+      ctx.info(`${c.task}: rewritten: ${c.agent} ${c.banned.from} → ${c.model}/${c.effort} (banned)`);
+    }
     const previousAttempt = record.attemptId;
     const prompt = c.originalPrompt ? readTaskPrompt(config, c.window) : undefined;
     if (c.originalPrompt && !prompt && !record.pendingPrompt) throw new AgentctlError(`${c.task}: original prompt is unavailable`);

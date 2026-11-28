@@ -25,7 +25,7 @@ import { parseHosts, parseLocalHost, parsePlacement, parsePerf } from './hosts.t
 import type { HostConfig, LocalHostConfig, PlacementConfig, PerfConfig } from './hosts.ts';
 
 import { PROVIDER_IDS, DEFAULT_PROVIDERS } from './providers/types.ts';
-import { classNames } from './matrix.ts';
+import { bannedBy, bannedModelsOf, classNames } from './matrix.ts';
 import type { MatrixOverrides } from './matrix.ts';
 import type { ProviderId } from './providers/types.ts';
 export const AGENT_NAMES = PROVIDER_IDS;
@@ -1210,7 +1210,7 @@ export function loadGlobalConfig(dir: string = configDir(), now = Date.now(), te
         const value = raw.providers_config[agent], where = `config.providers_config.${agent}`;
         if (value === undefined) continue;
         if (!isObject(value)) {p.add(`${where} must be a mapping`); continue;}
-        checkKeys(value, agent === 'glm' ? ['command', 'env', 'peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix'] : agent === 'codex' ? ['peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix', 'hooks'] : ['peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix'], where, p);
+        checkKeys(value, agent === 'glm' ? ['command', 'env', 'peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix', 'banned_models'] : agent === 'codex' ? ['peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix', 'banned_models', 'hooks'] : ['peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix', 'banned_models'], where, p);
         const settings: ProviderSettings = {};
         if (agent === 'codex' && value.hooks !== undefined) {
           if (typeof value.hooks === 'boolean') settings.hooks = value.hooks;
@@ -1219,6 +1219,10 @@ export function loadGlobalConfig(dir: string = configDir(), now = Date.now(), te
         if (value.enforce_matrix !== undefined) {
           if (typeof value.enforce_matrix === 'boolean') settings.enforceMatrix = value.enforce_matrix;
           else p.add(`${where}.enforce_matrix must be true or false`);
+        }
+        if (value.banned_models !== undefined) {
+          if (Array.isArray(value.banned_models) && value.banned_models.every((g) => typeof g === 'string' && /^[A-Za-z0-9._:/*?-]+$/.test(g))) settings.bannedModels = value.banned_models as string[];
+          else p.add(`${where}.banned_models must be a list of model-ID globs (letters, digits, . _ : / - and the wildcards * ?), e.g. ["gpt-6.2-*"]`);
         }
         if (value.ready_timeout_s !== undefined) {
           if (typeof value.ready_timeout_s === 'number' && Number.isFinite(value.ready_timeout_s) && value.ready_timeout_s > 0) settings.readyTimeoutS = value.ready_timeout_s;
@@ -1255,6 +1259,11 @@ export function loadGlobalConfig(dir: string = configDir(), now = Date.now(), te
     }
   }
   const modelMatrix = parseMatrixOverrides(raw.model_matrix, p);
+  // A model_matrix cell that names a banned model contradicts the ban: refused here, never silently replaced.
+  for (const [cls, cells] of Object.entries(modelMatrix ?? {})) for (const [agent, cell] of Object.entries(cells) as [ProviderId, { model: string }][]) {
+    const glob = bannedBy(cell.model, bannedModelsOf({ providersConfig }, agent));
+    if (glob) p.add(`config.model_matrix.${cls}.${agent}: ${cell.model} is banned (providers_config.${agent}.banned_models: ${glob})`);
+  }
   let startFailure: GlobalConfig['startFailure'];
   if (raw.start_failure !== undefined && raw.start_failure !== null) {
     if (!isObject(raw.start_failure)) p.add('config.start_failure must be a mapping like {keep_window: true}');

@@ -3,6 +3,7 @@ import type { ProviderId, LaunchOrder } from './providers/types.ts';
 import type { GlobalConfig } from './config.ts';
 import { splitFlag } from './providers/safety.ts';
 import { AgentctlError } from './util.ts';
+import { bannedBy, bannedModelsOf } from './matrix.ts';
 
 /** The variables of the Z.ai/Anthropic authentication that agentctl never writes into a task environment, TASK.md or a launch script. */
 export const ANTHROPIC_SECRET_ENV = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY'] as const;
@@ -43,6 +44,9 @@ export function assertSafeArgs(id: ProviderId, args: string[]): void {
 /** Runs after every provider translation, and again before window creation/resume. */
 export function validateLaunch(config: GlobalConfig, order: LaunchOrder & { agent: ProviderId }, env: Record<string, string>): void {
   if (!isActive(config, order.agent)) throw new AgentctlError(`provider ${order.agent} is not enabled; add it to providers: [claude, codex, kimi]`);
+  // The last guard of the model ban: spec, resume and move replace a banned model before they get here.
+  const banned = bannedBy(order.model, bannedModelsOf(config, order.agent));
+  if (banned) throw new AgentctlError(`${order.task}: ${order.agent} ${order.model} is banned (providers_config.${order.agent}.banned_models: ${banned})`);
   const adapter = provider(order.agent), settings = config.agents[order.agent];
   assertSafeArgs(order.agent, adapter.argv({ ...order, command: providerCommand(config, order.agent) }, settings, []));
   // Host permissions/catalog are checked from the host's config by prepareRemoteTask.

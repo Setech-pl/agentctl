@@ -170,6 +170,19 @@
       "tests/gate-clean.test.ts"
     ]
   },
+  "BAN0276-MODELS": {
+    "rev": "v0.27.5",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "BAN0276-MODELS: model_pin: true does not keep gpt-6.2-sol; the preview says banned",
+      "BAN0276-MODELS: enforce_matrix: false and a configured default still do not run gpt-6.2",
+      "BAN0276-MODELS: the launch guard refuses a banned order",
+      "BAN0276-MODELS: a banned codex model never runs",
+      "BAN0276-MODELS: model_pin: true does not keep gpt-6.2-sol; the preview says banned"
+    ]
+  },
   "BASE-DEFAULT": {
     "rev": "v0.22.2",
     "outcome": "FAILS",
