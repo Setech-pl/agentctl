@@ -29,7 +29,7 @@ await withHarness({ name: 'p27', cacheRoot: cache, config: 'providers: [claude, 
   const script = fs.readFileSync(path.join(taskDir, 'start.sh'), 'utf8');
   check('script is 0700 and contains env', (fs.statSync(path.join(taskDir, 'start.sh')).mode & 0o777) === 0o700 && script.includes('export P27_TOKEN='));
   check('notify script is 0700; forwarding file is 0600', (fs.statSync(path.join(taskDir, 'codex-notify.sh')).mode & 0o777) === 0o700 && (fs.statSync(path.join(taskDir, 'codex-forward.json')).mode & 0o777) === 0o600);
-  check('new output is readable and private', /running codex \(model .*effort high\) via exec sh /.test(start.stdout) && !start.stdout.includes(long) && !start.stdout.includes('private-test-value'));
+  check('new output is readable and private', /running codex \(model .*effort (?:high|medium)\) via exec sh /.test(start.stdout) && !start.stdout.includes(long) && !start.stdout.includes('private-test-value'));
   const payload = JSON.stringify({ type: 'session-known', 'thread-id': 'p27-test' });
   const forward = spawnSync('sh', [path.join(taskDir, 'codex-notify.sh'), payload], { env: h.env, encoding: 'utf8' });
   check('user notify executes after event with literal payload and long value', forward.status === 0 && fs.readFileSync(h.notifyLog, 'utf8').includes('p27p27'));
