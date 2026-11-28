@@ -53,6 +53,7 @@ Typy/domysły sprawdzono z [config.ts](../../src/core/config.ts), [spec.ts](../.
 | `providers_config.glm.command` | string · `claude-glm` · g | Jedna nazwa/ścieżka wrappera bez argumentów. |
 | `providers_config.glm.env` | mapping · `{CLAUDE_CODE_AUTO_MODE_SERVER: "0"}` · g | Środowisko GLM: domyślnie CLAUDE_CODE_AUTO_MODE_SERVER=0; endpoint/token odrzucone, agents/spec env wygrywa. |
 | `providers_config.<p>.enforce_matrix` | boolean · `true` dla codex, inaczej `false` · g | Spec spoza komórki macierzy dla swojej klasy (jawnej lub wywnioskowanej z nazwy zadania) dostaje model/effort z macierzy; podgląd pokazuje `rewritten: X → Y (matrix)`. |
+| `providers_config.codex.hooks` | boolean · `false` · g | Hooki Codexa (SessionStart, UserPromptSubmit, PermissionRequest, Stop) z jednym stałym poleceniem; działają po jednorazowym zaufaniu w Codex `/hooks` (bez obchodzenia zaufania); `doctor` pokazuje `trustStatus`. |
 | `model_matrix` | mapping · MODEL-MATRIX v1.7 · g | `{<klasa>: {<dostawca>: {model, effort}}}` nad macierzą. v1.7 Codex: `gpt-6.1-sol/medium`; hard/sim `gpt-6.2-sol/high`; merge `gpt-6.2-sol/medium`; escalate `gpt-6-astra/high`. Klasa bez `class:`: z nazwy (-REVIEW → review, -FIX-n → bugfix, MERGE-TRAIN/INTEGRATION → merge, PERF → gate…) albo feature. |
 | `start_failure` | mapping · `{keep_window: true}` · g | Zachowanie po nieudanym starcie. |
 | `start_failure.keep_window` | boolean · `true` · g | Zachowaj okno diagnostyczne; zapis ekranu powstaje też przy false. Dialog człowieka nigdy nie jest zamykany. |
@@ -229,6 +230,7 @@ Tablica, limity i doctor pokazują czas pierwszego odrzucenia edycji konfiguracj
 | `watch.waiting_after` | seconds · `120` · g | Czas idle bez raportu przed powiadomieniem. |
 | `watch.window_icons` | `true`, `false` or mapping · `true` · g | Ikony stanów; null wyłącza. |
 | `watch.status_line` | boolean · `true` · g | Zbiorczy stan zadań w tej sesji tmux. |
+| `watch.native_state` | boolean · `true` · g | Stan pracujących i bezczynnych okien z plików agentów (rejestr sesji i transkrypt Claude, rollout Codexa) zamiast zrzutu ekranu przy każdym odczycie; ekran zostaje ostatnią deską ratunku. `false`: zrzut każdego okna (jak przed 0.27.5). |
 | `notify.backend` | `auto`, `terminal-notifier`, `osascript` · `auto` · g | auto: terminal-notifier, fallback osascript. |
 | `notify.events` | boolean · `true` · g | Obsługa hooków zdarzeń. |
 | `notify.turn_end` | boolean · `true` · g | Polityka powiadomienia końca tury. |

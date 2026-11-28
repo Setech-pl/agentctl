@@ -192,6 +192,21 @@ or write your config, so it does not use them. The `request_user_input` tool is 
 (`Do you want to proceed? touch approved.txt`, `Would you like to run the following command? $ printf 'yes' > approved.txt`), at most 120 characters. The Claude hook JSON only says "Claude needs your permission".
 An event decides the state only where the screen cannot: a permission dialog that no pattern knows counts as `needs-input` while the input box is hidden, and goes stale when the box is back. A running turn always wins.
 
+
+### Native signals (0.27.5)
+
+Since 0.27.5 the status collection asks the agents' own files before the screen (spike ACTL-0267):
+
+- **Claude session registry** `~/.claude/sessions/<pid>.json` (status `idle`/`busy`/`shell`, `sessionId`, tmux `session:@window.%pane`): read once per collection, matched to the task by its tmux window id; entries of dead processes are ignored.
+- **Claude transcript** pinned by the `SessionStart` / `UserPromptSubmit` hooks (`<state_dir>/<task>/native-session.json`, else the statusLine tap): a turn starts with a `user` record with `promptSource` and ends with `system/turn_duration`; an unanswered `AskUserQuestion` is a question.
+- **Codex rollout** `~/.codex/sessions/YYYY/MM/DD/rollout-*-<thread>.jsonl` of the task's thread: `task_started` / `task_complete` / `turn_aborted`, `request_user_input`.
+
+Files are read from the end (64 KB, growing to 1 MB until a turn boundary shows up) and parsed again only when they grew. A window is *settled* when the files agree: Claude registry `busy`/`shell` with a running turn, or `idle` with an ended one; a Codex rollout in a running turn written within 30 s, or a finished turn. A settled window reuses its last screen (which must have said the same) instead of `tmux capture-pane`; it is captured again when the registry status or the turn changes, a hook event arrives, the capture is 60 s old, or the files disagree (each poll then reads the screen, as before). Questions, dialogs, limits, background shells, the launch and an unconfirmed delivery always read the screen. `watch.native_state: false` turns it off. The watch snapshot's doctor lists `status collection: pollMs …; N screen captures, M settled by session files`.
+
+Measured with 90 synthetic sessions (`npm run bench:status`: 60 Claude, 30 Codex; tmux capture latency calibrated on the host): a steady poll went from 90 captures (~0.4 s on WSL) to none (~35 ms). Unchanged idle-observation files are no longer rewritten and fsynced on every poll (it had cost ~9 s per poll for 90 windows on WSL).
+
+**Hooks.** Claude tasks also get `PermissionRequest` (a structured `needs-input`: `NC-42: Bash: npm run gate -- quick`, no screen read) and `SessionEnd` (its reason is shown for a window that is gone). The per-task settings file is validated before the launch (`claude -p` silently ignores an invalid one). Codex hooks are opt-in (`providers_config.codex.hooks`), see the configuration reference.
+
 ## Notifications
 
 Each notification has the title `agentctl` and a sound. Text per transition: `NC-42: <question>` (needs-input), `NC-42: raport gotowy – <verdict>` (report-ready), `NC-42: skończył turę i czeka na Ciebie – <last words>` (end of a turn without a report; off with `notify.turn_end: false`),

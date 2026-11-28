@@ -1,8 +1,12 @@
 import { spawn } from 'node:child_process';
 import type { ExecResult } from '../runner.ts';
 
-/** Bounded handshake for the single read method, with no thread or agent turn. */
-export function readRateLimits(cmd: string, args: string[], cwd: string | undefined, timeoutMs: number, env: NodeJS.ProcessEnv = process.env): Promise<ExecResult> {
+/** The read methods agentctl sends to a Codex app-server: never a thread, a turn or a command. */
+export type ReadOnlyRpc = { method: 'account/rateLimits/read' } | { method: 'hooks/list'; params: { cwds: string[] } };
+
+/** Bounded handshake for one read method, with no thread or agent turn. */
+export function readRateLimits(cmd: string, args: string[], cwd: string | undefined, timeoutMs: number, env: NodeJS.ProcessEnv = process.env, rpc: ReadOnlyRpc = { method: 'account/rateLimits/read' }): Promise<ExecResult> {
+  if (rpc.method !== 'account/rateLimits/read' && rpc.method !== 'hooks/list') return Promise.resolve({ code: 1, stdout: '', stderr: 'refused: not a read-only method' });
   return new Promise((resolve) => {
     const child = spawn(cmd, args, { cwd, env, stdio: ['pipe', 'pipe', 'pipe'] });
     let buffer = '';
@@ -36,7 +40,7 @@ export function readRateLimits(cmd: string, args: string[], cwd: string | undefi
           if (msg.id === 1 && !completed) {
             if (msg.error) return finish({ code: 1, stdout: '', stderr: 'RPC initialization failed' });
             send({ method: 'initialized', params: {} });
-            send({ id: 2, method: 'account/rateLimits/read' });
+            send({ id: 2, method: rpc.method, ...('params' in rpc ? { params: rpc.params } : {}) });
           } else if (msg.id === 2) finish(msg.error ? { code: 1, stdout: '', stderr: 'RPC request failed' } : { code: 0, stdout: JSON.stringify(msg.result), stderr: '' });
         } catch { /* non-JSON diagnostic */ }
       }

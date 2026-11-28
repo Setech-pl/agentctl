@@ -29,6 +29,14 @@ const CODEX_ASKING = /approval|permission|question|prompt|input[-_ ]requested|us
 
 export function parseCodexEvent(input: unknown): AgentEvent {
   const data = isObject(input) ? input : {};
+  // A Codex hook (stdin, `hook_event_name`): the stable hook command of providers_config.codex.hooks.
+  const hook = str(data.hook_event_name);
+  if (hook) {
+    const name = hook.toLowerCase().replace(/[^a-z]/g, '');
+    if (name === 'stop') return { agent: 'codex', outcome: 'turn-complete', type: 'hook:Stop', text: firstLine(str(data.last_assistant_message) || str(data['last-assistant-message'])) };
+    if (name === 'permissionrequest') return { agent: 'codex', outcome: 'needs-input', type: `hook:PermissionRequest:${str(data.tool_name) || 'unknown'}`, text: codexPermissionText(data) };
+    return { agent: 'codex', outcome: 'ignored', type: `hook:${hook}`, text: '' };
+  }
   const type = str(data.type) || 'unknown';
   if (type === 'agent-turn-complete') {
     if (isCodexTitleTurn(data)) return { agent: 'codex', outcome: 'ignored', type: 'agent-turn-complete:title', text: '' };
@@ -36,6 +44,49 @@ export function parseCodexEvent(input: unknown): AgentEvent {
   }
   if (CODEX_ASKING.test(type)) return { agent: 'codex', outcome: 'needs-input', type, text: clip(str(data.message) || str(data.question) || str(data.command), MAX_QUESTION) };
   return { agent: 'codex', outcome: 'ignored', type, text: '' };
+}
+
+function codexPermissionText(data: Record<string, unknown>): string {
+  const input = isObject(data.tool_input) ? data.tool_input : {};
+  const command = Array.isArray(input.command) ? input.command.filter((x) => typeof x === 'string').join(' ') : str(input.command);
+  const detail = command || str(input.path) || str(input.file_path) || str(data.reason);
+  return clip(`${str(data.tool_name) || 'tool'}${detail ? `: ${detail}` : ''}`, MAX_QUESTION);
+}
+
+/** The Codex hook events agentctl wires (providers_config.codex.hooks). */
+export const CODEX_HOOK_EVENTS = ['SessionStart', 'UserPromptSubmit', 'PermissionRequest', 'Stop'] as const;
+
+const shellWord = (s: string): string => (/^[A-Za-z0-9_@%+=:,./-]+$/.test(s) ? s : `'${s.replace(/'/g, `'\\''`)}'`);
+
+/**
+ * The one hook command of every Codex task: byte-identical for every task and attempt (Codex trusts a hook by the hash of its
+ * command), so the task and the attempt travel in AGENTCTL_TASK and AGENTCTL_ATTEMPT, exported by the launch script.
+ */
+export function codexHookCommand(self: SelfArgv): string {
+  return codexHookWiring(self).command;
+}
+
+/**
+ * The command and the environment it needs. The `/usr/bin/env K=V` prefix of agentctl's own argv (AGENTCTL_HOME, TMUX_TMPDIR,
+ * PATH) would make the command differ between shells, so its values go to the launch script instead (PATH is exported there anyway).
+ */
+export function codexHookWiring(self: SelfArgv): { command: string; env: Record<string, string> } {
+  const argv = stableSelfArgv(self);
+  const env: Record<string, string> = {};
+  if (argv[0] === '/usr/bin/env') {
+    argv.shift();
+    while (/^[A-Za-z_][A-Za-z0-9_]*=/.test(argv[0] ?? '')) {
+      const assignment = argv.shift()!, at = assignment.indexOf('=');
+      if (assignment.slice(0, at) !== 'PATH') env[assignment.slice(0, at)] = assignment.slice(at + 1);
+    }
+  }
+  return { command: [...argv, 'event', '--from-env', '--agent', 'codex'].map(shellWord).join(' '), env };
+}
+
+/** `-c hooks.<Event>=[…]` for a Codex window; Codex reports them as source "sessionFlags" and runs them only once trusted. */
+export function codexHookArgs(self: SelfArgv): string[] {
+  const command = JSON.stringify(codexHookCommand(self));
+  return CODEX_HOOK_EVENTS.flatMap((event) => ['-c', `hooks.${event}=[{hooks=[{type="command",command=${command},timeout=15}]}]`]);
 }
 
 const tomlString = (s: string): string => JSON.stringify(s);
@@ -126,12 +177,14 @@ export function planCodexEvents(input: EventWiringInput): EventWiring {
   const script = path.join(dir, 'codex-notify.sh');
   const forwardFile = path.join(dir, 'codex-forward.json');
   const argv = [...buildCodexNotify(input.task, input.self, undefined, input.attempt), ...(forward?.length ? ['--forward-file', forwardFile] : [])];
+  const hooks = input.config.providersConfig?.codex?.hooks === true;
   return {
-    args: ['-c', `notify=${tomlArray(['sh', script])}`],
+    args: ['-c', `notify=${tomlArray(['sh', script])}`, ...(hooks ? codexHookArgs(input.self) : [])],
+    ...(hooks ? { env: { ...codexHookWiring(input.self).env, AGENTCTL_TASK: input.task, ...(input.attempt ? { AGENTCTL_ATTEMPT: input.attempt } : {}) } } : {}),
     files: [
       { path: script, content: launchScript(argv).replace(/\n$/, ' "$@"\n') },
       ...(forward?.length ? [{ path: forwardFile, content: JSON.stringify(forward) + '\n' }] : []),
     ],
-    note: `events: Codex notify -> agentctl event${forward?.length ? ' (then your own notify)' : ''}`,
+    note: `events: Codex notify -> agentctl event${forward?.length ? ' (then your own notify)' : ''}${hooks ? `; hooks ${CODEX_HOOK_EVENTS.join(', ')} (run once you trust the command in Codex /hooks; agentctl never bypasses hook trust)` : ''}`,
   };
 }

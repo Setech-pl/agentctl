@@ -48,6 +48,7 @@ Per-chat ceilings and floor-first admission are configured in `quotas:`. See the
 | `providers` | global | `[claude, codex]` | Active providers in order; both claude and codex are required, without duplicates. |
 | `providers_config` | mapping | `{}` | g | Per-provider launch overrides: `providers_config.glm.command` and `providers_config.glm.env` (see [GLM](#glm-zai-glm-coding-plan)). |
 | `providers_config.<p>.enforce_matrix` | boolean | `true` for codex, `false` for the others | g | Rewrite a spec whose model/effort is outside the [model matrix](#model-matrix-enforcement) cell of its class to that cell (unless the spec says `model_pin: true`). |
+| `providers_config.codex.hooks` | boolean | `false` | g | Also wire Codex hooks (SessionStart, UserPromptSubmit, PermissionRequest, Stop) as per-task `-c hooks.*` with one stable command (`agentctl event --from-env --agent codex`; the task travels in `AGENTCTL_TASK`). Codex runs them only after you trust that command once in Codex (`/hooks`); agentctl never bypasses hook trust. `agentctl doctor` shows the `trustStatus`. `notify` stays on either way. |
 | `model_matrix` | mapping | MODEL-MATRIX v1.7 | g | Cells over the built-in dispatch matrix: `{<class>: {<provider>: {model, effort}}}` (see [Model matrix enforcement](#model-matrix-enforcement)). |
 | `providers_config.glm.command` | string | `claude-glm` | g | The executable that starts GLM tasks (one name or path, no arguments). |
 | `providers_config.glm.env` | mapping | `{CLAUDE_CODE_AUTO_MODE_SERVER: "0"}` | g | Environment of every GLM task, added to the built-in default; a key you set wins over the default. The Z.ai endpoint and token (`ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`) are refused: they come only from the wrapper. |
@@ -105,6 +106,7 @@ Per-chat ceilings and floor-first admission are configured in `quotas:`. See the
 | `watch.waiting_after` | seconds | `120` | g | How long an idle task may wait before it is worth a notification. |
 | `watch.window_icons` | `true`, `false` or mapping | `true` | g | State icon in front of tmux window names. A mapping replaces single icons by state name (`{working: "▶", needs-input: "❓"}`); `false` leaves the names alone. |
 | `watch.status_line` | boolean | `true` | g | `watch --tmux` shows the task counts in the status bar of the agentctl session. |
+| `watch.native_state` | boolean | `true` | g | Settle working and idle task windows from the agents' own files (Claude session registry + transcript, Codex rollout) and reuse their last screen instead of `tmux capture-pane` on every collection; the screen is read again when the files change or disagree, a hook event arrives, a Codex turn stays silent 30 s, or the capture is a minute old (see [details](details.md#native-signals-0275)). `false`: capture every live window, as before 0.27.5. |
 
 Default icons: `working` ⚙, `background` ⏳, `waiting` ⏸, `needs-input` ?, `needs-trust` 🔒, `limited` ⛔, `report-ready` ✓, `superseded` ↪, `orphan` and `dead` ✗, `closed` ⊘.
 

@@ -1,6 +1,7 @@
 import { appendJournalFile, atomicWriteFileAsync, atomicAppendFileAsync, noteStateWriteFailure } from './atomic-file.ts';
 import { withStateWriteLock, taskLock } from './file-lock.ts';
 import { readRateLimits } from './readonly-rpc.ts';
+import type { ReadOnlyRpc } from './providers/codex-rpc.ts';
 import { spawn, spawnSync } from 'node:child_process';
 import { commandStage, commandStageRemaining } from './command-stage.ts';
 import fs from 'node:fs';
@@ -15,7 +16,7 @@ export interface ExecResult {
 
 export interface ExecOptions {
   env?: NodeJS.ProcessEnv;
-  rpc?: { method: 'account/rateLimits/read' };
+  rpc?: ReadOnlyRpc;
   cwd?: string;
   /** Written to the command's stdin. */
   input?: string;
@@ -73,7 +74,7 @@ export class RealRunner implements Runner {
     const signals = [opts.signal, commandStage.getStore()?.signal].filter(s => s !== undefined);
     const signal = signals.length ? AbortSignal.any(signals) : undefined;
     if (signal?.aborted || timeoutMs <= 0) return { code: 1, stdout: '', stderr: 'ETIMEDOUT or interrupted before launch' };
-    if (opts.rpc) return readRateLimits(cmd, args, opts.cwd, timeoutMs, opts.env);
+    if (opts.rpc) return readRateLimits(cmd, args, opts.cwd, timeoutMs, opts.env, opts.rpc);
     const commandEnv = opts.env ?? process.env;
     const env = cmd === 'tmux' ? tmuxEnv(commandEnv) : commandEnv;
     if (opts.interactive) {

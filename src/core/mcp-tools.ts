@@ -97,7 +97,7 @@ import { answerMenu } from './answer.ts';
 import { promptQueueView, withdrawPrompt } from './prompt-queue.ts';
 import { resolveSpec, splitSpecs } from './spec.ts';
 import type { RawSpec, ResolvedSpec } from './spec.ts';
-import { collectStatus as collectStatusFull, shownRows } from './status.ts';
+import { collectStatus as collectStatusFull, shownRows, statusCollectStats } from './status.ts';
 import type { StatusRow } from './status.ts';
 import { summarizeSpecs } from './summary.ts';
 import { listArchivedRecords, listTaskRecords, readTaskRecordById, readTaskPrompt, setHeaderField, taskFile } from './taskstore.ts';
@@ -2664,6 +2664,7 @@ export async function publishMcpSnapshot(ctx: Context, rows?: StatusRow[], at?: 
     {name: 'config', status: ctx.config.reloadWarning ? 'warn' : 'ok', detail: `${ctx.config.path}${ctx.config.reloadWarning ? `; ${ctx.config.reloadWarning}` : ''}`},
     {name: 'MCP permissions', status: 'ok', detail: ctx.config.mcp.allow.join(', ') || 'writes off'},
     {name: 'task inventory', status: 'ok', detail: `${observed.length} records; per-task report/link checks skipped in snapshot mode`},
+    ...(() => { const s = statusCollectStats(); return s ? [{name: 'status collection', status: 'ok', detail: `pollMs ${s.pollMs}; ${s.windows} live windows: ${s.captures} screen captures, ${s.reused} settled by session files (Claude registry ${s.registry} live sessions)`}] : []; })(),
     {name: 'tools/providers', status: 'warn', detail: 'Version, registration and provider probes deferred; run CLI doctor for installation diagnostics. Watch never starts provider CLIs for this snapshot.'},
     ...[...new Set([...(ctx.config.warnings ?? []), ...quotaWarnings(ctx.config), ...ctx.config.mcp.warnings])].map(detail => ({name: 'config warning', status: 'warn', detail})),
   ];
@@ -2675,7 +2676,7 @@ export async function publishMcpSnapshot(ctx: Context, rows?: StatusRow[], at?: 
     configHash: createHash('sha256').update(JSON.stringify(ctx.config)).digest('hex'),
     providerHolds: readProviderHoldState(ctx.config).holds,
     reservations: readReservations(ctx.config, ctx.runner.now()),
-    rows: observed, live, queue: JSON.parse(queue.text.slice(queue.text.indexOf('\n\n') + 2)), capacity, limits,
+    rows: observed, live, queue: JSON.parse(queue.text.slice(queue.text.indexOf('\n\n') + 2)), capacity, limits, statusStats: statusCollectStats(),
     config: JSON.parse(config.text), doctor };
   if (signal?.aborted) return;
   writeWatchSnapshot(ctx, snapshot);
@@ -2894,7 +2895,6 @@ for (const tool of MCP_TOOLS) {
         const ids = (args.tasks as string[] | undefined) ?? [args.task as string];
         return fail(`${tool.name} preview could not resolve task state within ${budgetS} s: ${ids.map(id => taskFile(ctx.config, windowName(id))).join(', ')}`);
       }
-      const entries = readQueue(ctx.config);
       if (tool.name === 'usage') {
         const usage = usageBudgetFallback(ctx, args);
         if (usage) {
@@ -2903,6 +2903,7 @@ for (const tool of MCP_TOOLS) {
           return { text };
         }
       }
+      const entries = readQueue(ctx.config);
       const queue = `Durable queue (${entries.length}; first 20):\n` + entries.slice(0, 20).map(e => `${e.task}${e.owner ? ` (${e.owner})` : ''}: ${e.status === 'queued' ? 'registered' : e.status}`).join('\n');
       const cached = saved.get(key);
       const stale = cached && ctx.runner.now() - cached.at > 300000;

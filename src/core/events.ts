@@ -138,6 +138,8 @@ export interface EventWiring {
   args: string[];
   /** Files to write before the agent starts. */
   files: { path: string; content: string }[];
+  /** Exported by the launch script (Codex hooks: AGENTCTL_TASK and AGENTCTL_ATTEMPT for the one stable hook command). */
+  env?: Record<string, string>;
   /** For the log of `new`. */
   note: string;
 }

@@ -23,6 +23,7 @@ import { recordJournal } from './journal.ts';
 import { readVerdict } from './verdict.ts';
 import { syncReport } from './report-detect.ts';
 import { isObject } from './util.ts';
+import { nativeSessionFile } from './native-state.ts';
 
 /** Wait for a dialog to be drawn: Claude runs the Notification hook a moment before the screen shows the options. */
 const SCREEN_RETRY_MS = 500;
@@ -89,6 +90,31 @@ async function noteSession(ctx: Context, record: TaskRecord, input: EventInput):
   } catch {
     // counting tokens must not break an event
   }
+}
+
+/** `<state_dir>/<task>/session-end.json`: the reason of the last Claude SessionEnd hook (clear, logout, prompt_input_exit, other). */
+export const sessionEndFile = (config: Context['config'], window: string): string => path.join(taskDir(config, window), 'session-end.json');
+
+/** The SessionEnd of this attempt, if one came: the status of a dead window says why the session ended. */
+export function readSessionEnd(config: Context['config'], record: Pick<TaskRecord, 'window' | 'started' | 'attemptStarted'>): { at: string; reason: string } | undefined {
+  try {
+    const data: unknown = JSON.parse(fs.readFileSync(sessionEndFile(config, record.window), 'utf8'));
+    if (!isObject(data) || typeof data.at !== 'string' || typeof data.reason !== 'string') return undefined;
+    return Date.parse(data.at) < Date.parse(record.attemptStarted ?? record.started) ? undefined : { at: data.at, reason: data.reason };
+  } catch { return undefined; }
+}
+
+/**
+ * ACTL-0275 A: SessionStart and UserPromptSubmit carry session_id and transcript_path: the session file the status reads
+ * instead of the screen (native-state.ts). Claude hooks and trusted Codex hooks alike; an empty transcript path is kept out.
+ */
+async function pinNativeSession(ctx: Context, record: TaskRecord, input: EventInput, now: number): Promise<void> {
+  const data = isObject(input.payload) ? input.payload : {};
+  const hook = input.kind ?? (typeof data.hook_event_name === 'string' ? data.hook_event_name : '');
+  if (!['session-start', 'user-prompt-submit', 'SessionStart', 'UserPromptSubmit'].includes(hook)) return;
+  if (typeof data.session_id !== 'string' || data.session_id === '') return;
+  const transcript = typeof data.transcript_path === 'string' && data.transcript_path !== '' ? data.transcript_path : undefined;
+  await ctx.runner.writeFile(nativeSessionFile(ctx.config, record.window), JSON.stringify({ sessionId: data.session_id, ...(transcript ? { transcript } : {}), at: new Date(now).toISOString(), source: hook }));
 }
 
 export interface EventInput {
@@ -178,10 +204,14 @@ export async function handleEvent(ctx: Context, alerts: Alerts, input: EventInpu
     }
     const target = { task: record.task, window: record.window };
     await noteSession(ctx, record, input);
+    await pinNativeSession(ctx, record, input, now).catch(() => undefined);
+    if (event.type.startsWith('session-end:')) await runner.writeFile(sessionEndFile(ctx.config, record.window), JSON.stringify({ at: new Date(now).toISOString(), reason: event.text || 'other' })).catch(() => undefined);
     let state: string | undefined;
     let text = '';
     if (event.outcome === 'needs-input') {
-      const question = await questionOnScreen(ctx, record);
+      // A PermissionRequest hook names the tool and its input: no screen read is needed to say what is asked.
+      const structured = /^(?:hook:)?permission-request:|^hook:PermissionRequest:/i.test(event.type) && event.text !== '';
+      const question = structured ? event.text : await questionOnScreen(ctx, record);
       state = 'needs-input';
       text = question ? `${record.task}: ${question}` : event.text ? `${record.task}: ${event.text}` : `${record.task} zadaje pytanie i czeka na odpowiedź`;
     } else if (event.outcome === 'turn-complete') {

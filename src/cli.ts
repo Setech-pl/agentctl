@@ -1858,24 +1858,31 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
   program
     .command('event')
     .description('Called by the agents themselves (hooks that "new" sets up): records the event, updates the task state and notifies at once. Always exits 0.')
-    .requiredOption('--task <task>', 'task ID')
+    .option('--task <task>', 'task ID (required unless --from-env)')
     .option('--attempt <id>', 'attempt that owns this hook/session')
+    .option('--from-env', 'take the task and attempt from AGENTCTL_TASK and AGENTCTL_ATTEMPT (the one stable Codex hook command) and the payload from stdin when none is given')
     .addOption(new Option('--agent <agent>', 'the agent that reports').choices([...cliProviders]).makeOptionMandatory())
     .addOption(new Option('--kind <kind>', 'claude/glm: which hook called').choices([...new Set(PROVIDER_IDS.flatMap(id => [...provider(id).events.kinds]))]))
     .option('--forward-file <path>', 'codex: private JSON file containing the original notify command')
     .option('--forward <json>', 'codex: JSON list, the notify command the user had; run with the same JSON after this one')
     .argument('[payload]', 'the event as JSON (codex puts it here; claude sends it on stdin)')
-    .action(async (payload: string | undefined, opts: { task: string; attempt?: string; agent: AgentName; kind?: ClaudeKind; forward?: string; forwardFile?: string }) => {
+    .action(async (payload: string | undefined, opts: { task?: string; attempt?: string; fromEnv?: boolean; agent: AgentName; kind?: ClaudeKind; forward?: string; forwardFile?: string }) => {
       // A hook must never break the agent: whatever happens, the exit code stays 0.
       try {
+        if (opts.fromEnv) {
+          opts.task ??= process.env.AGENTCTL_TASK;
+          opts.attempt ??= process.env.AGENTCTL_ATTEMPT || undefined;
+        }
+        if (!opts.task) throw new AgentctlError('--task is required (or --from-env with AGENTCTL_TASK set)');
         const config = deps.loadConfig();
         const ctx = new Context(deps.makeRunner(false, line), config, () => {}, deps.confirm);
-        const raw = payload ?? (provider(opts.agent).events.payloadFrom === 'stdin' && !deps.stdinIsTTY ? deps.readStdin() : '');
+        const fromStdin = provider(opts.agent).events.payloadFrom === 'stdin' || (opts.fromEnv && payload === undefined);
+        const raw = payload ?? (fromStdin && !deps.stdinIsTTY ? deps.readStdin() : '');
         const forward = opts.forwardFile ? parseJson(fs.readFileSync(opts.forwardFile, 'utf8')) : opts.forward ? parseJson(opts.forward) : undefined;
         const notifier = await makeNotifier(ctx);
         const self = deps.selfArgv?.();
         await handleEvent(ctx, new Alerts(ctx, notifier, { self }), {
-          task: opts.task,
+          task: opts.task!,
           attempt: opts.attempt,
           agent: opts.agent,
           kind: opts.kind,
@@ -2059,7 +2066,7 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
           return;
         }
         const runner = deps.makeRunner(false, line);
-        const checks = await runDoctor(runner, deps.loadConfig);
+        const checks = await runDoctor(runner, deps.loadConfig, undefined, undefined, undefined, undefined, undefined, { self: deps.selfArgv?.() });
         for (const l of renderChecks(checks)) line(l);
         if (checks.some((c) => c.status === 'fail')) {
           line('\nSome required checks failed.');

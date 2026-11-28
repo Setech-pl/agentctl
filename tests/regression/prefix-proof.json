@@ -1190,6 +1190,19 @@
       "MCP-WRITE-PREVIEW: every registered write previews without changing state or sending keys"
     ]
   },
+  "NATIVE0275-CAPTURE": {
+    "rev": "v0.27.4",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "NATIVE0275-CAPTURE: 12 working Claude windows: the second collection captures none of them",
+      "NATIVE0275-CAPTURE: idle Claude windows after a finished turn keep their state without another capture",
+      "NATIVE0275-CAPTURE: settled windows are not captured on every status collection",
+      "NATIVE0275-CAPTURE: 12 working Claude windows: the second collection captures none of them",
+      "NATIVE0275-CAPTURE: idle Claude windows after a finished turn keep their state without another capture"
+    ]
+  },
   "NODES0262-BASE": {
     "rev": "v0.27.2",
     "outcome": "FAILS",
@@ -2432,6 +2445,17 @@
       "SNAP0247: stale MCP status uses durable state and fresh disk with dated capacity, and doctor warns"
     ]
   },
+  "STATUS0275-FSYNC": {
+    "rev": "v0.27.4",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "STATUS0275-FSYNC: a working window keeps the same idle-observation.json file across collections",
+      "STATUS0275-FSYNC: an unchanged idle observation is not rewritten on every collection",
+      "STATUS0275-FSYNC: a working window keeps the same idle-observation.json file across collections"
+    ]
+  },
   "UPGRADE0272": {
     "rev": "v0.27.1",
     "outcome": "FAILS",
@@ -2441,6 +2465,19 @@
       "a failed post-upgrade check restores the previous SHA and config, restarts both roles, and notifies the owner",
       "agentctl-update: release safety",
       "a failed post-upgrade check restores the previous SHA and config, restarts both roles, and notifies the owner"
+    ]
+  },
+  "USAGE0275-FAST": {
+    "rev": "v0.27.4",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "USAGE0275-FAST: a blocked status collection does not push usage to the queue fallback",
+      "USAGE0275-FAST: an old snapshot still answers when the budget runs out, with its age, instead of the queue",
+      "USAGE0275-FAST: usage is served from the watch usage snapshot",
+      "USAGE0275-FAST: a blocked status collection does not push usage to the queue fallback",
+      "USAGE0275-FAST: an old snapshot still answers when the budget runs out, with its age, instead of the queue"
     ]
   },
   "UX0228": {
@@ -2467,19 +2504,6 @@
     ]
   },
   "UX0228-SCOPE": {
-  "USAGE0275-FAST": {
-    "rev": "v0.27.4",
-    "outcome": "FAILS",
-    "failed": 2,
-    "passed": 0,
-    "failing": [
-      "USAGE0275-FAST: a blocked status collection does not push usage to the queue fallback",
-      "USAGE0275-FAST: an old snapshot still answers when the budget runs out, with its age, instead of the queue",
-      "USAGE0275-FAST: usage is served from the watch usage snapshot",
-      "USAGE0275-FAST: a blocked status collection does not push usage to the queue fallback",
-      "USAGE0275-FAST: an old snapshot still answers when the budget runs out, with its age, instead of the queue"
-    ]
-  },
     "rev": "v0.22.5",
     "outcome": "FAILS",
     "failed": 1,

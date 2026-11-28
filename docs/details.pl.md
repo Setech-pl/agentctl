@@ -192,6 +192,21 @@ ani nie zapisuje Twojego configu, więc z nich nie korzysta. Narzędzie `request
 (`Do you want to proceed? touch approved.txt`, `Would you like to run the following command? $ printf 'yes' > approved.txt`), najwyżej 120 znaków. JSON hooka Claude mówi tylko „Claude needs your permission”.
 Zdarzenie rozstrzyga o stanie tylko tam, gdzie ekran nie może: dialog uprawnień, którego nie zna żaden wzorzec, liczy się jako `needs-input`, dopóki pole wejściowe jest ukryte, i traci ważność, gdy pole wraca. Trwająca tura zawsze wygrywa.
 
+
+### Sygnały natywne (0.27.5)
+
+Od 0.27.5 odczyt stanu pyta najpierw pliki samych agentów, a dopiero potem ekran (spike ACTL-0267):
+
+- **Rejestr sesji Claude** `~/.claude/sessions/<pid>.json` (status `idle`/`busy`/`shell`, `sessionId`, tmux `session:@okno.%panel`): czytany raz na odczyt, dopasowany do zadania po identyfikatorze okna tmux; wpisy martwych procesów są pomijane.
+- **Transkrypt Claude** przypięty przez hooki `SessionStart` / `UserPromptSubmit` (`<state_dir>/<task>/native-session.json`, inaczej z tapu statusLine): tura zaczyna się rekordem `user` z `promptSource` i kończy `system/turn_duration`; nieodpowiedziane `AskUserQuestion` to pytanie.
+- **Rollout Codexa** `~/.codex/sessions/RRRR/MM/DD/rollout-*-<wątek>.jsonl` wątku zadania: `task_started` / `task_complete` / `turn_aborted`, `request_user_input`.
+
+Pliki są czytane od końca (64 KB, rośnie do 1 MB, aż pojawi się granica tury) i parsowane ponownie tylko, gdy urosły. Okno jest *ustalone*, gdy pliki się zgadzają: rejestr Claude `busy`/`shell` z trwającą turą albo `idle` z zakończoną; rollout Codexa z trwającą turą zapisany w ciągu 30 s albo z zakończoną turą. Ustalone okno używa swojego ostatniego ekranu (który musiał mówić to samo) zamiast `tmux capture-pane`; ekran jest czytany znowu przy zmianie statusu rejestru lub tury, nowym zdarzeniu z hooka, po 60 s albo gdy pliki się nie zgadzają (wtedy jak dotąd przy każdym odczycie). Pytania, dialogi, limity, procesy w tle, start i niepotwierdzone dostarczenie zawsze czytają ekran. `watch.native_state: false` wyłącza mechanizm. Doctor w snapshocie watch pokazuje `status collection: pollMs …; N screen captures, M settled by session files`.
+
+Pomiar dla 90 syntetycznych sesji (`npm run bench:status`: 60 Claude, 30 Codex; opóźnienie zrzutu tmux skalibrowane na hoście): ustalony odczyt spadł z 90 zrzutów (~0,4 s na WSL) do zera (~35 ms). Niezmienione pliki obserwacji bezczynności nie są już zapisywane i synchronizowane (fsync) przy każdym odczycie (kosztowało to ~9 s na odczyt dla 90 okien na WSL).
+
+**Hooki.** Zadania Claude dostają też `PermissionRequest` (ustrukturyzowane `needs-input`: `NC-42: Bash: npm run gate -- quick`, bez czytania ekranu) i `SessionEnd` (powód jest pokazywany dla okna, którego już nie ma). Plik ustawień zadania jest sprawdzany przed startem (`claude -p` po cichu pomija niepoprawny). Hooki Codexa są opcjonalne (`providers_config.codex.hooks`), zob. opis konfiguracji.
+
 ## Powiadomienia
 
 Każde powiadomienie ma tytuł `agentctl` i dźwięk. Tekst na przejście: `NC-42: <pytanie>` (needs-input), `NC-42: raport gotowy – <werdykt>` (report-ready), `NC-42: skończył turę i czeka na Ciebie – <ostatnie słowa>` (koniec tury bez raportu; wyłączane przez `notify.turn_end: false`),

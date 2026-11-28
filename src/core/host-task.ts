@@ -159,7 +159,7 @@ if(typeof data.session_id==='string')receipt.session={id:data.session_id,file:da
 if(typeof data['thread-id']==='string')receipt.session={id:data['thread-id']};
 const submitted=kind==='user-prompt-submit'?data.prompt:undefined;
 if(delivery?.attempt===attempt && submitted!==undefined && norm(submitted)===norm(delivery.prompt))receipt.evidence={deliveryId:delivery.id,accepted:true,at};
-let outcome=kind==='stop'||data.type==='agent-turn-complete'?'turn-complete':kind==='notification'&&/permission_prompt|elicitation|agent_needs_input|worker_permission_prompt/.test(data.notification_type||'')?'needs-input':kind==='stop-failure'?(/overloaded/.test(data.error||'')?'overloaded':/rate_limit|billing_error/.test(data.error||'')?'limited':'error'):null;
+let outcome=kind==='stop'||data.type==='agent-turn-complete'?'turn-complete':kind==='permission-request'?'needs-input':kind==='notification'&&/permission_prompt|elicitation|agent_needs_input|worker_permission_prompt/.test(data.notification_type||'')?'needs-input':kind==='stop-failure'?(/overloaded/.test(data.error||'')?'overloaded':/rate_limit|billing_error/.test(data.error||'')?'limited':'error'):null;
 if(outcome)receipt.event={outcome,at,type:kind||data.type,text:String(data.message||data.last_assistant_message||data['last-assistant-message']||data.error_details||'').slice(0,200)};
 write(dir+'/receipt.json',receipt);
 const f=args.indexOf('--forward');if(f>=0){try{const [cmd,...argv]=JSON.parse(args[f+1]);cp.spawnSync(cmd,[...argv,JSON.stringify(data)],{stdio:'ignore'})}catch{}}

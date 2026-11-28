@@ -12,6 +12,9 @@ import { collectDisk, diskLine } from './disk.ts';
 import { projectGuide } from './guide.ts';
 import { developmentEnvironment, installation } from './installation.ts';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
+import { codexHookArgs, codexHookWiring } from './providers/codex-events.ts';
+import { agentHomes } from './usage-sources.ts';
 import os from 'node:os';
 import path from 'node:path';
 import { INSTALL_HINTS } from './agents.ts';
@@ -90,6 +93,31 @@ async function managerChecks(runner: Runner, config: GlobalConfig, tmuxOk: boole
 }
 
 /** Probe the machine: required tools fail the check, optional ones only warn. */
+/**
+ * ACTL-0275 A: Codex hooks (providers_config.codex.hooks). They are per-task `-c hooks.*` session flags with one stable command;
+ * Codex runs them only after the owner trusts that command (its hash), and agentctl never passes --dangerously-bypass-hook-trust.
+ * The CLI doctor asks a short-lived `codex app-server` for `hooks/list` (read-only: no thread, no turn) and reports trustStatus.
+ */
+export async function codexHookCheck(runner: Runner, config: GlobalConfig, self: string[] | undefined, cwd: string | undefined, cachedOnly: boolean): Promise<{ status: Check['status']; detail: string }> {
+  if (config.providersConfig?.codex?.hooks !== true) return { status: 'ok', detail: 'off (providers_config.codex.hooks: false); notify reports agent-turn-complete; approvals and questions come from the rollout and the screen' };
+  if (!self) return { status: 'ok', detail: 'on: SessionStart, UserPromptSubmit, PermissionRequest, Stop with one stable command; trustStatus is checked by the CLI doctor' };
+  const wiring = codexHookWiring(self);
+  const hash = `sha256:${createHash('sha256').update(wiring.command).digest('hex')}`;
+  if (cachedOnly) return { status: 'ok', detail: `on: command ${wiring.command} (${hash.slice(0, 19)}…); trustStatus is checked by the CLI doctor` };
+  const args = ['-c', 'check_for_update_on_startup=false', ...codexHookArgs(self), 'app-server'];
+  const result = await runner.exec('codex', args, { readOnly: true, timeoutMs: 8000, rpc: { method: 'hooks/list', params: { cwds: [cwd ?? os.homedir()] } }, env: { ...process.env, CODEX_HOME: agentHomes(config).codex } });
+  let statuses: string[] = [];
+  try {
+    const data = JSON.parse(result.stdout) as { data?: { hooks?: { command?: string; source?: string; trustStatus?: string }[] }[] };
+    statuses = (data.data ?? []).flatMap((entry) => entry.hooks ?? []).filter((h) => h.command === wiring.command).map((h) => String(h.trustStatus ?? 'unknown'));
+  } catch { /* no answer: reported below */ }
+  if (result.code !== 0 || statuses.length === 0) return { status: 'warn', detail: `on, trustStatus unknown (codex app-server hooks/list: ${result.code !== 0 ? result.stderr.trim() || `exit ${result.code}` : 'our command not listed'}); command ${wiring.command}` };
+  const trusted = statuses.every((s) => s === 'trusted');
+  return trusted
+    ? { status: 'ok', detail: `on, trustStatus trusted (${statuses.length} events); command ${wiring.command}` }
+    : { status: 'warn', detail: `on, trustStatus ${[...new Set(statuses)].join('/')}: Codex does not run them until you trust this command once in Codex (/hooks); agentctl never bypasses hook trust (${hash.slice(0, 19)}…). Command: ${wiring.command}` };
+}
+
 export async function runDoctor(
   runner: Runner,
   loadConfig: () => GlobalConfig = loadGlobalConfig,
@@ -98,7 +126,7 @@ export async function runDoctor(
   platform: string = os.platform(),
   home: string = os.homedir(),
   env: NodeJS.ProcessEnv = process.env,
-  options: { cachedOnly?: boolean; onTiming?: (name: string, ms: number) => void } = {},
+  options: { cachedOnly?: boolean; onTiming?: (name: string, ms: number) => void; self?: string[] } = {},
 ): Promise<Check[]> {
   cwd = cwd === undefined ? safeCwd() : cwd;
   const cachedOnly = options.cachedOnly ?? cachedRequest();
@@ -161,6 +189,11 @@ export async function runDoctor(
     const detection = await adapter.detect(runner, config);
     if (config && !isActive(config, id) && !detection.found) continue;
     for (const check of adapter.doctor(detection, env, config)) add(check.name, check.level, check.text);
+  }
+
+  if (config && isActive(config, 'codex')) {
+    const hooks = await codexHookCheck(runner, config, options.self, cwd ?? undefined, cachedOnly);
+    add('codex hooks', hooks.status, hooks.detail);
   }
 
   if (config) for (const warning of quotaWarnings(config)) add('quotas', 'warn', warning);

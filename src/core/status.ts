@@ -27,7 +27,9 @@ import { syncMirror } from './mirror.ts';
 import type { MirrorResult } from './mirror.ts';
 import { classifyScreen, taskState } from './state.ts';
 import { deliveryEvidence, deliveryNote } from './prompt-delivery.ts';
-import { readStoredEvent } from './event-command.ts';
+import { readSessionEnd, readStoredEvent } from './event-command.ts';
+import { claudeRegistryDir, nativeVerdict, readClaudeRegistry } from './native-state.ts';
+import type { ClaudeLive, NativeVerdict } from './native-state.ts';
 import { extractQuestion } from './events.ts';
 import type { TaskState } from './state.ts';
 import { taskProgress } from './progress.ts';
@@ -192,6 +194,33 @@ export interface CollectOptions {
 
 const idleObservations = new Map<string, { working: boolean; idle: number; attempt: string; observedWork: boolean; workStopAt?: string }>();
 
+/**
+ * ACTL-0275 A: the last screen of a window, kept while the agent's own files (Claude registry + transcript, Codex rollout) say
+ * nothing changed. A capture is reused only when the files settle the state (working or turn-done), the files' key (registry
+ * status, phase, turn) is the one of that capture, the capture agreed with the files, no event arrived after it and it is younger
+ * than NATIVE_SCREEN_MAX_AGE_MS. Otherwise the window is captured as before (the screen stays the last resort).
+ */
+const nativeScreens = new Map<string, { identity: string; key: string; at: number; screen: string }>();
+export const NATIVE_SCREEN_MAX_AGE_MS = 60_000;
+
+/** The cost of the last collection: wall time, captures made and captures the session files made unnecessary. */
+export interface StatusCollectStats { at: number; pollMs: number; windows: number; captures: number; reused: number; registry: number }
+let lastStats: StatusCollectStats | undefined;
+export const statusCollectStats = (): StatusCollectStats | undefined => lastStats;
+
+/** "Claude session ended (logout)": the SessionEnd hook of this attempt, for a window that is gone. */
+function sessionEndHint(config: Context['config'], record: TaskRecord): string | null {
+  const end = readSessionEnd(config, record);
+  return end ? `sesja Claude zakończona (SessionEnd: ${end.reason})` : null;
+}
+
+/** Native signals settle only tasks whose prompt is delivered and whose launch is over: those phases keep reading the screen. */
+function nativeEligible(config: Context['config'], record: TaskRecord, now: number): boolean {
+  if (config.watch.nativeState === false || record.host || (record.agent !== 'claude' && record.agent !== 'codex')) return false;
+  if (record.promptDelivery !== undefined && record.promptDelivery !== 'sent') return false;
+  return !(record.launchAt && inLaunchGrace(config, record, now));
+}
+
 /** The per-record loop yields to the event loop every this many records, so board ticks and key presses interleave. */
 export const STATUS_CHUNK = 25;
 
@@ -226,6 +255,11 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
     }
   }
   const tokenRecords: TaskRecord[] = [];
+  const collectStarted = Date.now();
+  const stats = { captures: 0, reused: 0, windows: 0 };
+  // One read of the Claude session registry per collection (per CLAUDE_CONFIG_DIR), only when a Claude task needs it.
+  const registries = new Map<string, Map<string, ClaudeLive>>();
+  const registryOf = (record: TaskRecord) => { const dir = claudeRegistryDir(config, record); let r = registries.get(dir); if (!r) registries.set(dir, r = readClaudeRegistry(dir)); return r; };
   let sinceYield = 0;
   for (const { source, record, archived } of records) {
     // The synchronous sections of this loop are long with hundreds of archived tasks; yield so keys interleave.
@@ -285,10 +319,27 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
     let screenText = '';
     let screenRead = !alive;
     if (alive && !unreachable) {
-      let screen;
-      try { screen = record.host && (opts.cachedOnly || opts.remoteCachedOnly) ? ctx.hosts.cachedCapture(record.host, record.window) : await (record.host ? tmux : ctx.localTmux).capture(record.window, undefined, infos, record.windowId); }
-      catch (error) { if (!(error instanceof HostUnreachable)) throw error; unreachable = true; screen = { code: 255, stdout: '', stderr: error.message }; }
-      if (screen.code === 0) { screenText = screen.stdout; screenRead = true; }
+      stats.windows++;
+      const now = runner.now();
+      const nativeKey = `${config.stateDir}:${record.window}`;
+      const identity = `${record.attemptId ?? record.started}:${record.windowId ?? ''}`;
+      let verdict: NativeVerdict | undefined;
+      try { verdict = !archived && nativeEligible(config, record, now) ? nativeVerdict(config, record, record.agent === 'claude' ? registryOf(record) : new Map(), now) : undefined; } catch { verdict = undefined; }
+      const kept = verdict?.phase ? nativeScreens.get(nativeKey) : undefined;
+      const eventAt = Date.parse(readStoredEvent(config, record)?.at ?? '');
+      if (kept && kept.identity === identity && kept.key === verdict!.key && now - kept.at >= 0 && now - kept.at < NATIVE_SCREEN_MAX_AGE_MS && !(eventAt >= kept.at)) {
+        screenText = kept.screen; screenRead = true; stats.reused++;
+      } else {
+        let screen;
+        try { screen = record.host && (opts.cachedOnly || opts.remoteCachedOnly) ? ctx.hosts.cachedCapture(record.host, record.window) : await (record.host ? tmux : ctx.localTmux).capture(record.window, undefined, infos, record.windowId); }
+        catch (error) { if (!(error instanceof HostUnreachable)) throw error; unreachable = true; screen = { code: 255, stdout: '', stderr: error.message }; }
+        if (!record.host || !(opts.cachedOnly || opts.remoteCachedOnly)) stats.captures++;
+        if (screen.code === 0) { screenText = screen.stdout; screenRead = true; }
+        // Keep the capture for the next polls only when the screen says what the files say.
+        const agrees = verdict?.phase && screen.code === 0 && classifyScreen(screenText, config.agents[record.agent as AgentName] ?? provider(record.agent as AgentName).defaultSettings()) === (verdict.phase === 'working' ? 'working' : 'idle');
+        if (agrees) { if (nativeScreens.size > 2000) nativeScreens.delete(nativeScreens.keys().next().value!); nativeScreens.set(nativeKey, { identity, key: verdict!.key, at: now, screen: screenText }); }
+        else nativeScreens.delete(nativeKey);
+      }
     }
     const screenAgent = record.agent === 'unknown' ? guessAgent(screenText) : record.agent;
     const settings = config.agents[screenAgent] ?? provider(screenAgent).defaultSettings();
@@ -339,7 +390,8 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
     let release: (() => void) | undefined;
     try { if (!opts.cachedOnly && !runner.dryRun && alive && !archived) release = tryFileLock(`${observationFile}.lock`); } catch { /* read-only state: retain process-local observations */ }
     let prev = idleObservations.get(observationKey);
-    if (!historical) try { const stored = JSON.parse(fs.readFileSync(observationFile, 'utf8')); if (typeof stored.attempt === 'string' && typeof stored.idle === 'number' && typeof stored.working === 'boolean' && typeof stored.observedWork === 'boolean') prev = stored; } catch { /* first observation */ }
+    let storedObservation: string | undefined;
+    if (!historical) try { storedObservation = fs.readFileSync(observationFile, 'utf8'); const stored = JSON.parse(storedObservation); if (typeof stored.attempt === 'string' && typeof stored.idle === 'number' && typeof stored.working === 'boolean' && typeof stored.observedWork === 'boolean') prev = stored; } catch { /* first observation */ }
     const observation = prev?.attempt === identity ? prev : { working: true, idle: 0, attempt: identity, observedWork: false };
     if (!screenRead && state === 'waiting') state = 'working';
     if (state === 'working' || state === 'background') { observation.working = true; observation.idle = 0; observation.observedWork = true; observation.workStopAt = stored?.at ?? record.turnEndedAt; }
@@ -352,7 +404,8 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
     } else { observation.working = false; observation.idle = 0; }
     if (!historical && !opts.cachedOnly && !reportState.exists && (state === 'waiting' || !alive)) reportCandidate = candidates()[0]?.file;
     if (!historical) idleObservations.set(observationKey, observation);
-    if (release) { try { atomicWriteFile(observationFile, JSON.stringify(observation)); } catch { /* observation persistence is best effort */ } finally { release(); } }
+    // STATUS0275-FSYNC: an unchanged observation is not written (and fsynced) again on every collection of every live window.
+    if (release) { try { const text = JSON.stringify(observation); if (text !== storedObservation) atomicWriteFile(observationFile, text); } catch { /* observation persistence is best effort */ } finally { release(); } }
     // Still being written (no report-end yet, or not settled): readOutputs says `outputs_pending` and judges nothing.
     const outputData = !shallow && reportReady ? await readOutputs(ctx, record, { cachedOnly: opts.cachedOnly || !!record.host && opts.remoteCachedOnly }) : undefined;
     let verdict: OutputVerdict | undefined;
@@ -413,6 +466,7 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
       progress,
       collide: [],
       hint: [unreachable ? `${ctx.hosts.connection(record.host!).detail}; retry at ${new Date(ctx.hosts.connection(record.host!).retryAt).toISOString()}` : null, record.host ? remoteAttachHint(config, record) : null, lossHint,
+        !alive && !historical && (record.agent === 'claude' || record.agent === 'glm') ? sessionEndHint(config, record) : null,
         launchExit ? launchExitText(launchExit) : paneExit !== undefined ? `kod wyjścia ${paneExit ?? 'n/d'}; watch zachowa ekran wyjścia` : null,
         reportCandidate && reportCandidate !== record.report && !reportState.exists ? `Raport poza ścieżką kanoniczną; użyj report_from ze ścieżką ${reportCandidate}` : null, writeFailure ? `State write failed: ${writeFailure.reason}; old TASK.md preserved` : startupDialog ? record.promptError : unconfirmed ? record.promptError : record.promptDelivery === 'confirming' || record.promptDelivery === 'sending' ? (deliveryNote(record) ?? 'dostarczenie niepotwierdzone – sprawdzam; watch confirms within delivery_confirm_s') : record.promptDelivery === 'pending' ? 'original prompt pending; watch sends it once after folder trust and empty ready input' : stateHint(record.task, state, record.pin === true, record.supersededBy), !record.reportConfirmed && record.reportSource && path.normalize(record.reportSource) !== path.normalize(record.report) ? `raport pochodzi z kopii ${record.reportSource} – sprawdź` : null, record.reviewFreshness].filter(Boolean).join('; ') || null,
       // Codex: the session log names a pending request_user_input question exactly (the text of the expanded view),
@@ -504,6 +558,7 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
     for (const row of rows) row.tokens = tokens.get(row.task) ?? null;
   }
   attachCollisions(rows, config.collisions.ignore, config.collisions.enabled);
+  lastStats = { at: runner.now(), pollMs: Date.now() - collectStarted, windows: stats.windows, captures: stats.captures, reused: stats.reused, registry: [...registries.values()].reduce((n, r) => n + r.size, 0) };
   return rows;
 }
 

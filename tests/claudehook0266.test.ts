@@ -46,7 +46,7 @@ it('CLAUDEHOOK0266-SETTINGS: generated Claude settings hold only command hooks (
   const { unsupportedSessionStartHooks } = await import('../src/core/providers/claude-events.ts') as { unsupportedSessionStartHooks: (files: string[]) => string[] };
   const settings = buildClaudeSettings('NC-1', ['agentctl'], undefined, 'att-1');
   const hooks = settings.hooks as Record<string, { hooks: { type: string; command: string }[] }[]>;
-  assert.deepEqual(Object.keys(hooks).sort(), ['Notification', 'SessionStart', 'Stop', 'StopFailure', 'UserPromptSubmit']);
+  assert.deepEqual(Object.keys(hooks).sort(), ['Notification', 'PermissionRequest', 'SessionEnd', 'SessionStart', 'Stop', 'StopFailure', 'UserPromptSubmit']);
   for (const groups of Object.values(hooks)) for (const group of groups) for (const hook of group.hooks) assert.equal(hook.type, 'command');
   for (const version of ['2.1.323', '2.1.332']) assert.deepEqual(acceptedBy(version, settings), [], version);
 

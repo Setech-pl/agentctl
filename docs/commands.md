@@ -1856,10 +1856,11 @@ agentctl event [options] [payload]
 
 | Option | Meaning | Notes |
 |---|---|---|
-| `--task <task>` | task ID | required |
+| `--task <task>` | task ID (required unless --from-env) |  |
 | `--attempt <id>` | attempt that owns this hook/session |  |
+| `--from-env` | take the task and attempt from AGENTCTL_TASK and AGENTCTL_ATTEMPT (the one stable Codex hook command) and the payload from stdin when none is given |  |
 | `--agent <agent>` | the agent that reports | one of `claude`, `codex`; required |
-| `--kind <kind>` | claude/glm: which hook called | one of `notification`, `stop`, `stop-failure`, `user-prompt-submit`, `session-start` |
+| `--kind <kind>` | claude/glm: which hook called | one of `notification`, `stop`, `stop-failure`, `user-prompt-submit`, `session-start`, `permission-request`, `session-end` |
 | `--forward-file <path>` | codex: private JSON file containing the original notify command |  |
 | `--forward <json>` | codex: JSON list, the notify command the user had; run with the same JSON after this one |  |
 

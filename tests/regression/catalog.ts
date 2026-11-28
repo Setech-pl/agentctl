@@ -28,6 +28,8 @@ export interface BugEntry {
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'STATUS0275-FSYNC', fixedIn: '0.27.5', symptom: 'Every status collection rewrote and fsynced the unchanged idle-observation file of every live window (about 100 ms each on WSL: 9 s per poll for 90 windows).', scenarios: [s('native0275-capture.test.ts', '^STATUS0275-FSYNC:')] },
+  { id: 'NATIVE0275-CAPTURE', fixedIn: '0.27.5', symptom: 'Every status collection ran tmux capture-pane for every live task window and guessed its state from the screen (4.6 s for 90 windows under load), even when the Claude registry and transcript already settled it.', scenarios: [s('native0275-capture.test.ts', '^NATIVE0275-CAPTURE:')] },
   { id: 'USAGE0275-FAST', fixedIn: '0.27.5', symptom: 'MCP usage spent its whole response budget in the status collection and token aggregation and answered only with the durable queue fallback (prod 0.26.5, 25 s budget).', scenarios: [s('usage0275.test.ts', '^USAGE0275-FAST:')] },
   { id: 'MATRIX0275-ENFORCE', fixedIn: '0.27.5', symptom: 'A Codex spec ran the model/effort it named (or the configured default) instead of the MODEL-MATRIX v1.7 cell of its class.', scenarios: [s('matrix0275-enforce.test.ts', '^MATRIX0275-ENFORCE:')] },
   { id: 'REL0274-EVENTS-IO', fixedIn: '0.27.4', proofAgainst: 'fad4532e64aad8ffc3e78fc3135e9a2efc9bbff0', symptom: 'After merging v0.26.5, every scoped events read reopened each TASK.md to count ready reports instead of reusing the indexed headers.', scenarios: [s('review0256.test.ts', '^REVIEW0256-EVENTS:')] },

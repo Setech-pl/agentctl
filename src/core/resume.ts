@@ -185,7 +185,7 @@ async function startResumed(ctx: Context, plan: ResumePlan, opts: ResumeOptions)
       }
     }
     const remoteArgs = c.host ? await installRemoteHooks(ctx, { host: c.host, remoteDir: record.remoteDir, agent: c.agent, task: c.task }, record) : undefined;
-    let launchEnv = launchEnvironment(config, order, record.env);
+    let launchEnv = { ...launchEnvironment(config, order, record.env), ...wiring?.env };
     if (record.reviewMode) launchEnv = await readonlyReviewEnvironment(ctx, record, launchEnv);
     const launch = { ...order, remoteControl: record.remoteControl, command: providerCommand(config, c.agent) };
     const settings = config.agents[c.agent], hooks = remoteArgs ?? wiring?.args;

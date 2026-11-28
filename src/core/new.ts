@@ -347,7 +347,7 @@ async function startTasks(ctx: Context, requested: ResolvedSpec[], opts: NewOpti
       }
     }
 
-    let launchEnv = launchEnvironment(config, spec, spec.env);
+    let launchEnv = { ...launchEnvironment(config, spec, spec.env), ...wiring?.env };
     if (spec.reviewMode) launchEnv = await readonlyReviewEnvironment(ctx, spec, launchEnv);
     const remoteArgs = spec.host ? await installRemoteHooks(ctx, spec, record) : undefined;
 
