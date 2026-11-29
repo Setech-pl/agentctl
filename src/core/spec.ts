@@ -7,7 +7,7 @@ import { validateLaunch, ANTHROPIC_SECRET_ENV } from './safety.ts';
 import { provider, isActive, activeProviders } from './providers/registry.ts';
 import { PROVIDER_IDS } from './providers/types.ts';
 import { pollWarning } from './poll-hint.ts';
-import { classNames, matrixClass, explicitOnlyModel, dispatchMatrix, enforceOrder, inferClass, ENFORCE_MATRIX_DEFAULT, bannedModelsOf, replaceBanned } from './matrix.ts';
+import { classNames, matrixClass, explicitOnlyModel, dispatchMatrix, enforceOrder, inferClass, ENFORCE_MATRIX_DEFAULT, bannedModelsOf, replaceBanned, capEffort } from './matrix.ts';
 import { normalizeDependencyVerdict, VERDICTS } from './outputs.ts';
 import { resolveSpecWall } from './wall-config.ts';
 import type { OutputVerdict } from './outputs.ts';
@@ -137,6 +137,10 @@ export interface ResolvedSpec {
   matrixRewrite?: { from: string; to: string; banned?: string };
   /** `model_pin: true` kept an order that is outside the matrix. */
   matrixPinned?: boolean;
+  /** EFFORT0277-PIN: an effort above high without `effort_pin` ran as high ("xhigh" → "high"). */
+  effortCap?: { from: string; to: string };
+  /** EFFORT0277-PIN: `effort_pin: true` kept an effort above high; the one-line reason. */
+  effortPin?: string;
   peakOk?: boolean;
   /** Non-fatal diagnostics shown in the preview (a class overridden by an explicit model/effort, a same-provider reviewer, …). */
   warnings?: string[];
@@ -229,7 +233,7 @@ export interface ResolveContext {
 /** Task IDs whose window name is one agentctl uses for itself (`watch`, `board`, `manager`). */
 export const RESERVED_TASK_IDS = ['WATCH', 'BOARD', 'MANAGER'];
 
-export const SPEC_KEYS = ['task', 'agent', 'class', 'model', 'effort', 'repos', 'links', 'setup', 'env', 'review_of', 'review', 'merge_base_check', 'report', 'pin', 'remote_control', 'weight', 'priority', 'after', 'after_verdict', 'touches', 'cohort', 'owner', 'wall', 'read_only', 'host', 'integration', 'keep_cache', 'peak_ok', 'base_task', 'reuse_worktree', 'artifacts', 'results', 'start_after', 'at', 'on_pass', 'model_pin'];
+export const SPEC_KEYS = ['task', 'agent', 'class', 'model', 'effort', 'repos', 'links', 'setup', 'env', 'review_of', 'review', 'merge_base_check', 'report', 'pin', 'remote_control', 'weight', 'priority', 'after', 'after_verdict', 'touches', 'cohort', 'owner', 'wall', 'read_only', 'host', 'integration', 'keep_cache', 'peak_ok', 'base_task', 'reuse_worktree', 'artifacts', 'results', 'start_after', 'at', 'on_pass', 'model_pin', 'effort_pin', 'effort_pin_reason'];
 export const REPO_KEYS = ['path', 'worktree', 'base', 'base_task', 'branch', 'setup'];
 
 function label(raw: RawSpec): string {
@@ -302,7 +306,13 @@ export function resolveSpec(raw: RawSpec, ctx: ResolveContext): ResolvedSpec {
   if (h.read_only !== undefined && typeof h.read_only !== 'boolean') p.add('read_only must be boolean');
   if (h.model_pin !== undefined && typeof h.model_pin !== 'boolean') p.add('model_pin must be boolean');
   const specAgent = (typeof h.agent === 'string' && (AGENT_NAMES as readonly string[]).includes(h.agent) ? h.agent as AgentName : parseEnumValue(h.agent, activeProviders(config), 'agent', p));
-  const specEffort = parseEnumValue(h.effort, EFFORTS, 'effort', p);
+  if (h.effort_pin !== undefined && typeof h.effort_pin !== 'boolean') p.add('effort_pin must be boolean');
+  // EFFORT0277-PIN: an effort above high (xhigh, max, ultra) on a capped provider needs effort_pin: true and a one-line reason.
+  const effortPinReason = typeof h.effort_pin_reason === 'string' ? h.effort_pin_reason.trim() : undefined;
+  if (h.effort_pin_reason !== undefined && (!effortPinReason || /[\r\n]/.test(effortPinReason) || effortPinReason.length > 200)) p.add('effort_pin_reason must be one non-empty line (at most 200 characters)');
+  if (h.effort_pin === true && h.effort_pin_reason === undefined) p.add('effort_pin: true needs effort_pin_reason: <one line why this task needs more than high>');
+  const ultra = h.effort === 'ultra';
+  const specEffort = ultra ? 'max' as const : parseEnumValue(h.effort, EFFORTS, 'effort', p);
   let specClass: string | undefined;
   if (h.class !== undefined && h.class !== null) {
     if (typeof h.class === 'string' && (h.class === 'perf' || matrixClass(h.class))) specClass = h.class;
@@ -477,7 +487,7 @@ export function resolveSpec(raw: RawSpec, ctx: ResolveContext): ResolvedSpec {
   }
   const orderedModel = specModel ?? classCell?.model ?? project?.defaults.model ?? config.defaults.model ?? 'default';
   const orderedEffort = specEffort ?? classCell?.effort ?? project?.defaults.effort ?? config.defaults.effort ?? 'high';
-  // MODEL-MATRIX v1.8: an enforcing provider (codex by default) runs the class cell; `model_pin: true` keeps an order outside it.
+  // MODEL-MATRIX v1.9: an enforcing provider (codex by default) runs the class cell; `model_pin: true` keeps an order outside it.
   const modelClass = specClass === 'perf' ? undefined : specClass ?? (reviewOf ? 'review' : task ? inferClass(task) : undefined);
   const enforced = agent ? config.providersConfig?.[agent]?.enforceMatrix ?? ENFORCE_MATRIX_DEFAULT[agent] : false;
   const decision = agent && modelClass ? enforceOrder({ agent, model: orderedModel, effort: orderedEffort, class: modelClass, inferred: !specClass, enforce: enforced, pin: h.model_pin === true, matrix: dispatch }) : undefined;
@@ -489,7 +499,9 @@ export function resolveSpec(raw: RawSpec, ctx: ResolveContext): ResolvedSpec {
   if (decision?.rewrittenFrom || banned) { const kept = classWarnings.filter((w) => !w.endsWith('the explicit value wins')); classWarnings.length = 0; classWarnings.push(...kept); }
   const enforcedEffort = banned?.effort ?? decision?.effort ?? orderedEffort;
   const effortMapping = agent ? mapEffort({agent, model, effort: enforcedEffort}) : {effort: enforcedEffort};
-  const effort = effortMapping.effort;
+  const capped = agent ? capEffort({ agent, effort: effortMapping.effort, label: ultra && effortMapping.effort === specEffort ? 'ultra' : undefined, pin: h.effort_pin === true && !!effortPinReason }) : undefined;
+  if (capped?.error) p.add(capped.error);
+  const effort = capped?.effort ?? effortMapping.effort;
   if (effortMapping.warning) classWarnings.push(effortMapping.warning);
   // Restricted models (k3.1-pro*, gpt-6-astra): an explicit `model:` or an explicit-only class, never a default.
   if (agent && (specModel === undefined || decision?.rewrittenFrom || banned) && explicitOnlyModel(agent, model)) {
@@ -659,6 +671,8 @@ export function resolveSpec(raw: RawSpec, ctx: ResolveContext): ResolvedSpec {
   if (banned) spec.matrixRewrite = { from: `${orderedModel}/${orderedEffort}`, to: `${banned.model}/${banned.effort}`, banned: banned.glob };
   else if (decision?.rewrittenFrom) spec.matrixRewrite = { from: decision.rewrittenFrom, to: `${decision.model}/${decision.effort}` };
   if (decision?.pinned && !banned) spec.matrixPinned = true;
+  if (capped?.from) spec.effortCap = { from: capped.from, to: effort };
+  if (capped?.pinned && effortPinReason) spec.effortPin = effortPinReason;
   if (requestedHost === 'auto' && !ctx.placedHost) spec.placement = 'auto';
   if (perf) spec.perf = perf;
   if (typeof h.reuse_worktree === 'string') spec.reuseWorktree = h.reuse_worktree;

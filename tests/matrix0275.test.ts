@@ -27,7 +27,7 @@ describe('ACTL-0275 C: matrix preview, inference, config and stats', () => {
     const spec = resolveWith('', { task: 'ACTL-7-REVIEW', agent: 'codex', model: 'gpt-6.1-sol', effort: 'high' });
     const lines = summarizeSpecs([spec]).join('\n');
     assert.match(lines, /class: {4}review \(inferred from the task name\)/);
-    assert.match(lines, /rewritten: codex gpt-6\.1-sol\/high → gpt-6\.1-sol\/medium \(matrix\)/);
+    assert.match(lines, /rewritten: codex gpt-6\.1-sol\/high → gpt-6\.2-sol\/medium \(matrix\)/);
     const explicit = resolveWith('', { task: 'ACTL-8', agent: 'codex', class: 'bugfix' });
     assert.doesNotMatch(summarizeSpecs([explicit]).join('\n'), /inferred|rewritten/);
     const pinned = resolveWith('', { task: 'ACTL-9', agent: 'codex', model: 'gpt-6-astra', model_pin: 'true' });
@@ -58,7 +58,7 @@ describe('ACTL-0275 C: matrix preview, inference, config and stats', () => {
     const config = makeConfig(scratch.sub('m75-record'), 'providers: [claude, codex]\n');
     const spec = resolveSpec(splitSpecs(specText({ task: 'ACTL-10', agent: 'codex', model: 'gpt-6.1-sol', effort: 'high' }, repo))[0]!, { config, loadProject: () => undefined });
     const record = parseTaskRecord(renderTaskMd(recordFromSpec(spec, config, 0), 'x'))!;
-    assert.deepEqual([record.requested.model, record.requested.effort, record.model, record.effort, record.modelClass, record.matrixRewritten], ['gpt-6.1-sol', 'high', 'gpt-6.1-sol', 'medium', 'feature', true]);
+    assert.deepEqual([record.requested.model, record.requested.effort, record.model, record.effort, record.modelClass, record.matrixRewritten], ['gpt-6.1-sol', 'high', 'gpt-6.2-sol', 'medium', 'feature', true]);
     const base = { v: 1, at: '2026-11-28T10:00:00.000Z', task: 'ACTL-10', cohort: null, project: null, started: '2026-11-28T09:00:00.000Z', reportAt: null, closedAt: null, cancelledAt: null } as unknown as HistoryRecord;
     const rows = foldHistory([{ ...base, event: 'report', requested: record.requested, effective: { agent: 'codex', model: 'gpt-6.1-sol', effort: 'medium' }, model_class: 'feature', matrix_rewritten: true } as HistoryRecord]);
     assert.equal(rows[0]?.matrix_rewritten, true);

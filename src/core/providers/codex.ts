@@ -93,10 +93,8 @@ export const codex: ProviderAdapter = {
   models: { get equivalents() { return deriveTierModels('codex'); }, label: modelLabel },
   safety: {
     ...legacySafety,
-    validate(order) {
-      if (order.effort === 'low') return 'effort "low" is refused (it silently degrades to an unreviewed quick pass); use medium, high or xhigh';
-      return undefined;
-    },
+    // MODEL-MATRIX v1.9 (owner decision 2026-11-29) runs report and gate at effort low: low is no longer refused.
+    validate: () => undefined,
   },
   isExternalSession(tokens) { const first = path.basename(tokens[0] ?? ''); return (first === 'codex' || (/^node(js)?$/.test(first) && /@openai\/codex\/\S*\.js$/.test(tokens[1] ?? ''))) && interactiveTokens(tokens); },
 };

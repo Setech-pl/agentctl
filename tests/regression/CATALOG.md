@@ -10,9 +10,10 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| MATRIX0277-V19 | Codex tasks ran MODEL-MATRIX v1.8 (gpt-6.1-sol for every class, gpt-6.2-* banned by default) after the owner adopted the OpenAI recommendations (v1.9) and revoked the ban on 29.11. | `tests/matrix0277.test.ts` (`^MATRIX0277-V19:`) | 0.27.7 | fails on v0.27.6 (3 failing of 3) |
+| EFFORT0277-PIN | A Codex spec (or a model_matrix cell) with effort xhigh, max or ultra ran above high without an explicit pin or reason. | `tests/matrix0277.test.ts` (`^EFFORT0277-PIN:`) | 0.27.7 | fails on v0.27.6 (2 failing of 3) |
 | POLL0276-WARN | A prompt that polled a gate with sleep 15/sleep 20 loops started without a warning; the agent spent one turn per poll (no blocking gate wait existed). | `tests/poll0276.test.ts` (`^POLL0276-WARN:`) | 0.27.6 | fails on v0.27.5 (1 failing of 2) |
 | BAN0276-MODELS | A Codex spec that named gpt-6.2-sol or gpt-6.2-astra (with model_pin: true, enforce_matrix: false or as a configured default) launched the banned model. | `tests/ban0276.test.ts` (`^BAN0276-MODELS:`) | 0.27.6 | fails on v0.27.5 (3 failing of 3) |
-| MATRIX0276-V18 | The Codex column of MODEL-MATRIX v1.7 dispatched hard and sim to gpt-6.2-sol/high and merge to gpt-6.2-sol/medium, a model line the owner banned on 28.11. | `tests/matrix0276.test.ts` (`^MATRIX0276-V18:`) | 0.27.6 | fails on v0.27.5 (3 failing of 3) |
 | STATUS0275-FSYNC | Every status collection rewrote and fsynced the unchanged idle-observation file of every live window (about 100 ms each on WSL: 9 s per poll for 90 windows). | `tests/native0275-capture.test.ts` (`^STATUS0275-FSYNC:`) | 0.27.5 | fails on v0.27.4 (1 failing of 1) |
 | NATIVE0275-CAPTURE | Every status collection ran tmux capture-pane for every live task window and guessed its state from the screen (4.6 s for 90 windows under load), even when the Claude registry and transcript already settled it. | `tests/native0275-capture.test.ts` (`^NATIVE0275-CAPTURE:`) | 0.27.5 | fails on v0.27.4 (2 failing of 2) |
 | USAGE0275-FAST | MCP usage spent its whole response budget in the status collection and token aggregation and answered only with the durable queue fallback (prod 0.26.5, 25 s budget). | `tests/usage0275.test.ts` (`^USAGE0275-FAST:`) | 0.27.5 | fails on v0.27.4 (2 failing of 2) |
@@ -322,6 +323,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 CHANGELOG identifiers that are features, improvements or studies rather than fixed bugs:
 
+- MATRIX0276-V18: superseded: the owner revoked the gpt-6.2 ban of MODEL-MATRIX v1.8 on 29.11 07:46; MODEL-MATRIX v1.9 is MATRIX0277-V19
 - QUOTA0250: feature: central quotas for chats sharing one instance; admission, owner and edit contracts are tracked above
 - FIX0227-W4-harness: harness assertion aligned with the intentional A3 snapshot contract; production unchanged, covered by W4 in a3-snapshot.test.ts
 - P10: feature: optional tmux.socket and attach hints

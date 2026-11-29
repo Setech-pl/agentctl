@@ -28,9 +28,10 @@ export interface BugEntry {
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'MATRIX0277-V19', fixedIn: '0.27.7', symptom: 'Codex tasks ran MODEL-MATRIX v1.8 (gpt-6.1-sol for every class, gpt-6.2-* banned by default) after the owner adopted the OpenAI recommendations (v1.9) and revoked the ban on 29.11.', scenarios: [s('matrix0277.test.ts', '^MATRIX0277-V19:')] },
+  { id: 'EFFORT0277-PIN', fixedIn: '0.27.7', symptom: 'A Codex spec (or a model_matrix cell) with effort xhigh, max or ultra ran above high without an explicit pin or reason.', scenarios: [s('matrix0277.test.ts', '^EFFORT0277-PIN:')] },
   { id: 'POLL0276-WARN', fixedIn: '0.27.6', symptom: 'A prompt that polled a gate with sleep 15/sleep 20 loops started without a warning; the agent spent one turn per poll (no blocking gate wait existed).', scenarios: [s('poll0276.test.ts', '^POLL0276-WARN:')] },
   { id: 'BAN0276-MODELS', fixedIn: '0.27.6', symptom: 'A Codex spec that named gpt-6.2-sol or gpt-6.2-astra (with model_pin: true, enforce_matrix: false or as a configured default) launched the banned model.', scenarios: [s('ban0276.test.ts', '^BAN0276-MODELS:')] },
-  { id: 'MATRIX0276-V18', fixedIn: '0.27.6', symptom: 'The Codex column of MODEL-MATRIX v1.7 dispatched hard and sim to gpt-6.2-sol/high and merge to gpt-6.2-sol/medium, a model line the owner banned on 28.11.', scenarios: [s('matrix0276.test.ts', '^MATRIX0276-V18:')] },
   { id: 'STATUS0275-FSYNC', fixedIn: '0.27.5', symptom: 'Every status collection rewrote and fsynced the unchanged idle-observation file of every live window (about 100 ms each on WSL: 9 s per poll for 90 windows).', scenarios: [s('native0275-capture.test.ts', '^STATUS0275-FSYNC:')] },
   { id: 'NATIVE0275-CAPTURE', fixedIn: '0.27.5', symptom: 'Every status collection ran tmux capture-pane for every live task window and guessed its state from the screen (4.6 s for 90 windows under load), even when the Claude registry and transcript already settled it.', scenarios: [s('native0275-capture.test.ts', '^NATIVE0275-CAPTURE:')] },
   { id: 'USAGE0275-FAST', fixedIn: '0.27.5', symptom: 'MCP usage spent its whole response budget in the status collection and token aggregation and answered only with the durable queue fallback (prod 0.26.5, 25 s budget).', scenarios: [s('usage0275.test.ts', '^USAGE0275-FAST:')] },
@@ -349,6 +350,7 @@ export const BUGS: BugEntry[] = [
 
 /** IDs that appear in the CHANGELOG but are not a fixed bug (or have no behaviour to reproduce), with the reason. */
 export const NOT_BUGS: Record<string, string> = {
+  'MATRIX0276-V18': 'superseded: the owner revoked the gpt-6.2 ban of MODEL-MATRIX v1.8 on 29.11 07:46; MODEL-MATRIX v1.9 is MATRIX0277-V19',
   QUOTA0250: 'feature: central quotas for chats sharing one instance; admission, owner and edit contracts are tracked above',
   'FIX0227-W4-harness': 'harness assertion aligned with the intentional A3 snapshot contract; production unchanged, covered by W4 in a3-snapshot.test.ts',
   P10: 'feature: optional tmux.socket and attach hints',

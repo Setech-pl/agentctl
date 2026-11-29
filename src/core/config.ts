@@ -146,7 +146,7 @@ export interface GlobalConfig extends Layer {
   /** What a start that did not reach the agent's input leaves behind (`start_failure.keep_window`, default true: the window stays for diagnosis). */
   startFailure?: { keepWindow: boolean };
   launch: { graceS: number };
-  /** `model_matrix:`: the user's cells over MODEL-MATRIX v1.8 (class -> provider -> {model, effort}); absent: no overrides. */
+  /** `model_matrix:`: the user's cells over MODEL-MATRIX v1.9 (class -> provider -> {model, effort}); absent: no overrides. */
   modelMatrix?: MatrixOverrides;
   warnings?: string[];
   /** Absolute path of the directory that holds per-task cache folders: only the reports the agents write. */
@@ -625,7 +625,7 @@ function parseLayer(obj: Record<string, unknown>, where: string, p: Problems): L
   return layer;
 }
 
-/** `model_matrix: {<class>: {<provider>: {model, effort}}}`: cells over MODEL-MATRIX v1.8 for known classes and providers. */
+/** `model_matrix: {<class>: {<provider>: {model, effort}}}`: cells over MODEL-MATRIX v1.9 for known classes and providers. */
 export function parseMatrixOverrides(value: unknown, p: Problems, where = 'config.model_matrix'): MatrixOverrides | undefined {
   if (value === undefined || value === null) return undefined;
   if (!isObject(value)) { p.add(`${where} must be a mapping {<class>: {<provider>: {model, effort}}}`); return undefined; }

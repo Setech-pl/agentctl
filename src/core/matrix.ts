@@ -129,32 +129,45 @@ export function matrixKimiModels(matrix: MatrixClass[] = modelMatrix()): string[
  */
 export function explicitOnlyModel(agent: ProviderId, model: string): boolean {
   if (agent === 'kimi') return model.replace(/^kimi-code\//, '').startsWith('k3.1-pro');
-  if (agent === 'codex') return model === 'gpt-6-astra';
+  if (agent === 'codex') return /^gpt-6(?:\.\d+)?-astra$/.test(model);
   return false;
 }
 
-// ---- MODEL-MATRIX v1.8: the dispatch matrix (owner decisions 2026-11-28: v1.7 moved forward from 0.29 item 6; v1.8 bans gpt-6.2)
+// ---- MODEL-MATRIX v1.9: the dispatch matrix (owner decision 2026-11-29 07:46: OpenAI recommendations adopted, gpt-6.2 ban revoked)
 
 /** A `model_matrix:` override in the global config: class -> provider -> {model, effort}. */
 export type MatrixOverrides = Record<string, Partial<Record<ProviderId, MatrixCell>>>;
 
 /**
- * MODEL-MATRIX v1.8 for Codex: every class runs gpt-6.1-sol/medium, except hard and sim (gpt-6.1-sol/high) and escalate
- * (gpt-6-astra/high); merge runs gpt-6.1-sol/medium. No class uses the gpt-6.2 line (banned, see `banned_models`). The other
- * providers keep the shipped class table. This overlay drives the spec key `class:` and the enforcement; the default equivalents
- * table (`move`) keeps data/model-matrix.yaml, so a Codex gpt-6.1-sol/medium task still translates to Claude Sonnet.
+ * MODEL-MATRIX v1.9 for Codex (OpenAI recommendations): report gpt-6-luna/low, simple and smoke gpt-6-luna/medium, gate
+ * gpt-6.2-sol/low, visual-compare gpt-6.1-terra/medium, feature/bugfix/merge/creative/review gpt-6.2-sol/medium, hard/sim/visual/design
+ * gpt-6.2-sol/high, escalate gpt-6.2-astra/high. The other providers keep the shipped class table. This overlay drives the spec key
+ * `class:` and the enforcement; the default equivalents table (`move`) keeps data/model-matrix.yaml.
  */
-let v18: MatrixOverrides | undefined;
-/** Computed on first use: config.ts imports this module while it is itself being loaded. */
-export const matrixV18 = (): MatrixOverrides => (v18 ??= Object.fromEntries(classNames().map((name) => [name, {
-  codex: name === 'hard' || name === 'sim' ? { model: 'gpt-6.1-sol', effort: 'high' }
-    : name === 'escalate' ? { model: 'gpt-6-astra', effort: 'high' }
-      : { model: 'gpt-6.1-sol', effort: 'medium' },
-}])) as MatrixOverrides);
+export const MATRIX_V19_CODEX: Readonly<Record<string, MatrixCell>> = {
+  report: { model: 'gpt-6-luna', effort: 'low' },
+  simple: { model: 'gpt-6-luna', effort: 'medium' },
+  gate: { model: 'gpt-6.2-sol', effort: 'low' },
+  smoke: { model: 'gpt-6-luna', effort: 'medium' },
+  'visual-compare': { model: 'gpt-6.1-terra', effort: 'medium' },
+  feature: { model: 'gpt-6.2-sol', effort: 'medium' },
+  bugfix: { model: 'gpt-6.2-sol', effort: 'medium' },
+  merge: { model: 'gpt-6.2-sol', effort: 'medium' },
+  creative: { model: 'gpt-6.2-sol', effort: 'medium' },
+  review: { model: 'gpt-6.2-sol', effort: 'medium' },
+  hard: { model: 'gpt-6.2-sol', effort: 'high' },
+  sim: { model: 'gpt-6.2-sol', effort: 'high' },
+  visual: { model: 'gpt-6.2-sol', effort: 'high' },
+  design: { model: 'gpt-6.2-sol', effort: 'high' },
+  escalate: { model: 'gpt-6.2-astra', effort: 'high' },
+};
+let v19: MatrixOverrides | undefined;
+/** Computed on first use: config.ts imports this module while it is itself being loaded. A class v1.9 does not name runs feature. */
+export const matrixV19 = (): MatrixOverrides => (v19 ??= Object.fromEntries(classNames().map((name) => [name, { codex: MATRIX_V19_CODEX[name] ?? MATRIX_V19_CODEX.feature! }])) as MatrixOverrides);
 
-/** The shipped matrix with the v1.8 overlay and then the user's `model_matrix:` cells. */
+/** The shipped matrix with the v1.9 overlay and then the user's `model_matrix:` cells. */
 export function dispatchMatrix(overrides: MatrixOverrides = {}, base: MatrixClass[] = modelMatrix()): MatrixClass[] {
-  return base.map((cls) => ({ ...cls, cells: { ...cls.cells, ...(matrixV18()[cls.name] ?? {}), ...(overrides[cls.name] ?? {}) } }));
+  return base.map((cls) => ({ ...cls, cells: { ...cls.cells, ...(matrixV19()[cls.name] ?? {}), ...(overrides[cls.name] ?? {}) } }));
 }
 
 /** Providers whose specs are rewritten to the matrix by default (`providers_config.<p>.enforce_matrix`). */
@@ -202,19 +215,39 @@ export function enforceOrder(input: { agent: ProviderId; model: string; effort: 
   return { ...base, model: cell.model, effort: cell.effort, rewrittenFrom: `${input.model}/${input.effort}` };
 }
 
+// ---- EFFORT0277-PIN (owner decision 2026-11-29 07:46): no effort above high on Codex without an explicit pin and its reason
+
+/** Providers whose efforts above high (xhigh, max, ultra) run as high unless the spec says `effort_pin: true` with `effort_pin_reason`. */
+export const EFFORT_PIN_PROVIDERS: readonly ProviderId[] = ['codex'];
+const ABOVE_HIGH: readonly string[] = ['xhigh', 'max'];
+
+/**
+ * Cap one resolved effort: on a capped provider an effort above high becomes high (`from` says what was asked), unless pinned.
+ * `label` is the effort as written when it is not an Effort itself (`ultra`, parsed as max); a pinned ultra is an error.
+ */
+export function capEffort(input: { agent: ProviderId; effort: Effort; label?: string | undefined; pin: boolean }): { effort: Effort; from?: string; pinned?: boolean; error?: string } {
+  const asked = input.label ?? input.effort;
+  if (!EFFORT_PIN_PROVIDERS.includes(input.agent) || (!ABOVE_HIGH.includes(input.effort) && asked !== 'ultra')) return { effort: input.effort };
+  if (!input.pin) return { effort: 'high', from: asked };
+  if (asked === 'ultra') return { effort: input.effort, error: `effort ultra cannot be pinned for ${input.agent}: pin xhigh (the highest effort ${input.agent} accepts) or drop effort_pin` };
+  return { effort: input.effort, pinned: true };
+}
+
 /** Preview lines: the class (and where it came from) and the rewrite to the matrix. */
-export function matrixPreviewLines(spec: { agent: string; model: string; effort: string; class?: string | undefined; classInferred?: boolean | undefined; matrixRewrite?: { from: string; to: string; banned?: string } | undefined; matrixPinned?: boolean | undefined }): string[] {
+export function matrixPreviewLines(spec: { agent: string; model: string; effort: string; class?: string | undefined; classInferred?: boolean | undefined; matrixRewrite?: { from: string; to: string; banned?: string } | undefined; matrixPinned?: boolean | undefined; effortCap?: { from: string; to: string } | undefined; effortPin?: string | undefined }): string[] {
   const lines: string[] = [];
   if (spec.class && spec.classInferred) lines.push(`  class:    ${spec.class} (inferred from the task name)`);
   if (spec.matrixRewrite) lines.push(`  rewritten: ${spec.agent} ${spec.matrixRewrite.from} → ${spec.matrixRewrite.to} (${spec.matrixRewrite.banned ? 'banned' : 'matrix'})`);
   if (spec.matrixPinned) lines.push(`  model_pin: ${spec.agent} ${spec.model}/${spec.effort} kept outside the matrix (class ${spec.class})`);
+  if (spec.effortCap) lines.push(`  rewritten: ${spec.agent} effort ${spec.effortCap.from} → ${spec.effortCap.to} (no effort_pin)`);
+  if (spec.effortPin) lines.push(`  effort_pin: ${spec.agent} effort ${spec.effort} kept: ${spec.effortPin}`);
   return lines;
 }
 
-// ---- Banned models (owner decision 2026-11-28 20:37: the gpt-6.2 line is banned until revoked)
+// ---- Banned models (owner decision 2026-11-28 20:37 banned the gpt-6.2 line; revoked 2026-11-29 07:46: no default ban)
 
-/** `providers_config.<p>.banned_models` when the config does not set it: globs of model IDs that never run. */
-export const BANNED_MODELS_DEFAULT: Readonly<Record<ProviderId, readonly string[]>> = { claude: [], codex: ['gpt-6.2-*'], kimi: [], glm: [] };
+/** `providers_config.<p>.banned_models` when the config does not set it: globs of model IDs that never run (none since 0.27.7). */
+export const BANNED_MODELS_DEFAULT: Readonly<Record<ProviderId, readonly string[]>> = { claude: [], codex: [], kimi: [], glm: [] };
 
 /** A model-ID glob: `*` any run of characters, `?` one character, everything else literal; whole ID, case-insensitive. */
 export const globRegExp = (glob: string): RegExp => new RegExp(`^${glob.split('').map((c) => c === '*' ? '.*' : c === '?' ? '.' : c.replace(/[.+^${}()|[\]\\/-]/g, '\\$&')).join('')}$`, 'i');

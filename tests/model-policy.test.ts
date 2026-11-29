@@ -51,11 +51,11 @@ describe('preview validation: model and effort policy', () => {
     assert.throws(() => resolve({ task: 'P-3', agent: 'kimi', effort: 'none' }), /effort must be one of/);
   });
 
-  it('refuses Codex effort low', () => {
-    assert.throws(() => resolve({ task: 'P-4', agent: 'codex', effort: 'low', model_pin: 'true' }), /codex.*effort "low"/);
-    // Without model_pin the enforced matrix (MODEL-MATRIX v1.8) rewrites it to the class cell before the policy check.
+  it('accepts Codex effort low (MODEL-MATRIX v1.9 runs report and gate at low)', () => {
+    assert.equal(resolve({ task: 'P-4', agent: 'codex', effort: 'low', model_pin: 'true' }).effort, 'low');
+    // Without model_pin the enforced matrix (MODEL-MATRIX v1.9) rewrites it to the class cell.
     const rewritten = resolve({ task: 'P-4', agent: 'codex', effort: 'low' });
-    assert.deepEqual([rewritten.model, rewritten.effort, rewritten.matrixRewrite], ['gpt-6.1-sol', 'medium', { from: 'default/low', to: 'gpt-6.1-sol/medium' }]);
+    assert.deepEqual([rewritten.model, rewritten.effort, rewritten.matrixRewrite], ['gpt-6.2-sol', 'medium', { from: 'default/low', to: 'gpt-6.2-sol/medium' }]);
   });
 
   it('k3.1-pro* only with an explicit model: (never from defaults, another class or a translation)', async () => {
@@ -76,7 +76,7 @@ describe('preview validation: model and effort policy', () => {
 
   it('gpt-6-astra only with an explicit model: (never from defaults or a translation)', async () => {
     assert.equal(resolve({ task: 'P-6', agent: 'codex', model: 'gpt-6-astra', model_pin: 'true' }).model, 'gpt-6-astra');
-    assert.equal(resolve({ task: 'P-6', agent: 'codex', class: 'escalate' }).model, 'gpt-6-astra');
+    assert.equal(resolve({ task: 'P-6', agent: 'codex', class: 'escalate' }).model, 'gpt-6.2-astra');
     const cfg = makeConfig(scratch.sub('policy-astra'), 'defaults: {model: gpt-6-astra}\nproviders_config: {codex: {enforce_matrix: false}}\n');
     assert.throws(() => resolve({ task: 'P-6', agent: 'codex' }, cfg), /gpt-6-astra.*explicit model/);
     const mapped = makeConfig(scratch.sub('policy-astra-map'), 'equivalents:\n  - {claude: "claude-opus-5-5/high", codex: "gpt-6-astra/high"}\n');

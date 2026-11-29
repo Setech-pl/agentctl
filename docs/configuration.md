@@ -48,9 +48,9 @@ Per-chat ceilings and floor-first admission are configured in `quotas:`. See the
 | `providers` | global | `[claude, codex]` | Active providers in order; both claude and codex are required, without duplicates. |
 | `providers_config` | mapping | `{}` | g | Per-provider launch overrides: `providers_config.glm.command` and `providers_config.glm.env` (see [GLM](#glm-zai-glm-coding-plan)). |
 | `providers_config.<p>.enforce_matrix` | boolean | `true` for codex, `false` for the others | g | Rewrite a spec whose model/effort is outside the [model matrix](#model-matrix-enforcement) cell of its class to that cell (unless the spec says `model_pin: true`). |
-| `providers_config.<p>.banned_models` | list of globs | `["gpt-6.2-*"]` for codex, `[]` for the others | g | Model IDs that never run; a banned model is replaced by the matrix cell of its class even with `model_pin: true` (see [Banned models](#banned-models)). |
+| `providers_config.<p>.banned_models` | list of globs | `[]` (no model is banned since 0.27.7) | g | Model IDs that never run; a banned model is replaced by the matrix cell of its class even with `model_pin: true` (see [Banned models](#banned-models)). |
 | `providers_config.codex.hooks` | boolean | `false` | g | Also wire Codex hooks (SessionStart, UserPromptSubmit, PermissionRequest, Stop) as per-task `-c hooks.*` with one stable command (`agentctl event --from-env --agent codex`; the task travels in `AGENTCTL_TASK`). Codex runs them only after you trust that command once in Codex (`/hooks`); agentctl never bypasses hook trust. `agentctl doctor` shows the `trustStatus`. `notify` stays on either way. |
-| `model_matrix` | mapping | MODEL-MATRIX v1.8 | g | Cells over the built-in dispatch matrix: `{<class>: {<provider>: {model, effort}}}` (see [Model matrix enforcement](#model-matrix-enforcement)). |
+| `model_matrix` | mapping | MODEL-MATRIX v1.9 | g | Cells over the built-in dispatch matrix: `{<class>: {<provider>: {model, effort}}}` (see [Model matrix enforcement](#model-matrix-enforcement)). |
 | `providers_config.glm.command` | string | `claude-glm` | g | The executable that starts GLM tasks (one name or path, no arguments). |
 | `providers_config.glm.env` | mapping | `{CLAUDE_CODE_AUTO_MODE_SERVER: "0"}` | g | Environment of every GLM task, added to the built-in default; a key you set wins over the default. The Z.ai endpoint and token (`ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`) are refused: they come only from the wrapper. |
 | `start_failure` | mapping | `{keep_window: true}` | g | What a start that did not reach the agent's input leaves behind. |
@@ -341,6 +341,8 @@ The header of a spec file, between `---` lines, followed by the prompt. Several 
 | `agent` | `claude` or `codex` | `defaults.agent` | s | Agent that runs the task. Required unless a `defaults.agent` is set. |
 | `class` | one of the matrix classes | none | s | Task class from [data/model-matrix.yaml](../data/model-matrix.yaml) (`report`, `simple`, `gate`, `smoke`, `feature`, `bugfix`, `review`, `merge`, `hard`, `sim`, `visual`, `visual-compare`, `design`, `creative`, `escalate`): with `agent`, the model and effort come from the matrix, before configured defaults. An explicit `model`/`effort` wins, with a preview warning when it contradicts the matrix. An unknown class is an error listing the classes; a class whose cell is `none` refuses that agent. |
 | `model_pin` | boolean | `false` | s | `true`: keep `model`/`effort` even when they are outside the model matrix of an enforcing provider (see [Model matrix enforcement](#model-matrix-enforcement)). The preview says `model_pin: … kept outside the matrix`. |
+| `effort_pin` | boolean | `false` | s | `true` (with `effort_pin_reason`): keep a Codex effort above high (`xhigh`, `max`); without it `xhigh`, `max` and `ultra` run as `high` and the preview says `rewritten: codex effort xhigh → high (no effort_pin)`. `ultra` cannot be pinned (Codex accepts up to `xhigh`). |
+| `effort_pin_reason` | string | — | s | One line (≤ 200 characters): why the task needs more than high. Required with `effort_pin: true`; the preview shows `effort_pin: codex effort xhigh kept: <reason>`. |
 | `model` | string | `defaults.model`, else `default` | s | Model name passed to the agent. `default`: no model flag. |
 | `effort` | `low` `medium` `high` `xhigh` `max` | `defaults.effort`, else `high` | s | Effort level. Codex has no `max`. |
 | `repos` | list | required | s | At least one repository. The agent starts in the worktree of the first one. |
@@ -760,43 +762,72 @@ Usage accounting is separate (benchmark/statistics rows show `glm`). Z.ai docume
 
 ## Model matrix enforcement
 
-Since 0.27.5 the `class:` of a spec resolves through the dispatch matrix (MODEL-MATRIX v1.8 since 0.27.6, owner decision of 28.11): the
-class table of [data/model-matrix.yaml](../data/model-matrix.yaml) with the v1.8 Codex column on top, and then your `model_matrix:` cells.
-Codex: every class runs `gpt-6.1-sol/medium`, except `hard` and `sim` (`gpt-6.1-sol/high`) and `escalate` (`gpt-6-astra/high`); `merge`
-runs `gpt-6.1-sol/medium`.
+Since 0.27.5 the `class:` of a spec resolves through the dispatch matrix (MODEL-MATRIX v1.9 since 0.27.7, owner decision of 29.11 07:46
+adopting the OpenAI recommendations): the class table of [data/model-matrix.yaml](../data/model-matrix.yaml) with the v1.9 Codex column on
+top, and then your `model_matrix:` cells.
+
+| Codex class | v1.9 cell |
+| --- | --- |
+| report | `gpt-6-luna/low` |
+| simple, smoke | `gpt-6-luna/medium` |
+| gate | `gpt-6.2-sol/low` |
+| visual-compare | `gpt-6.1-terra/medium` |
+| feature, bugfix (`-FIX-n`), merge, creative, review | `gpt-6.2-sol/medium` |
+| hard, sim, visual, design | `gpt-6.2-sol/high` |
+| escalate | `gpt-6.2-astra/high` |
+
 Claude, Kimi and GLM keep the class table. The default equivalents table used by `move` and `--agent` stays the shipped class table.
 
 A provider with `providers_config.<p>.enforce_matrix: true` (default for codex only) runs the matrix cell when the spec's model/effort is
 outside it; `model_pin: true` keeps the order. A spec without `class:` gets one from its task name: `review_of` or `-REVIEW`/`-REV` → review,
 `-FIX`/`-HOTFIX` (`-FIX-2`) → bugfix, `MERGE-TRAIN`, `INTEGRATION` or `-MERGE` → merge, `PERF` or `-GATE` → gate, `-REPORT` → report,
 `-SMOKE` → smoke, `-SIM` → sim, `-DESIGN` → design, otherwise feature. The preview shows `class: feature (inferred from the task name)` and
-`rewritten: codex gpt-6.1-sol/high → gpt-6.1-sol/medium (matrix)`. TASK.md keeps the order as written (`requested`) and records `model_class`
+`rewritten: codex gpt-6.1-sol/high → gpt-6.2-sol/medium (matrix)`. TASK.md keeps the order as written (`requested`) and records `model_class`
 and `matrix_rewritten`; `log` shows both orders and `stats` counts `matrix_rewritten` per agent/model/effort group.
 
 ```yaml
 model_matrix:            # optional: only the cells you want to change
   feature:
-    codex: {model: gpt-6.1-sol, effort: medium}
+    codex: {model: gpt-6.2-sol, effort: medium}
   hard:
-    codex: {model: gpt-6.1-sol, effort: high}
+    codex: {model: gpt-6.2-sol, effort: high}
 providers_config:
   codex: {enforce_matrix: true}    # default
   claude: {enforce_matrix: false}  # default
 ```
 
+### Effort pin
+
+Since 0.27.7 (owner decision of 29.11) a Codex order with effort `xhigh`, `max` or `ultra` runs as `high` unless the spec says
+`effort_pin: true` with a one-line `effort_pin_reason:`. This holds for the effort of a spec, a default and a `model_matrix` cell alike.
+The preview shows `rewritten: codex effort xhigh → high (no effort_pin)` or `effort_pin: codex effort xhigh kept: <reason>`. `effort_pin`
+without a reason is an error, and so is a pinned `ultra` (Codex accepts up to `xhigh`). Effort `low` is accepted (v1.9 runs report and gate
+at low). Claude, Kimi and GLM keep their efforts.
+
+```yaml
+---
+task: ACTL-PROOF
+agent: codex
+class: hard
+effort: xhigh
+effort_pin: true
+effort_pin_reason: proof search across the whole scheduler
+---
+```
+
 ### Banned models
 
-Since 0.27.6 (owner decision of 28.11 20:37) `providers_config.<p>.banned_models` lists model-ID globs that never run (`*` any run of
-characters, `?` one character, case-insensitive). The default bans the whole gpt-6.2 line for Codex (`["gpt-6.2-*"]`) until the owner
-revokes it; the other providers ban nothing. A spec, a configured default, `resume` of an older task or a `move` translation that lands on a
+Since 0.27.6 `providers_config.<p>.banned_models` lists model-ID globs that never run (`*` any run of characters, `?` one character,
+case-insensitive). The 0.27.6 default banned the gpt-6.2 line for Codex; the owner revoked that on 29.11 07:46, so since 0.27.7 no
+provider bans anything by default. A spec, a configured default, `resume` of an older task or a `move` translation that lands on a
 banned model runs the matrix cell of its class instead (feature when the class has no cell for the provider), even with `model_pin: true` or
 `enforce_matrix: false`. The preview shows `rewritten: codex X → Y (banned)`; TASK.md keeps the order as written (`requested`) and records
 `banned_rewritten: <glob>`, and `stats --json` counts `banned_rewritten` per group. Every launch checks the ban again and refuses a banned
-model. A `model_matrix` cell that names a banned model is a config error; `banned_models: []` lifts the ban.
+model. A `model_matrix` cell that names a banned model is a config error; `banned_models: []` (the default) bans nothing.
 
 ```yaml
 providers_config:
   codex:
-    banned_models: ["gpt-6.2-*"]   # default
+    banned_models: ["gpt-5.6-*"]   # example: never run the old gpt-5.6 line
 ```
 
