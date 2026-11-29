@@ -28,6 +28,7 @@ export interface BugEntry {
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'SPEED0277-GUARD', fixedIn: '0.27.7', symptom: 'Codex tasks started at whatever speed the Codex config or the model default gave (Fast for gpt-6.2-astra), and a task running Fast or Ultrafast looked like any working task while further Codex starts continued.', scenarios: [s('speed0277.test.ts', '^SPEED0277-GUARD:')] },
   { id: 'MATRIX0277-V19', fixedIn: '0.27.7', symptom: 'Codex tasks ran MODEL-MATRIX v1.8 (gpt-6.1-sol for every class, gpt-6.2-* banned by default) after the owner adopted the OpenAI recommendations (v1.9) and revoked the ban on 29.11.', scenarios: [s('matrix0277.test.ts', '^MATRIX0277-V19:')] },
   { id: 'EFFORT0277-PIN', fixedIn: '0.27.7', symptom: 'A Codex spec (or a model_matrix cell) with effort xhigh, max or ultra ran above high without an explicit pin or reason.', scenarios: [s('matrix0277.test.ts', '^EFFORT0277-PIN:')] },
   { id: 'POLL0276-WARN', fixedIn: '0.27.6', symptom: 'A prompt that polled a gate with sleep 15/sleep 20 loops started without a warning; the agent spent one turn per poll (no blocking gate wait existed).', scenarios: [s('poll0276.test.ts', '^POLL0276-WARN:')] },

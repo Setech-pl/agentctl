@@ -35,7 +35,8 @@ import type { TaskState } from './state.ts';
 import { taskProgress } from './progress.ts';
 import type { Progress } from './progress.ts';
 import { screenMetadata, lastContentLine } from './tmux.ts';
-import { listArchivedRecords, listTaskRecords } from './taskstore.ts';
+import { listArchivedRecords, listTaskRecords, setHeaderFields, taskFile } from './taskstore.ts';
+import { allowedSpeeds, observeSpeed, recordSpeedReading, speedFromScreen, speedHint } from './speed.ts';
 import type { TaskRecord } from './taskstore.ts';
 import { attachCollisions } from './collisions.ts';
 import type { Collide } from './collisions.ts';
@@ -77,6 +78,8 @@ export interface StatusRow {
   /** "agent model/effort" as ordered in the spec, and as it runs. They differ after --agent or a limit switch. */
   requested: string;
   observed?: TaskRecord['observed'];
+  /** SPEED0277-GUARD: the speed the agent runs at (codex: standard, fast, ultrafast) as last read from its footer or session log. */
+  speed?: string;
   observedWarning?: string;
   effective: string;
   switchedBy: 'flag' | 'limit' | null;
@@ -406,6 +409,15 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
     if (!historical) idleObservations.set(observationKey, observation);
     // STATUS0275-FSYNC: an unchanged observation is not written (and fsynced) again on every collection of every live window.
     if (release) { try { const text = JSON.stringify(observation); if (text !== storedObservation) atomicWriteFile(observationFile, text); } catch { /* observation persistence is best effort */ } finally { release(); } }
+    // SPEED0277-GUARD: a task outside providers_config.<p>.allowed_speeds (codex: [standard]) needs attention and holds that provider's starts on its host.
+    const allowedSpeed = alive && !unreachable && !historical && screenRead ? allowedSpeeds(config, record.agent) : undefined;
+    const speed = allowedSpeed ? (opts.cachedOnly ? (record.agent === 'codex' ? speedFromScreen(screenText) : undefined) : observeSpeed(config, record, screenText, runner.now())) : undefined;
+    const offSpeed = speed !== undefined && allowedSpeed !== undefined && !allowedSpeed.includes(speed);
+    if (offSpeed && !['closed', 'cancelled', 'superseded', 'dead', 'report-ready', 'host-unreachable'].includes(state)) state = 'needs-attention';
+    if (speed && allowedSpeed && !opts.cachedOnly && !runner.dryRun && !archived) {
+      try { recordSpeedReading(config, record.host, record.task, speed, allowedSpeed, runner.now()); } catch { /* the launch guard reads the hold file; a failed write leaves the last state */ }
+      if (speed !== record.speed) await setHeaderFields(runner, taskFile(config, record.window), { speed }).catch(() => false);
+    }
     // Still being written (no report-end yet, or not settled): readOutputs says `outputs_pending` and judges nothing.
     const outputData = !shallow && reportReady ? await readOutputs(ctx, record, { cachedOnly: opts.cachedOnly || !!record.host && opts.remoteCachedOnly }) : undefined;
     let verdict: OutputVerdict | undefined;
@@ -441,6 +453,7 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
       effort: record.effort,
       requested: `${record.requested.agent} ${formatModelEffort(record.requested)}`,
       ...(record.observed ? { observed: record.observed } : {}),
+      ...(speed ?? record.speed ? { speed: speed ?? record.speed } : {}),
       ...(record.observedWarning ? { observedWarning: record.observedWarning } : {}),
       effective: `${record.agent} ${record.model}/${record.effort}`,
       switchedBy: record.switchedBy ?? null,
@@ -465,7 +478,7 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
       lastLine: lastContentLine(screenText, settings.footerPatterns),
       progress,
       collide: [],
-      hint: [unreachable ? `${ctx.hosts.connection(record.host!).detail}; retry at ${new Date(ctx.hosts.connection(record.host!).retryAt).toISOString()}` : null, record.host ? remoteAttachHint(config, record) : null, lossHint,
+      hint: [offSpeed ? speedHint(speed!, allowedSpeed!) : null, unreachable ? `${ctx.hosts.connection(record.host!).detail}; retry at ${new Date(ctx.hosts.connection(record.host!).retryAt).toISOString()}` : null, record.host ? remoteAttachHint(config, record) : null, lossHint,
         !alive && !historical && (record.agent === 'claude' || record.agent === 'glm') ? sessionEndHint(config, record) : null,
         launchExit ? launchExitText(launchExit) : paneExit !== undefined ? `kod wyjścia ${paneExit ?? 'n/d'}; watch zachowa ekran wyjścia` : null,
         reportCandidate && reportCandidate !== record.report && !reportState.exists ? `Raport poza ścieżką kanoniczną; użyj report_from ze ścieżką ${reportCandidate}` : null, writeFailure ? `State write failed: ${writeFailure.reason}; old TASK.md preserved` : startupDialog ? record.promptError : unconfirmed ? record.promptError : record.promptDelivery === 'confirming' || record.promptDelivery === 'sending' ? (deliveryNote(record) ?? 'dostarczenie niepotwierdzone – sprawdzam; watch confirms within delivery_confirm_s') : record.promptDelivery === 'pending' ? 'original prompt pending; watch sends it once after folder trust and empty ready input' : stateHint(record.task, state, record.pin === true, record.supersededBy), !record.reportConfirmed && record.reportSource && path.normalize(record.reportSource) !== path.normalize(record.report) ? `raport pochodzi z kopii ${record.reportSource} – sprawdź` : null, record.reviewFreshness].filter(Boolean).join('; ') || null,

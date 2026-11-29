@@ -32,6 +32,7 @@ import { readTaskSessions } from './usage.ts';
 import { assertAgentSpawnAllowed, openAgentWindow } from './window-guard.ts';
 import { AgentctlError, plural } from './util.ts';
 import { banReplacement } from './matrix.ts';
+import { speedLaunchArgs } from './speed.ts';
 
 /*
  * `agentctl resume`: after a restart of the Mac (or a killed tmux server) the tasks that were at work have a worktree and no window.
@@ -202,7 +203,8 @@ async function startResumed(ctx: Context, plan: ResumePlan, opts: ResumeOptions)
     let launchEnv = { ...launchEnvironment(config, order, record.env), ...wiring?.env };
     if (record.reviewMode) launchEnv = await readonlyReviewEnvironment(ctx, record, launchEnv);
     const launch = { ...order, remoteControl: record.remoteControl, command: providerCommand(config, c.agent) };
-    const settings = config.agents[c.agent], hooks = remoteArgs ?? wiring?.args;
+    // SPEED0277-GUARD: the Standard-speed overrides come after the user's flags and the hook wiring.
+    const settings = config.agents[c.agent], hooks = [...(remoteArgs ?? wiring?.args ?? []), ...speedLaunchArgs(config, c.agent)];
     const argv = c.originalPrompt ? buildAgentArgv(launch, settings, hooks) : buildResumeArgv(launch, settings, hooks, c.sessionId);
     const command = await writeLaunchScript(execution, record.remoteDir ?? taskDir(config, c.window), argv, launchEnv, !c.host);
     const report = record.remoteReport ?? record.report;

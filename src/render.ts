@@ -17,7 +17,7 @@ export function renderStatusTable(rows: StatusRow[], maxLast = 60, opts: { cohor
     (r.host || r.placementReason ? `[${r.host ?? 'local'}] ` : '') + (r.pin ? '📌 ' : '') + (r.archived ? `${r.task} (archived)` : r.cancelled ? `${r.task} (cancelled)` : r.closed ? `${r.task} (closed)` : r.hidden ? `${r.task} (hidden)` : r.task),
     ...(owner ? [r.owner ?? '-'] : []),
     ...(cohort ? [r.cohort ?? '-'] : []),
-    r.switchedBy ? `${r.agent}/${r.model}/${r.effort} (ordered ${r.requested})` : `${r.agent}/${r.model}/${r.effort}`,
+    (r.switchedBy ? `${r.agent}/${r.model}/${r.effort} (ordered ${r.requested})` : `${r.agent}/${r.model}/${r.effort}`) + (r.speed ? ` [${r.speed}]` : ''),
     r.state,
     r.window,
     r.startedLocal,

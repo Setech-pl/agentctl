@@ -109,6 +109,8 @@ export interface TaskRecord {
   matrixRewritten?: boolean;
   /** The requested model was banned (`providers_config.<p>.banned_models`): the glob that banned it; the matrix cell runs instead. */
   bannedRewritten?: string;
+  /** SPEED0277-GUARD: the last speed read for the task (standard, fast, ultrafast); `status` and `stats` show it. */
+  speed?: string;
   switchedBy?: 'flag' | 'limit';
   /** ISO timestamp of the last `pull --ready` that took the report. */
   pulled?: string;
@@ -215,6 +217,7 @@ export function renderTaskMd(record: TaskRecord, prompt: string): string {
     ...(record.modelClass ? { model_class: record.modelClass } : {}),
     ...(record.matrixRewritten ? { matrix_rewritten: true } : {}),
     ...(record.bannedRewritten ? { banned_rewritten: record.bannedRewritten } : {}),
+    ...(record.speed ? { speed: record.speed } : {}),
     repos: record.repos,
     links: record.links,
     env: record.env,
@@ -392,6 +395,7 @@ function parseTaskRecordUncached(text: string): TaskRecord | undefined {
   if (typeof data.model_class === 'string') record.modelClass = data.model_class;
   if (data.matrix_rewritten === true) record.matrixRewritten = true;
   if (typeof data.banned_rewritten === 'string') record.bannedRewritten = data.banned_rewritten;
+  if (typeof data.speed === 'string' && /^[a-z][a-z0-9_-]{0,23}$/.test(data.speed)) record.speed = data.speed;
   for (const [key, field] of [['delivery_output_baseline', 'deliveryOutputBaseline'], ['delivery_id', 'deliveryId'], ['delivery_started_at', 'deliveryStartedAt'], ['delivery_report_baseline', 'deliveryReportBaseline'], ['report_message_warning', 'reportMessageWarning'], ['report_confirmed', 'reportConfirmed'], ['pending_prompt', 'pendingPrompt'], ['prompt_sent_at', 'promptSentAt'], ['prompt_error', 'promptError'], ['delivery_field', 'deliveryField'], ['delivery_source', 'deliverySource'], ['delivery_enter_at', 'deliveryEnterAt']] as const) if (typeof data[key] === 'string') record[field] = data[key];
   if (['delivered', 'queued-in-agent', 'queued-in-agent-confirmed', 'not-delivered-in-field', 'stale'].includes(String(data.delivery_result))) record.deliveryResult = data.delivery_result as TaskRecord['deliveryResult'];
   for (const [key, field] of [['delivery_enters', 'deliveryEnters'], ['delivery_echo_baseline', 'deliveryEchoBaseline']] as const) if (typeof data[key] === 'number') record[field] = data[key];

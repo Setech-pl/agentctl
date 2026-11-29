@@ -245,6 +245,7 @@ Both are always readable without mcp.allow. MCP new/queue responses omit capacit
 | `dataset export` | — | Owner-only local benchmark export; CLI only, no MCP tool. |
 | `log` | `log` |  |
 | `stats` | `stats` |  |
+| `speed` | — | Owner terminal: shows the per-host Codex speed holds and lifts one after checking the host runs Standard. |
 | `gc` | `gc_preview`, `gc` |  |
 | `archive` | `archive` |  |
 | `pin` | `pin` |  |
@@ -397,6 +398,7 @@ CLI arguments and options are generated in [commands.md](commands.md). MCP argum
 - `dataset export`: `--since &lt;time&gt;`, `--until &lt;time&gt;`, `--cohort &lt;name&gt;`, `--agent &lt;provider&gt;`, `--out &lt;file&gt;`, `--format &lt;format&gt;`, `--include-prompts`, `--include-reports`
 - `log`: `--since &lt;age&gt;`, `--cohort &lt;name&gt;`, `--json`, `--clip`
 - `stats`: `--since &lt;age&gt;`, `--cohort &lt;name&gt;`, `--json`, `--clip`
+- `speed`: `--clear &lt;host&gt;`, `--json`
 - `gc`: `--preview`, `--dry-run`, `--verbose`, `--offset &lt;n&gt;`, `--limit &lt;n&gt;`, `--purge-trash`, `--include-cache`, `--keep &lt;tasks...&gt;`, `--keep-cache &lt;tasks...&gt;`, `--force-dirty &lt;tasks...&gt;`, `--force-dirty-all`, `--force-links`, `--apply`, `--older-than &lt;age&gt;`, `--branches`, `--cohort &lt;name&gt;`, `-y, --yes`, `--json`
 - `archive`: `--older-than &lt;age&gt;`, `--dry-run`
 - `pull`: `--ready`, `--all`, `--cohort &lt;name&gt;`

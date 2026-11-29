@@ -26,6 +26,7 @@ import type { HostConfig, LocalHostConfig, PlacementConfig, PerfConfig } from '.
 
 import { PROVIDER_IDS, DEFAULT_PROVIDERS } from './providers/types.ts';
 import { bannedBy, bannedModelsOf, classNames } from './matrix.ts';
+import { KNOWN_SPEEDS } from './speed.ts';
 import type { MatrixOverrides } from './matrix.ts';
 import type { ProviderId } from './providers/types.ts';
 export const AGENT_NAMES = PROVIDER_IDS;
@@ -1210,7 +1211,7 @@ export function loadGlobalConfig(dir: string = configDir(), now = Date.now(), te
         const value = raw.providers_config[agent], where = `config.providers_config.${agent}`;
         if (value === undefined) continue;
         if (!isObject(value)) {p.add(`${where} must be a mapping`); continue;}
-        checkKeys(value, agent === 'glm' ? ['command', 'env', 'peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix', 'banned_models'] : agent === 'codex' ? ['peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix', 'banned_models', 'hooks'] : ['peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix', 'banned_models'], where, p);
+        checkKeys(value, agent === 'glm' ? ['command', 'env', 'peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix', 'banned_models', 'allowed_speeds'] : agent === 'codex' ? ['peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix', 'banned_models', 'allowed_speeds', 'hooks'] : ['peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix', 'banned_models', 'allowed_speeds'], where, p);
         const settings: ProviderSettings = {};
         if (agent === 'codex' && value.hooks !== undefined) {
           if (typeof value.hooks === 'boolean') settings.hooks = value.hooks;
@@ -1223,6 +1224,10 @@ export function loadGlobalConfig(dir: string = configDir(), now = Date.now(), te
         if (value.banned_models !== undefined) {
           if (Array.isArray(value.banned_models) && value.banned_models.every((g) => typeof g === 'string' && /^[A-Za-z0-9._:/*?-]+$/.test(g))) settings.bannedModels = value.banned_models as string[];
           else p.add(`${where}.banned_models must be a list of model-ID globs (letters, digits, . _ : / - and the wildcards * ?), e.g. ["gpt-6.2-*"]`);
+        }
+        if (value.allowed_speeds !== undefined) {
+          if (Array.isArray(value.allowed_speeds) && value.allowed_speeds.length > 0 && value.allowed_speeds.every((s) => typeof s === 'string' && (KNOWN_SPEEDS as readonly string[]).includes(s))) settings.allowedSpeeds = value.allowed_speeds as string[];
+          else p.add(`${where}.allowed_speeds must be a non-empty list of ${KNOWN_SPEEDS.join(', ')}, e.g. [standard]`);
         }
         if (value.ready_timeout_s !== undefined) {
           if (typeof value.ready_timeout_s === 'number' && Number.isFinite(value.ready_timeout_s) && value.ready_timeout_s > 0) settings.readyTimeoutS = value.ready_timeout_s;

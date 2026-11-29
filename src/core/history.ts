@@ -56,6 +56,8 @@ export interface HistoryRecord {
   matrix_rewritten?: boolean;
   /** The requested model was banned (0.27.6+): the glob; `requested` keeps the banned order, `effective` the model that ran. */
   banned_rewritten?: string;
+  /** The last speed read for the task (0.27.7+, SPEED0277-GUARD): standard, fast, ultrafast. */
+  speed?: string;
   observed?: { model: string; effort: string };
   agent_cli_version?: string;
   observation_warning?: string | null;
@@ -127,6 +129,7 @@ export async function snapshot(ctx: Context, record: TaskRecord, event: HistoryE
     ...(record.modelClass ? { model_class: record.modelClass } : {}),
     ...(record.matrixRewritten ? { matrix_rewritten: true } : {}),
     ...(record.bannedRewritten ? { banned_rewritten: record.bannedRewritten } : {}),
+    ...(record.speed ? { speed: record.speed } : {}),
     observed: { model: usage?.observed?.model ?? previous?.observed?.model ?? record.observed?.model ?? 'unknown', effort: usage?.observed?.effort ?? previous?.observed?.effort ?? record.observed?.effort ?? 'unknown' },
     agent_cli_version: usage?.observed?.cliVersion && usage.observed.cliVersion !== 'unknown' ? usage.observed.cliVersion : record.agentCliVersion ?? previous?.agent_cli_version ?? 'unknown',
     observation_warning: usage?.warning ?? previous?.observation_warning ?? null,
@@ -220,6 +223,8 @@ export interface TaskHistory {
   matrix_rewritten?: boolean;
   /** The requested model was banned (0.27.6+): the glob; `requested` keeps the banned order, `effective` the model that ran. */
   banned_rewritten?: string;
+  /** The last speed read for the task (0.27.7+, SPEED0277-GUARD): standard, fast, ultrafast. */
+  speed?: string;
   observed?: { model: string; effort: string };
   agent_cli_version?: string;
   observation_warning?: string | null;
@@ -260,6 +265,7 @@ export function foldHistory(records: readonly HistoryRecord[]): TaskHistory[] {
       ...(r.model_class ?? prev?.model_class ? { model_class: r.model_class ?? prev?.model_class ?? null } : {}),
       ...(r.matrix_rewritten || prev?.matrix_rewritten ? { matrix_rewritten: true } : {}),
       ...(r.banned_rewritten ?? prev?.banned_rewritten ? { banned_rewritten: r.banned_rewritten ?? prev?.banned_rewritten } : {}),
+      ...(r.speed ?? prev?.speed ? { speed: r.speed ?? prev?.speed } : {}),
       observed: r.observed ?? prev?.observed ?? { model: 'unknown', effort: 'unknown' },
       observation_warning: pick(r.observation_warning, prev?.observation_warning),
       agent_cli_version: r.agent_cli_version ?? prev?.agent_cli_version ?? 'unknown',
@@ -363,6 +369,8 @@ export interface StatsGroup {
   matrix_rewritten?: number;
   /** Tasks of the group whose requested model was banned and replaced by this group's model. */
   banned_rewritten?: number;
+  /** Tasks of the group per last speed read (0.27.7+): {standard: 4, fast: 1}; absent when no task of the group has a reading. */
+  speeds?: Record<string, number>;
 }
 
 export function median(values: number[]): number | null {
@@ -386,6 +394,7 @@ export function computeStats(rows: readonly TaskHistory[]): StatsGroup[] {
     if (t.movedTo !== null) g.group.moved++;
     if (t.matrix_rewritten) g.group.matrix_rewritten = (g.group.matrix_rewritten ?? 0) + 1;
     if (t.banned_rewritten) g.group.banned_rewritten = (g.group.banned_rewritten ?? 0) + 1;
+    if (t.speed) (g.group.speeds ??= {})[t.speed] = (g.group.speeds?.[t.speed] ?? 0) + 1;
     if (t.cancelled) {
       g.group.cancelled++;
       continue;
@@ -409,10 +418,12 @@ const pct = (n: number, of: number): string => (of === 0 ? '-' : `${Math.round((
 /** The lines of `agentctl stats`: the share of ok, partial and fail is of the tasks that were marked. */
 export function renderStats(groups: readonly StatsGroup[]): string[] {
   if (groups.length === 0) return ['No history yet: a record is written when a report is ready and when a task is closed, cancelled or marked.'];
-  const header = ['AGENT/MODEL/EFFORT', 'TASKS', 'MEDIAN TIME', 'MEDIAN TOKENS', 'OK', 'PARTIAL', 'FAIL', 'UNMARKED', 'CANCELLED', 'MOVED', 'SELF_VERDICTS', 'REASONING_OUT'];
+  // SPEED is there once some task has a speed reading (0.27.7+): "standard 4, fast 1".
+  const speeds = groups.some((g) => g.speeds);
+  const header = ['AGENT/MODEL/EFFORT', 'TASKS', 'MEDIAN TIME', 'MEDIAN TOKENS', 'OK', 'PARTIAL', 'FAIL', 'UNMARKED', 'CANCELLED', 'MOVED', ...(speeds ? ['SPEED'] : []), 'SELF_VERDICTS', 'REASONING_OUT'];
   const body = groups.map((g) => {
     const marked = g.ok + g.partial + g.fail;
-    return [`${g.agent}/${g.model}/${g.effort}`, String(g.tasks), durationText(g.medianDurationMs), g.medianTokens === null ? 'n/d' : formatTokens(g.medianTokens), pct(g.ok, marked), pct(g.partial, marked), pct(g.fail, marked), String(g.unmarked), String(g.cancelled), String(g.moved), JSON.stringify(g.self_verdicts), String(g.reasoning_output_tokens)];
+    return [`${g.agent}/${g.model}/${g.effort}`, String(g.tasks), durationText(g.medianDurationMs), g.medianTokens === null ? 'n/d' : formatTokens(g.medianTokens), pct(g.ok, marked), pct(g.partial, marked), pct(g.fail, marked), String(g.unmarked), String(g.cancelled), String(g.moved), ...(speeds ? [g.speeds ? Object.entries(g.speeds).map(([s, n]) => `${s} ${n}`).join(', ') : '-'] : []), JSON.stringify(g.self_verdicts), String(g.reasoning_output_tokens)];
   });
   return [...columns(header, body), 'OK, PARTIAL and FAIL are shares of the marked tasks (agentctl mark); MOVED: tasks handed to the other provider after a usage limit.'];
 }

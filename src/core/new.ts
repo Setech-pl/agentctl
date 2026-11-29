@@ -45,6 +45,7 @@ import { secretRedactor } from './secret-redaction.ts';
 import { writeSetupProgress } from './setup-progress.ts';
 import type { SetupProgress } from './setup-progress.ts';
 import { withCommandStage } from './command-stage.ts';
+import { speedLaunchArgs } from './speed.ts';
 
 const guardRequest = (spec: ResolvedSpec) => ({ host: spec.host, task: spec.task, window: spec.window, report: spec.report, reportAlt: spec.reportAlt, repos: spec.repos, reviewOf: spec.reviewOf, reviewOfAll: spec.reviewOfAll, reviewMode: spec.reviewMode, autoReview: spec.autoReview });
 
@@ -352,7 +353,7 @@ async function startTasks(ctx: Context, requested: ResolvedSpec[], opts: NewOpti
     const remoteArgs = spec.host ? await installRemoteHooks(ctx, spec, record) : undefined;
 
     const settings = config.agents[spec.agent];
-    const commandLine = await writeLaunchScript(execution, spec.remoteDir ?? taskDir(config, spec.window), buildAgentArgv({ ...spec, command: providerCommand(config, spec.agent) }, settings, remoteArgs ?? wiring?.args), launchEnv, !spec.host);
+    const commandLine = await writeLaunchScript(execution, spec.remoteDir ?? taskDir(config, spec.window), buildAgentArgv({ ...spec, command: providerCommand(config, spec.agent) }, settings, [...(remoteArgs ?? wiring?.args ?? []), ...speedLaunchArgs(config, spec.agent)]), launchEnv, !spec.host);
     // 5. window + agent
     const opened = await openAgentWindow(ctx, { ...guardRequest(spec), cwd: primary, env: {}, origin: opts.origin ?? (spec.autoReview ? 'start' : 'new'), sessionUp: spec.host ? await taskTmux.hasSession() : sessionUp });
     if (opened.code === 0 && spec.host) await ctx.hosts.windows().catch(() => []);

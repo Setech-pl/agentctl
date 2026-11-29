@@ -63,6 +63,7 @@ Task IDs are case-insensitive and a unique prefix is enough for `attach`, `peek`
 | [`dataset export`](#agentctl-dataset-export) | Export one record per known task attempt; no content by default |
 | [`log`](#agentctl-log) | The history of the tasks: when, agent/model/effort, how long, tokens, progress, the result you marked and the verdict of the report. One line per task, newest first. |
 | [`stats`](#agentctl-stats) | Which model and effort work: the tasks of the history grouped by agent/model/effort - how many, median time and tokens, the share of ok, partial and fail (agentctl mark), cancelled ones and tasks moved to the other provider after a limit. |
+| [`speed`](#agentctl-speed) | SPEED0277-GUARD: the hosts where a Codex task ran outside providers_config.codex.allowed_speeds (default: standard). A held host starts no Codex task until a Standard reading; --clear \<host> lifts the hold once you checked that Codex runs Standard there. |
 | [`gc`](#agentctl-gc) | Bez flag = podgląd, --apply wykonuje. Take back disk space from finished tasks: the git worktrees of closed, cancelled and archived tasks without uncommitted changes, with --include-cache, unreferenced cache entries older than --older-than (the *.md reports stay), their state folders (moved to the archive), and with --branches their branches merged into the base (git branch -d, never -D, never main/master or the current branch). A dry run with sizes unless --apply. History, reports and cache stay by default; uncommitted work, foreign worktrees and unmerged branches are only listed as skipped. |
 | [`archive`](#agentctl-archive) | Move the state of closed tasks (agentctl close) to the archive folder next to the state folder. Reports and worktrees are not touched. |
 | [`pin`](#agentctl-pin) | Pin tasks: protect worktrees and cache from GC and prevent provider moves. |
@@ -1270,6 +1271,27 @@ agentctl stats                          # per agent/model/effort
 agentctl stats --since 30d
 agentctl stats --cohort sprint-1 --json
 agentctl stats --clip
+```
+
+## agentctl speed
+
+SPEED0277-GUARD: the hosts where a Codex task ran outside providers_config.codex.allowed_speeds (default: standard). A held host starts no Codex task until a Standard reading; --clear \<host> lifts the hold once you checked that Codex runs Standard there.
+
+```
+agentctl speed [options]
+```
+
+| Option | Meaning | Notes |
+|---|---|---|
+| `--clear <host>` | lift the hold of this host (local or a hosts: name) |  |
+| `--json` | machine-readable output |  |
+
+Examples:
+
+```sh
+agentctl speed                          # hosts held by a Codex task outside allowed_speeds
+agentctl speed --clear local           # after you checked Codex runs Standard there
+agentctl speed --json
 ```
 
 ## agentctl gc

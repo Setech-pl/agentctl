@@ -2495,6 +2495,19 @@
       "SNAP0247: stale MCP status uses durable state and fresh disk with dated capacity, and doctor warns"
     ]
   },
+  "SPEED0277-GUARD": {
+    "rev": "v0.27.6",
+    "outcome": "FAILS",
+    "failed": 5,
+    "passed": 0,
+    "failing": [
+      "SPEED0277-GUARD: every Codex launch forces Standard with the CLI overrides, after the user flags",
+      "SPEED0277-GUARD: a Fast footer makes the task needs-attention with \"speed fast, expected standard\"; status shows the speed",
+      "SPEED0277-GUARD: no further Codex start on that host until a Standard reading; Claude still starts",
+      "SPEED0277-GUARD: the session log of the task gives the speed when the footer shows none",
+      "SPEED0277-GUARD: providers_config.codex.allowed_speeds is accepted and widens the guard; stats count the speeds"
+    ]
+  },
   "STATUS0275-FSYNC": {
     "rev": "v0.27.4",
     "outcome": "FAILS",

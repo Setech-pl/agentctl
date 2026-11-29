@@ -108,6 +108,7 @@ export const COMMAND_EXAMPLES: Record<string, string[]> = {
   mark: ['agentctl mark TASK-42 ok', 'agentctl mark TASK-42 partial --note "missed the edge case"', 'agentctl mark TASK-42 fail'],
   log: ['agentctl log                            # every task of the history, newest first', 'agentctl log --since 7d --cohort sprint-1', 'agentctl log --json', 'agentctl log --clip'],
   stats: ['agentctl stats                          # per agent/model/effort', 'agentctl stats --since 30d', 'agentctl stats --cohort sprint-1 --json', 'agentctl stats --clip'],
+  speed: ['agentctl speed                          # hosts held by a Codex task outside allowed_speeds', 'agentctl speed --clear local           # after you checked Codex runs Standard there', 'agentctl speed --json'],
   away: ['agentctl away                              # the same as away status'],
   'away status': ['agentctl away status', 'agentctl away status --json'],
   'away on': ['agentctl away on                           # leaving the Mac: the phone gets the notifications'],

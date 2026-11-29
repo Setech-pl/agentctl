@@ -4,6 +4,7 @@ import type { GlobalConfig } from './config.ts';
 import { splitFlag } from './providers/safety.ts';
 import { AgentctlError } from './util.ts';
 import { bannedBy, bannedModelsOf } from './matrix.ts';
+import { assertSpeedClear } from './speed.ts';
 
 /** The variables of the Z.ai/Anthropic authentication that agentctl never writes into a task environment, TASK.md or a launch script. */
 export const ANTHROPIC_SECRET_ENV = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN', 'ANTHROPIC_API_KEY'] as const;
@@ -63,6 +64,8 @@ export function validateLaunch(config: GlobalConfig, order: LaunchOrder & { agen
 
 export function launchEnvironment(config: GlobalConfig, order: LaunchOrder & { agent: ProviderId }, env: Record<string, string>): Record<string, string> {
   validateLaunch(config, order, env);
+  // SPEED0277-GUARD: a host where a Codex task ran outside allowed_speeds starts no Codex task until a Standard reading.
+  assertSpeedClear(config, { task: order.task, agent: order.agent, host: (order as LaunchOrder & { host?: string }).host });
   const adapter = provider(order.agent), settings = config.agents[order.agent];
   if ((order as LaunchOrder & { host?: string }).host && order.agent === 'kimi') return { ...settings.env, ...env, KIMI_CODE_NO_AUTO_UPDATE: '1', KIMI_DISABLE_TELEMETRY: '1', AGENTCTL_TASK: order.task };
   const merged = launchEnvFor(config, order, { ...settings.env, ...env });

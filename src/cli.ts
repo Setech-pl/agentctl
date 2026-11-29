@@ -94,6 +94,7 @@ import { interruptTask } from './core/interrupt.ts';
 import { handleTap } from './core/usage-tap.ts';
 import { computeStats, logMarkdown, markTask, parseResult, RESULTS, renderLog, renderStats, selectHistory, statsMarkdown } from './core/history.ts';
 import type { Result } from './core/history.ts';
+import { clearSpeedHold, readSpeedHolds } from './core/speed.ts';
 import { usageSummaryLines } from './core/usage-limits.ts';
 import { usageFromSnapshot, snapshotUsageNote } from './core/usage-snapshot.ts';
 import { collectUsage, renderUsage, usageMarkdown } from './core/usage-report.ts';
@@ -1357,6 +1358,23 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
           return deps.stdout(md);
         }
         for (const l of renderStats(groups)) line(l);
+      }),
+    );
+
+  program
+    .command('speed')
+    .description('SPEED0277-GUARD: the hosts where a Codex task ran outside providers_config.codex.allowed_speeds (default: standard). A held host starts no Codex task until a Standard reading; --clear <host> lifts the hold once you checked that Codex runs Standard there.')
+    .option('--clear <host>', 'lift the hold of this host (local or a hosts: name)')
+    .option('--json', 'machine-readable output')
+    .action(
+      guarded(async (opts: { clear?: string; json?: boolean }) => {
+        const ctx = contextFor(false, { migrate: false });
+        if (opts.clear) return line(clearSpeedHold(ctx.config, opts.clear) ? `${opts.clear}: speed hold lifted; Codex starts there again.` : `${opts.clear}: no speed hold.`);
+        const holds = readSpeedHolds(ctx.config);
+        if (opts.json) return line(JSON.stringify(holds, null, 2));
+        const hosts = Object.entries(holds);
+        if (!hosts.length) return line('No speed hold: every host may start Codex tasks (forced speed: standard).');
+        for (const [host, h] of hosts) line(`${host}: held since ${h.at} – ${h.task} ran at speed ${h.speed}; no Codex start until a Standard reading (agentctl speed --clear ${host})`);
       }),
     );
 

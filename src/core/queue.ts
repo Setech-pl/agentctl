@@ -1,4 +1,5 @@
 import { matrixPreviewLines } from './matrix.ts';
+import { speedHoldText } from './speed.ts';
 import { HostUnreachable } from './host-runner.ts';
 import { choosePlacement } from './placement.ts';
 import { perfExpired, perfScheduleHold } from './perf-queue.ts';
@@ -1060,7 +1061,7 @@ export function describeQueue(config: GlobalConfig, entries: QueueEntry[], live:
     }
     const waitsFor = authorWaitReason(config, entry.autoReview, rows, nowMs);
     if (waitsFor) return { position, entry, condition: { kind: 'after', text: waitsFor }, since: entry.queuedAt };
-    const held = holds[entry.agent];
+    const held = holds[entry.agent] ?? speedHoldText(config, entry.agent, entry.host);
     if (held) return { position, entry, condition: { kind: 'hold', text: held }, since: entry.queuedAt };
     if (!config.quotas) {
       const text = providerSlotWait(config, entry.agent, used[entry.agent], reservations);
@@ -1430,7 +1431,7 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
       refreshed.add(entry.agent);
       void refreshExpiredStartPlan(ctx, entry.agent).catch(error => ctx.info(errorMessage(error)));
     }
-    const held = holds[entry.agent];
+    const held = holds[entry.agent] ?? speedHoldText(config, entry.agent, entry.host);
     if (held) {
       stillHeld.add(entry.task);
       if (memory.held.get(entry.task) !== held) {
