@@ -1708,6 +1708,19 @@
       "POLL0276-WARN: a sleep 15 loop and \"poll every 30 s\" are flagged with the blocking-wait advice"
     ]
   },
+  "PREAMBLE0277-CODEX": {
+    "rev": "v0.27.6",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "PREAMBLE0277-CODEX: a Codex task prompt starts with the gate, before the Model header",
+      "PREAMBLE0277-CODEX: Claude gets no preamble; prompt_preamble switches it off or sets one per provider",
+      "PREAMBLE0277-CODEX: the Standard-speed gate opens every Codex prompt",
+      "PREAMBLE0277-CODEX: a Codex task prompt starts with the gate, before the Model header",
+      "PREAMBLE0277-CODEX: Claude gets no preamble; prompt_preamble switches it off or sets one per provider"
+    ]
+  },
   "QUOTA0250-CEILINGS": {
     "rev": "v0.24.0",
     "outcome": "FAILS",

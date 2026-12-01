@@ -32,7 +32,7 @@ import { readTaskSessions } from './usage.ts';
 import { assertAgentSpawnAllowed, openAgentWindow } from './window-guard.ts';
 import { AgentctlError, plural } from './util.ts';
 import { banReplacement } from './matrix.ts';
-import { speedLaunchArgs } from './speed.ts';
+import { promptPreamble, speedLaunchArgs } from './speed.ts';
 
 /*
  * `agentctl resume`: after a restart of the Mac (or a killed tmux server) the tasks that were at work have a worktree and no window.
@@ -209,7 +209,7 @@ async function startResumed(ctx: Context, plan: ResumePlan, opts: ResumeOptions)
     const command = await writeLaunchScript(execution, record.remoteDir ?? taskDir(config, c.window), argv, launchEnv, !c.host);
     const report = record.remoteReport ?? record.report;
     const note = pending && previousAttempt ? pending.replaceAll(previousAttempt, attempt.attemptId)
-      : c.originalPrompt ? promptWithHeader({ model: c.model, effort: order.effort, prompt: prompt ?? pending!, report, reviewOf: record.reviewOf }, attempt.attemptId)
+      : c.originalPrompt ? promptWithHeader({ model: c.model, effort: order.effort, prompt: prompt ?? pending!, report, reviewOf: record.reviewOf, preamble: promptPreamble(config, c.agent) }, attempt.attemptId)
       : reportInstructions(attempt.attemptId, report, record.reviewOf != null);
     await queuePrompt(ctx, record, note, 'launching');
     const started = await openAgentWindow(ctx, { ...request, window: c.window, cwd: c.worktree, env: {}, sessionUp: c.host ? await tmux.hasSession() : sessionUp });

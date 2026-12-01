@@ -1211,7 +1211,7 @@ export function loadGlobalConfig(dir: string = configDir(), now = Date.now(), te
         const value = raw.providers_config[agent], where = `config.providers_config.${agent}`;
         if (value === undefined) continue;
         if (!isObject(value)) {p.add(`${where} must be a mapping`); continue;}
-        checkKeys(value, agent === 'glm' ? ['command', 'env', 'peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix', 'banned_models', 'allowed_speeds'] : agent === 'codex' ? ['peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix', 'banned_models', 'allowed_speeds', 'hooks'] : ['peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix', 'banned_models', 'allowed_speeds'], where, p);
+        checkKeys(value, agent === 'glm' ? ['command', 'env', 'peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix', 'banned_models', 'allowed_speeds', 'prompt_preamble'] : agent === 'codex' ? ['peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix', 'banned_models', 'allowed_speeds', 'prompt_preamble', 'hooks'] : ['peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix', 'banned_models', 'allowed_speeds', 'prompt_preamble'], where, p);
         const settings: ProviderSettings = {};
         if (agent === 'codex' && value.hooks !== undefined) {
           if (typeof value.hooks === 'boolean') settings.hooks = value.hooks;
@@ -1228,6 +1228,10 @@ export function loadGlobalConfig(dir: string = configDir(), now = Date.now(), te
         if (value.allowed_speeds !== undefined) {
           if (Array.isArray(value.allowed_speeds) && value.allowed_speeds.length > 0 && value.allowed_speeds.every((s) => typeof s === 'string' && (KNOWN_SPEEDS as readonly string[]).includes(s))) settings.allowedSpeeds = value.allowed_speeds as string[];
           else p.add(`${where}.allowed_speeds must be a non-empty list of ${KNOWN_SPEEDS.join(', ')}, e.g. [standard]`);
+        }
+        if (value.prompt_preamble !== undefined) {
+          if (typeof value.prompt_preamble === 'string' && value.prompt_preamble.length <= 2000) settings.promptPreamble = value.prompt_preamble;
+          else p.add(`${where}.prompt_preamble must be text of at most 2000 characters ("" switches the preamble off)`);
         }
         if (value.ready_timeout_s !== undefined) {
           if (typeof value.ready_timeout_s === 'number' && Number.isFinite(value.ready_timeout_s) && value.ready_timeout_s > 0) settings.readyTimeoutS = value.ready_timeout_s;

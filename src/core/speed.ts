@@ -183,5 +183,18 @@ export function assertSpeedClear(config: Pick<GlobalConfig, 'stateDir' | 'provid
   if (text) throw new AgentctlError(`${order.task}: ${text}`);
 }
 
+// ---- PREAMBLE0277-CODEX: the prompt gate (owner decision 2026-11-29 07:46)
+
+/** The first paragraph of every task prompt of the provider (`providers_config.<p>.prompt_preamble`); codex by default. */
+export const PROMPT_PREAMBLE_DEFAULT: Readonly<Partial<Record<ProviderId, string>>> = {
+  codex: 'Speed must be Standard. If Fast or Ultrafast is active, stop and report `Werdykt: BLOCKED – speed <mode>`.',
+};
+
+/** The preamble agentctl puts before the task prompt of `agent`; an empty `prompt_preamble: ""` switches it off. */
+export function promptPreamble(config: Pick<GlobalConfig, 'providersConfig'>, agent: string): string | undefined {
+  const text = config.providersConfig?.[agent as ProviderId]?.promptPreamble ?? PROMPT_PREAMBLE_DEFAULT[agent as ProviderId];
+  return text?.trim() ? text.trim() : undefined;
+}
+
 /** The needs-attention hint of a task running outside the allowed speeds. */
 export const speedHint = (speed: Speed, allowed: readonly Speed[]): string => `speed ${speed}, expected ${allowed.join('/')}`;

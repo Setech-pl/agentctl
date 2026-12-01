@@ -50,6 +50,7 @@ Per-chat ceilings and floor-first admission are configured in `quotas:`. See the
 | `providers_config.<p>.enforce_matrix` | boolean | `true` for codex, `false` for the others | g | Rewrite a spec whose model/effort is outside the [model matrix](#model-matrix-enforcement) cell of its class to that cell (unless the spec says `model_pin: true`). |
 | `providers_config.<p>.banned_models` | list of globs | `[]` (no model is banned since 0.27.7) | g | Model IDs that never run; a banned model is replaced by the matrix cell of its class even with `model_pin: true` (see [Banned models](#banned-models)). |
 | `providers_config.<p>.allowed_speeds` | list | `[standard]` for codex, unguarded for the others | g | Speeds a task may run at (`standard`, `fast`, `ultrafast`, `flex`). Codex starts with the Standard overrides unless the list allows fast/ultrafast; another reading makes the task needs-attention and holds Codex starts on its host (see [Speed guard](#speed-guard-codex)). |
+| `providers_config.<p>.prompt_preamble` | string | codex: the Standard-speed gate; none for the others | g | The paragraph agentctl puts before every task prompt of the provider (new, queue, auto-review, resume with the original prompt), above the `Model: …` header. Codex default: ``Speed must be Standard. If Fast or Ultrafast is active, stop and report `Werdykt: BLOCKED – speed <mode>`.``; `""` switches it off; at most 2000 characters. |
 | `providers_config.codex.hooks` | boolean | `false` | g | Also wire Codex hooks (SessionStart, UserPromptSubmit, PermissionRequest, Stop) as per-task `-c hooks.*` with one stable command (`agentctl event --from-env --agent codex`; the task travels in `AGENTCTL_TASK`). Codex runs them only after you trust that command once in Codex (`/hooks`); agentctl never bypasses hook trust. `agentctl doctor` shows the `trustStatus`. `notify` stays on either way. |
 | `model_matrix` | mapping | MODEL-MATRIX v1.9 | g | Cells over the built-in dispatch matrix: `{<class>: {<provider>: {model, effort}}}` (see [Model matrix enforcement](#model-matrix-enforcement)). |
 | `providers_config.glm.command` | string | `claude-glm` | g | The executable that starts GLM tasks (one name or path, no arguments). |
@@ -837,8 +838,8 @@ A speed outside `providers_config.codex.allowed_speeds` (default `[standard]`):
   task there reads Standard again; `agentctl speed` lists the holds and `agentctl speed --clear <host>` lifts one by hand.
 
 `status` shows the speed next to the model (`codex/gpt-6.2-sol/medium [standard]`), TASK.md and the history keep the last reading
-(`speed`), and `stats` gets a SPEED column (`standard 4, fast 1`). Every Codex prompt also starts with the speed preamble (see
-`prompt_preamble`). To make your interactive Codex sessions Standard too, put this in `~/.codex/config.toml` (macOS, Linux, WSL) or
+(`speed`), and `stats` gets a SPEED column (`standard 4, fast 1`). Every Codex task prompt also starts with the prompt gate
+(`providers_config.codex.prompt_preamble`): ``Speed must be Standard. If Fast or Ultrafast is active, stop and report `Werdykt: BLOCKED – speed <mode>`.`` To make your interactive Codex sessions Standard too, put this in `~/.codex/config.toml` (macOS, Linux, WSL) or
 `%USERPROFILE%\.codex\config.toml` (Windows); `service_tier` belongs above the first `[table]`, and the two keys go into an existing
 `[features]` table if you have one:
 

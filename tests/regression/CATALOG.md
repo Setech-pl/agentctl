@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| PREAMBLE0277-CODEX | A Codex task prompt said nothing about speed, so an agent running Fast or Ultrafast worked on instead of stopping with BLOCKED. | `tests/preamble0277.test.ts` (`^PREAMBLE0277-CODEX:`) | 0.27.7 | fails on v0.27.6 (2 failing of 2) |
 | SPEED0277-GUARD | Codex tasks started at whatever speed the Codex config or the model default gave (Fast for gpt-6.2-astra), and a task running Fast or Ultrafast looked like any working task while further Codex starts continued. | `tests/speed0277.test.ts` (`^SPEED0277-GUARD:`) | 0.27.7 | fails on v0.27.6 (5 failing of 5) |
 | MATRIX0277-V19 | Codex tasks ran MODEL-MATRIX v1.8 (gpt-6.1-sol for every class, gpt-6.2-* banned by default) after the owner adopted the OpenAI recommendations (v1.9) and revoked the ban on 29.11. | `tests/matrix0277.test.ts` (`^MATRIX0277-V19:`) | 0.27.7 | fails on v0.27.6 (3 failing of 3) |
 | EFFORT0277-PIN | A Codex spec (or a model_matrix cell) with effort xhigh, max or ultra ran above high without an explicit pin or reason. | `tests/matrix0277.test.ts` (`^EFFORT0277-PIN:`) | 0.27.7 | fails on v0.27.6 (2 failing of 3) |
