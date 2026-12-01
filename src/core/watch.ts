@@ -7,7 +7,7 @@ import { maintainWall, OWNER_IDENTITY, postMessage } from './wall.ts';
 import { watchIntegrationGc } from './integration-gc.ts';
 import { autoClosePulled } from './pulled-auto-close.ts';
 import { applyAcceptedWrites } from './queue.ts';
-import { consultTick } from './consult.ts';
+import { ConsultHeld, consultTick, noteConsultHeld } from './consult.ts';
 import { applyInstanceLabel } from './instance.ts';
 import { beginTitle } from './title.ts';
 import { packageVersion } from './version.ts';
@@ -23,7 +23,7 @@ import { overloadTick } from './overload.ts';
 import { collectDisk, diskTick } from './disk.ts';
 import { autoGcIdle, hostAutoGc } from './auto-gc.ts';
 import { WatchStalled, WatchSteps, type WatchStepObserver } from './watch-steps.ts';
-import { watchSnapshotPath, watchProgressPath } from './watch-snapshot.ts';
+import { watchSnapshotPath, watchProgressPath, watchStallIncidentPath } from './watch-snapshot.ts';
 import { atomicWriteFile, readStateWriteFailure, stateWriteFailure } from './atomic-file.ts';
 import { taskLock, withFileLock } from './file-lock.ts';
 import { fenceLegacyLimits } from './config-compat.ts';
@@ -499,7 +499,11 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
     if (awayChange) await startLog(`away ${awayChange} (away.auto_idle)`);
   });
   stage('reviews', async () => reviewTick(ctx, await inventory()));
-  stage('consultations', () => consultTick(ctx));
+  // WATCHSTALL0278: a consultation waiting for the owner's repair finishes the stage (said once); only other failures fail it.
+  stage('consultations', () => consultTick(ctx).catch(error => {
+    if (error instanceof ConsultHeld) return noteConsultHeld(ctx, error, startLog);
+    throw error;
+  }));
   stage('blocked queue', () => processed ? announceBlocked(ctx, notifier, processed, {self: options.self, log: startLog}) : Promise.resolve(), 'task delivery and reports');
   stage('cohorts', async () => { if (processed) await cohortTick(ctx, notifier, processed, startLog, (await inventory()).current); }, 'task delivery and reports');
   stage('collisions', () => collisionTick(ctx, memory.collisions, notifier, startLog));
@@ -696,6 +700,17 @@ async function watchLoop(ctx: Context, notifier: Notifier, opts: WatchOptions): 
     if (r.changed && JSON.stringify(before) !== JSON.stringify(ctx.config.notify) && opts.remakeNotifier) current = await opts.remakeNotifier();
   };
   let stalled = false;
+  let incident: string[] = [];
+  try {
+    const saved = JSON.parse(fs.readFileSync(watchStallIncidentPath(ctx.config), 'utf8'));
+    if (Array.isArray(saved?.stages)) incident = saved.stages.filter((name: unknown): name is string => typeof name === 'string');
+  } catch { /* no incident in progress */ }
+  const saveIncident = (stages: string[]): void => {
+    incident = stages;
+    if (ctx.runner.dryRun) return;
+    try { atomicWriteFile(watchStallIncidentPath(ctx.config), JSON.stringify({version: 1, stages, at: ctx.runner.now()})); }
+    catch (error) { ctx.out(`watch stall incident: ${errorMessage(error)}`); }
+  };
   const unhost = hostAutoGc({ inventory: () => memory.inventory(ctx), ...(opts.signal ? { signal: opts.signal } : {}), log: line => ctx.runner.appendFile(watchLogPath(ctx), `${new Date(ctx.runner.now()).toISOString()}  ${line}\n`) });
   try {
     let startupAnnounced = false;
@@ -724,12 +739,21 @@ async function watchLoop(ctx: Context, notifier: Notifier, opts: WatchOptions): 
         } catch (error) { ctx.out(`watch progress: ${errorMessage(error)}`); }
       }
       await opts.onTick?.(tick + 1, memory, performance.now() - tickStarted);
+      // WATCHSTALL0278: an incident lasts until each of its stages completes; restarts within it (this loop's or the supervisor's
+      // process restart) do not tell the owner again.
+      const over = incident.filter(name => memory.steps.succeeded(name));
+      if (over.length) saveIncident(incident.filter(name => !over.includes(name)));
       const stalled = memory.steps.stalled(ctx.runner.now());
       if (stalled.length) {
         const text = `Watch wznawia pętlę po 10 min bez ukończenia etapów: ${stalled.join(', ')}`;
         ctx.out(text);
-        await recordJournal(ctx, {kind: 'watch-stage-restarted', owner: 'owner', text});
-        await postMessage(ctx, OWNER_IDENTITY, {kind: 'info', channel: 'agentctl', to: 'owner', subject: 'Watch wznowił pętlę etapów', body: text}).catch(error => ctx.out(errorMessage(error)));
+        if (stalled.some(name => !incident.includes(name))) {
+          saveIncident([...new Set([...incident, ...stalled])]);
+          await recordJournal(ctx, {kind: 'watch-stage-restarted', owner: 'owner', text});
+          await postMessage(ctx, OWNER_IDENTITY, {kind: 'info', channel: 'agentctl', to: 'owner', subject: 'Watch wznowił pętlę etapów', body: text}).catch(error => ctx.out(errorMessage(error)));
+        } else {
+          await ctx.runner.appendFile(watchLogPath(ctx), `${new Date(ctx.runner.now()).toISOString()}  ${text} (same incident, owner already told)\n`);
+        }
         if (opts.onStall) opts.onStall();
         await memory.admission;
         await memory.queue.idle();

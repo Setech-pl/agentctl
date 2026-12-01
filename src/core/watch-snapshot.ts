@@ -7,6 +7,8 @@ export const WATCH_STALE_MS = 120_000;
 export const watchSnapshotPath = (config: GlobalConfig): string => path.join(config.stateDir, 'mcp-state-snapshot.json');
 export const watchHeartbeatPath = (config: GlobalConfig): string => path.join(config.stateDir, 'watch-heartbeat.json');
 
+/** WATCHSTALL0278: the stages of the current stall incident; the owner hears of an incident once, not at every restart. */
+export const watchStallIncidentPath = (config: GlobalConfig): string => path.join(config.stateDir, 'watch-stall-incident.json');
 export const watchProgressPath = (config: GlobalConfig): string => path.join(config.stateDir, 'watch-progress.json');
 export interface WatchProgress { version: string; pid: number; tick: number; startedAt: number; at: number }
 

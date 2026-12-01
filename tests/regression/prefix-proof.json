@@ -2767,6 +2767,19 @@
       "tests/wall-lifecycle.test.ts"
     ]
   },
+  "WATCHSTALL0278": {
+    "rev": "v0.27.6",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "WATCHSTALL0278: a consultation that cannot post finishes the stage, is said once and does not restart the loop",
+      "WATCHSTALL0278: a stall that outlives the supervisor restart tells the owner once; a new incident after recovery tells again",
+      "WATCHSTALL0278: a held consultation is not a stalled stage; one notice per stall incident",
+      "WATCHSTALL0278: a consultation that cannot post finishes the stage, is said once and does not restart the loop",
+      "WATCHSTALL0278: a stall that outlives the supervisor restart tells the owner once; a new incident after recovery tells again"
+    ]
+  },
   "X1": {
     "rev": "v0.18.2",
     "outcome": "IMPORT-ERROR",

@@ -92,6 +92,8 @@ Baza `main` nie istnieje: komunikat wskazuje lokalną gałąź domyślną (np. `
 
 Sprawdź log watch i `agentctl events`. Zobaczysz etap, który się zatrzymał, odzyskanie blokady i wynik restartu. Po ponad trzech cyklach bez zakończenia etapu watch zapisuje jedno zdarzenie dla właściciela. Po dziesięciu minutach kończy działanie. Nadzorca tmux wznawia watch z rosnącą przerwą, do pięciu restartów w dziesięć minut. Po wyczerpaniu limitu sprawdź log i użyj `agentctl watch --tmux --restart`.
 
+Właściciel dostaje jedną informację WALL „Watch wznowił pętlę etapów” na incydent: kolejne restarty, dopóki te same etapy się nie zakończyły, dopisują tylko linię do logu watch, a incydent kończy się, gdy każdy z jego etapów raz się zakończy. Konsultacja czekająca na naprawę (niepełna odpowiedź, brak bazy read-only, nieistniejący kanał `post_to`) nie zatrzymuje watch: jest zapisywana raz jako zdarzenie `CONSULT held: …`, a etap konsultacji działa dalej.
+
 Przerwany start wraca do kolejki i wykorzystuje kompletne, zweryfikowane worktree. Watch zachowuje rozpoczęte dostarczanie promptu i odmawia użycia niepewnego checkoutu. Zapis MCP przerwany w trakcie wykonywania otrzymuje błąd z poleceniem sprawdzenia skutków i wykonania nowego podglądu.
 
 ## Odzyskiwanie miejsca ze starych wpisów w koszu

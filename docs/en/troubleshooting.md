@@ -92,6 +92,8 @@ Missing `main` base: the error identifies the locally known default (for example
 
 Check the watch log and `agentctl events` for the stalled stage, a reclaimed lock, and the restart result. A stage that remains active for more than three ticks emits one owner event. After ten minutes a stalled watcher exits. The tmux supervisor restarts it with backoff, up to five times in ten minutes. If the limit is reached, use `agentctl watch --tmux --restart` after checking the log.
 
+The owner gets one WALL info "Watch wznowił pętlę etapów" per stall incident: further restarts while the same stages still have not completed only add a line to the watch log, and the incident ends when each of its stages completes once. A consultation waiting for a repair (incomplete answer, missing baseline, a `post_to` channel that is gone) does not stall watch: it is recorded once as a `CONSULT held: …` event and the consultations stage carries on.
+
 Interrupted starts return to the queue and reuse a complete, verified worktree. Watch retains an existing prompt delivery and refuses unsafe checkout residue. An MCP write that stopped while applying is marked failed with instructions to check the result and preview again.
 
 ## Recover disk space from old Trash entries

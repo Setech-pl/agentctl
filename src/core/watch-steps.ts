@@ -59,6 +59,10 @@ export class WatchSteps {
     else this.skipped.set(name, {since, count: 1, promoted: 0});
   }
 
+  private readonly finished = new Set<string>();
+  /** WATCHSTALL0278: the stage completed at least once in this loop, which ends a stall incident of that stage. */
+  succeeded(name: string): boolean { return this.finished.has(name); }
+
   stalled(now: number): string[] {
     return [...new Set([
       ...[...this.running].filter(([, since]) => now - since >= WATCH_STALL_MS).map(([name]) => name),
@@ -101,7 +105,7 @@ export class WatchSteps {
         if (previous) previous.count++;
         else this.skipped.set(name, {since, count: 1, promoted: 0});
       }
-      if (state === 'done') this.skipped.delete(name);
+      if (state === 'done') { this.skipped.delete(name); this.finished.add(name); }
       this.last = {step: name, state, since, ...(reason ? {reason} : {})};
       if (state === 'skipped' && reason) this.flush(ctx);
       if (reason) {
