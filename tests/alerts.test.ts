@@ -14,7 +14,7 @@ import { eventFile, eventsLogPath, handleEvent, readStoredEvent } from '../src/c
 import type { EventInput } from '../src/core/event-command.ts';
 import { DesktopNotifier, findTerminalNotifier, terminalAppFor } from '../src/core/notify.ts';
 import type { Notifier, NotifyClick } from '../src/core/notify.ts';
-import { RecordingRunner, tmuxEnv } from '../src/core/runner.ts';
+import { gitEnv, RecordingRunner, tmuxEnv } from '../src/core/runner.ts';
 import { collectStatus } from '../src/core/status.ts';
 import { watchLogPath, WatchMemory, watchTick } from '../src/core/watch.ts';
 import { DiskRunner, FakeTmux, makeConfig, seedTask, useScratch } from './helpers.ts';
@@ -457,6 +457,13 @@ describe('notifier: terminal-notifier or osascript', () => {
     const utf8 = { LANG: 'pl_PL.UTF-8' };
     assert.equal(tmuxEnv(utf8), utf8);
     assert.equal(tmuxEnv({ LC_ALL: 'en_US.utf8' }).LC_ALL, 'en_US.utf8');
+  });
+
+  it('LOCALE0278-WORKTREE: Git runs with English messages under a Polish locale, the character set untouched', () => {
+    const polish = gitEnv({ LC_ALL: 'pl_PL.UTF-8', LANG: 'pl_PL.UTF-8' });
+    assert.equal(polish.LANGUAGE, 'en');
+    assert.equal(polish.LC_ALL, 'pl_PL.UTF-8');
+    assert.equal(gitEnv({ LANGUAGE: 'pl' }).LANGUAGE, 'en');
   });
 });
 

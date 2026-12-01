@@ -494,8 +494,9 @@ it('DISK0248-VOLUME: unmounted worktree stays blocked once, then unblock checks 
   assert.deepEqual(readQueue(w.config), []);
 });
 
-it('DISK0248-LOCK: interrupted checkout clears only its initializing locks and preserves detached metadata on unblock', async t => {
-  const w = world('lock');
+/** `lock`: what Git wrote into the registration's `locked` file: `_("initializing")`, translated in the user's locale. */
+async function interruptedCheckout(t: TestContext, name: string, lock: string) {
+  const w = world(name);
   const mount = path.join(w.root, 'mount');
   fs.mkdirSync(mount);
   Object.assign(w.config, { worktreeRoot: path.join(mount, 'checkouts'), worktreeMount: mount });
@@ -507,7 +508,7 @@ it('DISK0248-LOCK: interrupted checkout clears only its initializing locks and p
     for (const target of [interrupted, unrelated]) {
       fs.mkdirSync(target, { recursive: true });
       fs.writeFileSync(path.join(target, 'gitdir'), `${target === interrupted ? wt : `${wt}-unrelated`}/.git\n`);
-      fs.writeFileSync(path.join(target, 'locked'), 'initializing\n');
+      fs.writeFileSync(path.join(target, 'locked'), `${lock}\n`);
       fs.writeFileSync(path.join(target, 'index.lock'), 'fixture');
     }
     setMounted(false);
@@ -532,7 +533,13 @@ it('DISK0248-LOCK: interrupted checkout clears only its initializing locks and p
   await memory.idle();
   assert.ok(fs.existsSync(path.join(wt, '.git')));
   assert.ok(fs.existsSync(path.join(unrelated, 'locked')));
-});
+}
+
+it('DISK0248-LOCK: interrupted checkout clears only its initializing locks and preserves detached metadata on unblock', t => interruptedCheckout(t, 'lock', 'initializing'));
+
+// Git 2.x pl.po: msgid "initializing" → msgstr "inicjowanie" (builtin/worktree.c). In 0.27.6 the lock stayed, the registration was
+// never set aside and the retry failed with "missing but locked worktree".
+it('LOCALE0278-WORKTREE: an interrupted checkout under a Polish locale (lock "inicjowanie") is recovered like an English one', t => interruptedCheckout(t, 'lock-pl', 'inicjowanie'));
 
 it('W102-VOLUME: external checkout uses its own floor and close/GC keep data safe across volumes', async t => {
   const w = world('second-volume', () => 'disk: {min_free_start_gb: 30}\n');

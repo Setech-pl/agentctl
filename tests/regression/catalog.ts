@@ -28,6 +28,7 @@ export interface BugEntry {
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'LOCALE0278-WORKTREE', fixedIn: '0.27.7', symptom: 'Under a Polish locale an interrupted checkout kept Git\'s "inicjowanie" worktree lock, so the registration was never set aside and the retried git worktree add failed (missing but locked worktree).', scenarios: [s('disk0248.test.ts', '^LOCALE0278-WORKTREE:')] },
   { id: 'WATCHSTALL0278', fixedIn: '0.27.7', symptom: 'A consultation failing on every tick (post_to channel gone) kept stage consultations from completing; watch restarted its stage loop every ~10 min and posted "Watch wznowił pętlę etapów" at every restart.', scenarios: [s('watchstall0278.test.ts', '^WATCHSTALL0278:')] },
   { id: 'PREAMBLE0277-CODEX', fixedIn: '0.27.7', symptom: 'A Codex task prompt said nothing about speed, so an agent running Fast or Ultrafast worked on instead of stopping with BLOCKED.', scenarios: [s('preamble0277.test.ts', '^PREAMBLE0277-CODEX:')] },
   { id: 'SPEED0277-GUARD', fixedIn: '0.27.7', symptom: 'Codex tasks started at whatever speed the Codex config or the model default gave (Fast for gpt-6.2-astra), and a task running Fast or Ultrafast looked like any working task while further Codex starts continued.', scenarios: [s('speed0277.test.ts', '^SPEED0277-GUARD:')] },

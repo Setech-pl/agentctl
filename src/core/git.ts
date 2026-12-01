@@ -46,6 +46,14 @@ function registrations(dir: string, worktree: string): string[] {
   });
 }
 
+/**
+ * LOCALE0278-WORKTREE: `git worktree add` writes `_("initializing")` into the registration's `locked` file, so the text follows the
+ * user's locale (Git's pl.po: "inicjowanie"). agentctl runs Git with English messages (runner.ts gitEnv); the translations cover
+ * locks written by 0.27.6 and earlier, or by a Git that ignores LANGUAGE.
+ */
+const INITIALIZING_LOCKS = new Set(['initializing', 'inicjowanie']);
+const initializingLock = (file: string): boolean => INITIALIZING_LOCKS.has(fs.readFileSync(file, 'utf8').trim());
+
 /** Only a newly created registration named by our receipt may lose Git's initializing locks. */
 async function recoverCheckout(runner: Runner, dir: string, repo: ResolvedRepo, mounted: boolean): Promise<void> {
   const worktree = path.resolve(repo.worktree), receipt = checkoutReceipt(dir, worktree);
@@ -57,7 +65,7 @@ async function recoverCheckout(runner: Runner, dir: string, repo: ResolvedRepo, 
   const registration = matches[0];
   if (registration) {
     const locked = path.join(registration, 'locked'), indexLock = path.join(registration, 'index.lock');
-    const initializing = statEntry(locked)?.isFile() && fs.readFileSync(locked, 'utf8').trim() === 'initializing';
+    const initializing = statEntry(locked)?.isFile() && initializingLock(locked);
     const index = statEntry(indexLock);
     if (index && (initializing || !mounted)) {
       if (!index.isFile()) throw new AgentctlError(`unexpected index.lock for ${worktree}; inspect it before retrying`);
@@ -65,7 +73,7 @@ async function recoverCheckout(runner: Runner, dir: string, repo: ResolvedRepo, 
       if (open.code !== 1 || open.stdout.trim() || open.stderr.trim()) throw new AgentctlError(`cannot verify that index.lock is unused for ${worktree}`);
       if (statEntry(indexLock)?.ino === index.ino) fs.unlinkSync(indexLock);
     }
-    if (initializing && fs.readFileSync(locked, 'utf8').trim() === 'initializing') fs.unlinkSync(locked);
+    if (initializing && initializingLock(locked)) fs.unlinkSync(locked);
     if (mounted && !statEntry(worktree) && !statEntry(locked) && !statEntry(indexLock)) {
       // Preserve the exact vanished registration for inspection. No repository-wide prune.
       const saved = path.join(dir, 'agentctl-interrupted-worktrees');

@@ -1193,6 +1193,16 @@
       "LIMITS0255-SHARES: global changes recompute configured percentages and keep absolute overrides"
     ]
   },
+  "LOCALE0278-WORKTREE": {
+    "rev": "v0.27.6",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "LOCALE0278-WORKTREE: an interrupted checkout under a Polish locale (lock \"inicjowanie\") is recovered like an English one",
+      "LOCALE0278-WORKTREE: an interrupted checkout under a Polish locale (lock \"inicjowanie\") is recovered like an English one"
+    ]
+  },
   "MATRIX0275-ENFORCE": {
     "rev": "v0.27.4",
     "outcome": "FAILS",

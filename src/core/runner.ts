@@ -66,6 +66,15 @@ export function tmuxEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return /utf-?8/i.test(locale) ? env : { ...env, LC_ALL: 'en_US.UTF-8' };
 }
 
+/**
+ * LOCALE0278-WORKTREE: Git messages and the text Git writes into its own files (the `locked` reason of `git worktree add`) follow
+ * the locale; agentctl reads some of them, so Git runs with English messages. LANGUAGE wins over LC_ALL/LANG for gettext and leaves
+ * the character set (UTF-8 paths) alone.
+ */
+export function gitEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return env.LANGUAGE === 'en' ? env : { ...env, LANGUAGE: 'en' };
+}
+
 export class RealRunner implements Runner {
   readonly dryRun = false;
 
@@ -76,7 +85,7 @@ export class RealRunner implements Runner {
     if (signal?.aborted || timeoutMs <= 0) return { code: 1, stdout: '', stderr: 'ETIMEDOUT or interrupted before launch' };
     if (opts.rpc) return readRateLimits(cmd, args, opts.cwd, timeoutMs, opts.env, opts.rpc);
     const commandEnv = opts.env ?? process.env;
-    const env = cmd === 'tmux' ? tmuxEnv(commandEnv) : commandEnv;
+    const env = cmd === 'tmux' ? tmuxEnv(commandEnv) : cmd === 'git' ? gitEnv(commandEnv) : commandEnv;
     if (opts.interactive) {
       const r = spawnSync(cmd, args, { cwd: opts.cwd, stdio: 'inherit', env });
       if (r.error) return { code: (r.error as NodeJS.ErrnoException).code === 'ENOENT' ? 127 : 1, stdout: '', stderr: r.error.message };
