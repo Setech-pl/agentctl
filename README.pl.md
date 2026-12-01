@@ -34,7 +34,7 @@ npm run build
 ./bin/agentctl-update --ref v0.23.1 --dry-run
 ~~~
 
-[Bezpieczeństwo wydania, canary i rollback](docs/pl/release-safety.md) · [Informacje o wydaniu 0.27.6](docs/release-notes/0.27.6.pl.md) · [0.27.5](docs/release-notes/0.27.5.pl.md).
+[Bezpieczeństwo wydania, canary i rollback](docs/pl/release-safety.md) · [Informacje o wydaniu 0.27.7](docs/release-notes/0.27.7.pl.md) · [0.27.6](docs/release-notes/0.27.6.pl.md).
 
 Polecenie `./bin/agentctl-dev-update v0.23.1` przebudowuje `~/Projects/agentctl-wt/devtest` z konfiguracją `~/.agentctl-dev`. Przyjmuje tag, gałąź lub SHA oraz opcje `--status`, `--rollback`, `--no-restart` i `--skip-ci`.
 

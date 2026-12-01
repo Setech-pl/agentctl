@@ -34,7 +34,7 @@ npm run build
 ./bin/agentctl-update --ref v0.23.1 --dry-run
 ~~~
 
-[Release safety, shadow canary and upgrade rollback](docs/en/release-safety.md) · [0.27.6 release notes](docs/release-notes/0.27.6.en.md) · [0.27.5](docs/release-notes/0.27.5.en.md).
+[Release safety, shadow canary and upgrade rollback](docs/en/release-safety.md) · [0.27.7 release notes](docs/release-notes/0.27.7.en.md) · [0.27.6](docs/release-notes/0.27.6.en.md).
 
 For dev, `./bin/agentctl-dev-update v0.23.1` rebuilds `~/Projects/agentctl-wt/devtest` using `~/.agentctl-dev`. It accepts a tag, branch or SHA, `--status`, `--rollback`, `--no-restart` and `--skip-ci`.
 
