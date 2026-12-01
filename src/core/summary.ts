@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { missingLinkTargets } from './links.ts';
 import type { ResolvedSpec } from './spec.ts';
-import { matrixPreviewLines } from './matrix.ts';
+import { matrixPreviewLines, promptSizeLines } from './matrix.ts';
 
 /** Human-readable summary of what `new` is about to start (shown before the y/N question). */
 export function summarizeSpecs(specs: ResolvedSpec[], extra: string[] = []): string[] {
@@ -10,7 +10,7 @@ export function summarizeSpecs(specs: ResolvedSpec[], extra: string[] = []): str
     const primary = spec.repos[0];
     lines.push(`${spec.task}  ${spec.agent}/${spec.model}/${spec.effort}${spec.switchedBy ? ` (ordered ${spec.requested.agent} ${spec.requested.model}/${spec.requested.effort})` : ''}`);
     if (spec.owner) lines.push(`  owner:    ${spec.owner}`);
-    lines.push(...matrixPreviewLines({ ...spec, class: spec.modelClass }));
+    lines.push(...matrixPreviewLines({ ...spec, class: spec.modelClass }), ...promptSizeLines(spec));
     if (spec.reviewMode) lines.push(`  worktree: borrow from ${spec.reviewOf} (readonly-on-author)`);
     for (const repo of spec.reviewMode ? [] : spec.repos) {
       lines.push(`  worktree: ${repo.worktree}${repo === primary ? '' : '  (extra repo)'}`);

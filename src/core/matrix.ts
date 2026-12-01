@@ -244,6 +244,14 @@ export function matrixPreviewLines(spec: { agent: string; model: string; effort:
   return lines;
 }
 
+/** EFFICIENCY0278: a task prompt above this many bytes gets a preview warning; standing rules belong in the repository's AGENTS.md. */
+export const PROMPT_WARN_BYTES = 3072;
+/** Preview line for a long task prompt (`new`/`queue`), or nothing. */
+export function promptSizeLines(spec: { prompt: string }): string[] {
+  const bytes = Buffer.byteLength(spec.prompt, 'utf8');
+  return bytes > PROMPT_WARN_BYTES ? [`  warning:  prompt ${(bytes / 1024).toFixed(1)} KB > 3 KB; move standing rules to the repository's AGENTS.md (docs/en/agents-md-efficiency.md)`] : [];
+}
+
 // ---- Banned models (owner decision 2026-11-28 20:37 banned the gpt-6.2 line; revoked 2026-11-29 07:46: no default ban)
 
 /** `providers_config.<p>.banned_models` when the config does not set it: globs of model IDs that never run (none since 0.27.7). */

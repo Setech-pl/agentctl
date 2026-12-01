@@ -16,6 +16,7 @@ Właściciel decyduje, co uruchomić, zatwierdza zaufanie folderów, ocenia dowo
 | [Ekonomia tokenów](token-economics.md) | Okna planu, capacity, cache i koszt przyjętego zadania |
 | [Rozwiązywanie problemów](troubleshooting.md) | Doctor, start, raporty, kolejka i odzyskiwanie |
 | [Wstawka dla czatu](agent-insert.md) | Krótki blok instrukcji Projektu |
+| [Szablon AGENTS.md: efektywność](agents-md-efficiency.md) | Reguły efektywności wykonania dla repozytoriów, w których pracują agenci |
 | [Przewodnik agenta zlecającego](agent-guide.md) | Pełny kontrakt operacyjny czatu |
 | [Architektura](architecture.md) | C4 i diagramy sekwencji |
 | [Galeria ekranów](screenshots.md) | Prawdziwe zrzuty TUI z syntetycznymi danymi |
