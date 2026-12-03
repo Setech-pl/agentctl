@@ -24,8 +24,9 @@ function episodeResets(config: Pick<GlobalConfig, 'path'>): Partial<Record<Agent
 
 export function planWaitLines(config: GlobalConfig, rows: readonly StatusRow[], now: number): string[] {
   const holds = providerHolds(config, now), resets = episodeResets(config);
+  // The queue is read only while a provider is held (the snapshot path of status stays free of directory scans otherwise).
   let queue: ReturnType<typeof readQueue> = [];
-  try { queue = readQueue(config); } catch { /* no queue */ }
+  if (Object.keys(holds).length) try { queue = readQueue(config); } catch { /* no queue */ }
   return activeProviders(config).flatMap(provider => {
     const limited = rows.filter(r => r.agent === provider && r.state === 'limited' && r.window === 'alive' && !r.closed && !r.cancelled);
     const hold = holds[provider];

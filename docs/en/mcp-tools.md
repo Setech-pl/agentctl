@@ -50,7 +50,7 @@ Arguments marked ? are optional. Provider fields below include enabled optional 
 | `reserve` | write | `as?`, `claude?`, `codex?`, `note?`, `until?`, `release?`, `confirm?`, `preview_token?`, `kimi?`, `glm?` | Reserve places for agents started by hand |
 | `version` | read | `as?` | Version of this server |
 | `peek` | read | `as?`, `task`, `lines?` | Look into a task window |
-| `list_reports` | read | `as?`, `all?` | List the reports |
+| `list_reports` | read | `as?`, `all?`, `detail?` | List the reports |
 | `get_report` | read | `as?`, `task`, `mark_pulled?`, `detail?`, `mode?`, `section?`, `byte_offset?`, `offset?`, `limit?` | Read one report |
 | `pull_ready` | read | `as?`, `cohort?`, `all?`, `detail?`, `mode?`, `ack?`, `cursor?`, `offset?`, `limit?` | Take all new reports |
 | `task_spec` | read | `as?`, `task` | Header and prompt of a task |

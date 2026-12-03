@@ -382,3 +382,35 @@ it('WATCHCWD0279: watch works in AGENTCTL_HOME from its first tick; a directory 
   // The tmux windows agentctl opens (watch, board) start in AGENTCTL_HOME, never in the caller's directory.
   assert.equal(windowDir(config), home);
 });
+
+it('STATUSFIT0279: status from the snapshot does not list a task closed after it; default status and list_reports fit 8 KiB, detail lists all', async () => {
+  const config = makeConfig(scratch.sub('status-fit'));
+  for (let i = 0; i < 90; i++) {
+    const record = seedTask(config, `VERY-LONG-COHORT-TASK-NAME-${String(i).padStart(3, '0')}`, {cohort: 'A-LONG-COHORT-NAME-FOR-WIDTH'});
+    fs.mkdirSync(path.dirname(record.report), {recursive: true});
+    fs.writeFileSync(record.report, `# ${record.task}\nWerdykt: PASS\n`);
+  }
+  seedTask(config, 'CLOSE-ME');
+  const runner = new DiskRunner({dryRun: false, respond: new FakeTmux().respond});
+  const ctx = new Context(runner, config, () => {});
+  await publishMcpSnapshot(ctx);
+  // Closed after the snapshot was published: the next status read (watch has not ticked yet) must not list it as open.
+  seedTask(config, 'CLOSE-ME', {closed: true});
+  await runner.sleep(5_000);
+  const deps = {context: () => ctx, notify: async () => {}};
+  const tool = (name: string) => MCP_TOOLS.find(t => t.name === name)!;
+  const status = await tool('status').run(deps, {});
+  assert.doesNotMatch(status.text, /^CLOSE-ME /m, 'closed after the snapshot');
+  assert.ok(Buffer.byteLength(status.text) <= 8192, `status is ${Buffer.byteLength(status.text)} bytes`);
+  assert.match(status.text, /more lines not shown \(8 KiB\); detail: true/);
+  // detail: true lists everything (a large answer comes in response_page fragments).
+  const full = JSON.parse((await tool('status').run(deps, {detail: true, all: true})).text);
+  assert.match(full.fragment ?? JSON.stringify(full), /"task": "CLOSE-ME"[\s\S]*?"state": "closed"/);
+  const reports = await tool('list_reports').run(deps, {});
+  assert.ok(Buffer.byteLength(reports.text) <= 8192, `list_reports is ${Buffer.byteLength(reports.text)} bytes`);
+  assert.match(reports.text, /more not shown \(8 KiB\); detail: true lists all/);
+  const detail = (await tool('list_reports').run(deps, {detail: true})).text;
+  const paged = /^\{"truncated":true/.test(detail) ? JSON.parse(detail) as {total_bytes: number} : undefined;
+  if (paged) assert.ok(paged.total_bytes > 8192, 'detail: true lists every report (in pages)');
+  else assert.equal(JSON.parse(detail.replace(/^[^[]*/, '')).length, 90);
+});

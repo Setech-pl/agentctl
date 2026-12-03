@@ -2700,6 +2700,16 @@
       "STATUS0275-FSYNC: a working window keeps the same idle-observation.json file across collections"
     ]
   },
+  "STATUSFIT0279": {
+    "rev": "v0.27.8",
+    "outcome": "IMPORT-ERROR",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "tests/watch-snapshot.test.ts",
+      "tests/watch-snapshot.test.ts"
+    ]
+  },
   "UPDATE0278-LINKS": {
     "rev": "v0.27.7",
     "outcome": "FAILS",

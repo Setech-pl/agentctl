@@ -28,6 +28,7 @@ export interface BugEntry {
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'STATUSFIT0279', fixedIn: '0.27.9', symptom: 'MCP status from the watch snapshot listed tasks closed after the snapshot as open, and the default status/list_reports answers grew past 8 KiB with many tasks.', scenarios: [s('watch-snapshot.test.ts', '^STATUSFIT0279:')] },
   { id: 'MODELPIN0279', fixedIn: '0.27.9', symptom: 'A VS65 spec with model_pin: true and pin_reason: was refused (unknown key pin_reason), so the reason for keeping a model outside the matrix could not be recorded or previewed.', scenarios: [s('ban0276.test.ts', '^MODELPIN0279:')] },
   { id: 'VANISHED0279', fixedIn: '0.27.9', symptom: 'Windows that vanished after a denied command or a session end (SessionEnd other) stayed needs-attention without the reason; the event did not say the Mac load at the moment of loss (03.12: load 50–127).', scenarios: [s('tmux-loss.test.ts', '^VANISHED0279:')] },
   { id: 'PLANWAIT0279', fixedIn: '0.27.9', symptom: 'VS65 tasks waiting on an exhausted provider plan showed only limited/queued: status and board said neither why nor until when, nor that they would continue after the reset.', scenarios: [s('field0230-providers.test.ts', '^PLANWAIT0279:')] },

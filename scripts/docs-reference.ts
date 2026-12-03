@@ -20,7 +20,7 @@ const pl: Record<string, string> = {
  reserve: 'Zarezerwuj sloty dla agentów uruchamianych ręcznie.',
  version: 'Wersja procesu MCP, skrypt, PID, czas startu i wersja stabilnej kopii na dysku.',
  peek: 'Ostatnie linie okna bez stopki, pytanie, stan kolejki promptów lub zapis błędu startu.',
- list_reports: 'Lista raportów, rozmiar/czas, źródło i informacja o odebraniu.',
+ list_reports: 'Lista raportów, rozmiar/czas, źródło i informacja o odebraniu; domyślnie zwięźle w 8 KiB, detail: true pokazuje wszystkie (0.27.9).',
  get_report: 'Raport; podsumowanie/pierwsza pełna strona domyślnie pulled, mark_pulled steruje potwierdzeniem.',
  pull_ready: 'Nowe raporty: domyślnie podsumowanie; full/ack oznacza pełne odebranie.',
  task_spec: 'Zapisany nagłówek i prompt zadania.',
