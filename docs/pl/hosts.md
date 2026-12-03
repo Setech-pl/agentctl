@@ -231,3 +231,8 @@ Zapisz wyniki w results/ oraz werdykt wydajności w raporcie.
 ```
 
 Zlecenie czeka na najbliższą 03:00 czasu Maca oraz raport integracji z werdyktem PASS dla wskazanej kohorty lub wzorca zadania. `start_after` przyjmuje datę ISO. Gotowy perf rezerwuje cały PC do końca pomiaru. Po `perf.wait_max` zlecenie jest wstrzymane do `agentctl queue retry PERF-HEMS`. Rsync z weryfikacją sum kontrolnych przenosi katalog z buildem, z worktree zadania Maca lub ze ścieżki absolutnej. Wyniki trafiają do `PERF-HEMS.results/` obok raportu, po czym PC usuwa przesłany build. Dyspozytor transportuje wyniki, a zadanie ocenia regresję.
+
+Od 0.27.8 zadanie zdalne, którego okno zniknęło przy osiągalnym hoście, ma stan `dead` (wznów je albo zamknij), a nie `needs-input`;
+`resume` sprawdza zdalne worktree jednym poleceniem SSH na host, więc wywołanie MCP mieści się w budżecie odpowiedzi; sonda hosta
+czyta wersję CLI z pierwszego wiersza z numerem wersji (`2.1.332 (Claude Code)`); a nieudane zdalne `git worktree add` pokazuje
+własny wiersz błędu Gita (`fatal: …`) zamiast wiersza postępu "Preparing worktree (checking out …)".

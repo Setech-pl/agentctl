@@ -28,6 +28,10 @@ export interface BugEntry {
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'REMOTE0278-LOST', fixedIn: '0.27.8', symptom: 'A remote task whose window vanished at a startup dialog stayed needs-input for days instead of dead.', scenarios: [s('host-tasks.test.ts', '^REMOTE0278-LOST:')] },
+  { id: 'REMOTE0278-RESUME', fixedIn: '0.27.8', symptom: 'MCP resume of remote tasks ran one SSH worktree check per task in sequence and exhausted its response budget.', scenarios: [s('host-tasks.test.ts', '^REMOTE0278-RESUME:')] },
+  { id: 'HOSTCLI0278-VERSION', fixedIn: '0.27.8', symptom: 'The host probe reported the Claude CLI version as "==auth== claude" for `2.1.332 (Claude Code)`.', scenarios: [s('hosts.test.ts', '^HOSTCLI0278-VERSION:')] },
+  { id: 'WORKTREE0278-ERROR', fixedIn: '0.27.8', symptom: 'A failed remote git worktree add showed "Preparing worktree (checking out …)" instead of git\'s real error line.', scenarios: [s('worktree0278-error.test.ts', '^WORKTREE0278-ERROR:')] },
   { id: 'DIALOG0278-BENIGN', fixedIn: '0.27.8', symptom: 'A Claude task stopped in needs-input on the "Teach auto mode about your environment?" tip until the owner pressed a key.', scenarios: [s('dialog0278.test.ts', '^DIALOG0278-BENIGN:')] },
   { id: 'SPEED0278-FOOTER', fixedIn: '0.27.8', symptom: 'A false "speed ultrafast" hold stopped every Codex start on the host: the screen reader took "ultrafast" from the echoed prompt preamble, agent text or a codex/… branch name.', scenarios: [s('speed0278-footer.test.ts', '^SPEED0278-FOOTER:')] },
   { id: 'LOCALE0278-WORKTREE', fixedIn: '0.27.7', symptom: 'Under a Polish locale an interrupted checkout kept Git\'s "inicjowanie" worktree lock, so the registration was never set aside and the retried git worktree add failed (missing but locked worktree).', scenarios: [s('disk0248.test.ts', '^LOCALE0278-WORKTREE:')] },

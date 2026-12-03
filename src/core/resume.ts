@@ -66,6 +66,22 @@ export interface ResumeCandidate {
 export async function findResumable(ctx: Context, opts: { all?: boolean; rows?: StatusRow[]; records?: ReadonlyMap<string, TaskRecord>; automaticOnly?: boolean } = {}): Promise<ResumeCandidate[]> {
   const rows = opts.rows ?? await collectStatus(ctx, { progress: false, archived: false, records: await snapshotRecords(ctx.config, true) });
   const out: ResumeCandidate[] = [];
+  // REMOTE0278-RESUME: one SSH call per host checks every remote worktree (0.27.7 ran one `test -d` per task, one after another,
+  // and MCP resume ran out of its response budget with a few remote tasks); hosts are asked in parallel.
+  const remoteDirs = new Map<string, Set<string>>();
+  if (!opts.rows) {
+    const wanted = new Map<string, string[]>();
+    for (const row of rows) {
+      if (row.window !== 'gone' || row.closed || row.cancelled) continue;
+      const record = opts.records ? opts.records.get(row.windowName) : readTaskRecord(ctx.config, row.windowName);
+      const worktree = record?.remoteCwd ?? record?.repos[0]?.worktree;
+      if (record?.host && worktree && !ctx.hosts.connection(record.host).unreachable) wanted.set(record.host, [...(wanted.get(record.host) ?? []), worktree]);
+    }
+    await Promise.all([...wanted].map(async ([host, dirs]) => {
+      const r = await ctx.hosts.forHost(host).exec('sh', ['-c', 'for d; do [ -d "$d" ] && printf "%s\\n" "$d"; done; exit 0', 'agentctl-resume', ...dirs], { readOnly: true }).catch(() => undefined);
+      remoteDirs.set(host, new Set(r?.code === 0 ? r.stdout.split('\n').filter(Boolean) : []));
+    }));
+  }
   for (const row of rows) {
     if (row.window !== 'gone' || row.closed || row.cancelled || row.archived || row.hidden || row.supersededBy) continue;
     if (row.state === 'superseded' || row.state === 'orphan') continue;
@@ -75,7 +91,7 @@ export async function findResumable(ctx: Context, opts: { all?: boolean; rows?: 
     if (!worktree) continue;
     if (record.host) {
       if (!record.remoteDir || !record.remoteReport || ctx.hosts.connection(record.host).unreachable) continue;
-      if (!opts.rows && (await ctx.hosts.forHost(record.host).exec('test', ['-d', worktree], {readOnly: true})).code !== 0) continue;
+      if (!opts.rows && !remoteDirs.get(record.host)?.has(worktree)) continue;
     } else if (!record.repos.every(repo => fs.existsSync(repo.worktree))) continue;
     const hasReport = row.report === 'yes';
     if (hasReport && !opts.all) continue;

@@ -240,6 +240,15 @@ export async function addWorktree(runner: Runner, repo: ResolvedRepo, timeoutS =
   }, timeoutS * 1000 + 60_000);
 }
 
+/**
+ * WORKTREE0278-ERROR: the line of Git's stderr that says what went wrong: the first `fatal:`/`error:` line, else the last line that is
+ * not progress ("Preparing worktree (checking out …)", "HEAD is now at …", "Updating files: …").
+ */
+export function gitErrorLine(stderr: string): string {
+  const lines = stderr.split('\n').map((l) => l.trim()).filter(Boolean);
+  return lines.find((l) => /^(?:fatal|error):/i.test(l)) ?? lines.filter((l) => !/^(?:Preparing worktree|HEAD is now at|Updating files:|Checking out files:|branch '.*' set up to track)/i.test(l)).at(-1) ?? lines.at(-1) ?? '';
+}
+
 export function gitFailure(message: string, stderr: string, hint?: string): AgentctlError {
   const detail = stderr.trim();
   return new AgentctlError(detail ? `${message}: ${detail}` : message, hint ?? 'Fix the cause above (branch name, base ref, repo path) and run the command again.');

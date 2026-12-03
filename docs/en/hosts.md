@@ -239,3 +239,8 @@ Write measurements under results/ and record the performance verdict in the cano
 ```
 
 The perf agent starts in a dedicated WSL workspace with the staged build. You can use an absolute Mac build directory in `artifacts[].path`. Transfers use rsync checksum mode and reject symlinks, dependency trees and Git metadata. The byte limit applies to inputs and results. Results land in `PERF-HEMS.results/` next to the report. The worker removes staged builds after report transfer.
+
+Since 0.27.8 a remote task whose window vanished while the host stays reachable is `dead` (resume or close it), not `needs-input`;
+`resume` checks the remote worktrees with one SSH command per host, so the MCP call stays within its response budget; the host probe
+reads the CLI version from the first version-like line (`2.1.332 (Claude Code)`); and a failed remote `git worktree add` shows Git's
+own error line (`fatal: …`) instead of the progress line "Preparing worktree (checking out …)".

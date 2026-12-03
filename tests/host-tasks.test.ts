@@ -610,3 +610,18 @@ it('NODES0262-BASE: a Mac-only base is fetched into the worker before its worktr
   assert.ok(fetched >= 0 && checkout > fetched);
   assert.ok(w.commands[checkout]!.includes('refs/remotes/agentctl-mac/mac-only'));
 });
+it('REMOTE0278-LOST: a remote window that vanished at a startup dialog is dead, not needs-input', async () => {
+  const w = world(); await startAtTrust(w);
+  await setHeaderFields(w.ctx.runner, taskFile(w.config, 'r-1'), { prompt_delivery: 'needs-input' });
+  assert.equal((await collectStatus(w.ctx, { progress: false }))[0]!.state, 'needs-input');
+  w.tmux.windows.length = 0;
+  assert.equal((await collectStatus(w.ctx, { progress: false }))[0]!.state, 'dead');
+});
+it('REMOTE0278-RESUME: remote resume planning checks the worktrees with one SSH command per host', async () => {
+  const w = world(); await startAtTrust(w); await acceptTrust(w);
+  w.tmux.windows.length = 0;
+  const before = w.commands.length;
+  const plan = await planResume(w.ctx, ['R-1']); assert.equal(plan.items[0]!.host, 'pc');
+  const checks = w.commands.slice(before).filter(c => c[0] === 'test' || (c[0] === 'sh' && c.includes('agentctl-resume')));
+  assert.deepEqual(checks.map(c => c[0]), ['sh'], JSON.stringify(checks));
+});

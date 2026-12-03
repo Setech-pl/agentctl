@@ -369,7 +369,8 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
     const writeFailure = historical ? undefined : stateWriteFailure(path.join(config.stateDir, record.window, 'TASK.md'));
     const unconfirmed = record.promptDelivery === 'needs-attention' && !reportReady && !deliveryEvidence(ctx, record, screenText);
     // A startup dialog `new` stopped at (prompt_delivery: needs-input) is a question to the human, not a delivery failure.
-    const startupDialog = record.promptDelivery === 'needs-input' && !reportReady;
+    // REMOTE0278-LOST: a remote window that vanished (host reachable, window gone) asks nothing any more: it is dead, not needs-input.
+    const startupDialog = record.promptDelivery === 'needs-input' && !reportReady && (alive || !record.host);
     const paneExit = windowByName.get(record.window)?.exitCode;
     const trackedLaunch = record.launchAt || record.launchRetried || (record.promptDelivery === 'launching' && record.windowId);
     const launchExit = !alive && !closed && !cancelled && trackedLaunch ? readLaunchExit(config, record) : undefined;

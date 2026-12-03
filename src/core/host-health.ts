@@ -131,17 +131,19 @@ export function parseHealthOutput(name: string, stdout: string, latencyMs: numbe
       if (row && row !== 'none') health.tmux = { present: true, version: row.replace(/^tmux\s+/, '') };
       else health.tmux = { present: false };
     } else if (tag === '==cli==') {
+      // HOSTCLI0278-VERSION: the section is read up to its ==auth== tag (or the next tag); the version is the first line with a
+      // version number, never a tag line (0.27.7 reported "==auth== claude" for `2.1.332 (Claude Code)` when a line was missing).
       const [id = '', command = ''] = rest;
-      const pathLine = (lines[i] ?? '').trim();
-      i++;
-      const version = (lines[i] ?? '').trim();
-      i++;
+      const body: string[] = [];
+      while (i < lines.length && !/^==[a-z]+==/.test((lines[i] ?? '').trim())) body.push((lines[i++] ?? '').trim());
+      const pathLine = body[0] ?? '';
+      const version = body.slice(1).find((l) => /\d+\.\d+/.test(l)) ?? (/\d+\.\d+/.test(pathLine) && !pathLine.startsWith('/') ? pathLine : '');
       let loggedIn: HostCli['loggedIn'] = 'unknown';
       const authTag = (lines[i] ?? '').trim().split(' ');
       if (authTag[0] === '==auth==') {
         i++;
-        const auth = (lines[i] ?? '').trim();
-        i++;
+        const auth = /^==[a-z]+==/.test((lines[i] ?? '').trim()) ? '' : (lines[i] ?? '').trim();
+        if (auth) i++;
         if (auth === 'in' || auth === 'out') loggedIn = auth;
       }
       clis.push({ id: id as HostCli['id'], command, present: pathLine !== '' && pathLine !== 'none', ...(version ? { version } : {}), loggedIn });

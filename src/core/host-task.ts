@@ -8,7 +8,7 @@ import { resolveTaskBases } from './base-ref.ts';
 import type { Context } from './context.ts';
 import type { ResolvedSpec } from './spec.ts';
 import { parseProjectConfigText } from './config.ts';
-import { missingBaseFailure } from './git.ts';
+import { missingBaseFailure, gitErrorLine } from './git.ts';
 import { buildClaudeSettings, unsupportedSessionStartHooks } from './providers/claude-events.ts';
 import { parseTomlNotify, tomlArray } from './providers/codex-events.ts';
 import type { TaskRecord } from './taskstore.ts';
@@ -74,7 +74,8 @@ export async function prepareRemoteTask(ctx: Context, spec: ResolvedSpec, reuse 
     } else {
       if (spec.reuseWorktree) throw new AgentctlError(`missing borrowed worktree ${repo.worktree}`);
       await runner.mkdir(path.posix.dirname(repo.worktree));
-      await runner.checked('git', ['-C', repo.path, 'worktree', 'add', ...(repo.branch ? branch.code === 0 ? [repo.worktree, repo.branch] : ['-b', repo.branch, repo.worktree, repo.base ?? 'HEAD'] : ['--detach', repo.worktree, repo.base ?? 'HEAD'])], { timeoutMs: ctx.config.git.timeoutS * 1000 });
+      const added = await runner.exec('git', ['-C', repo.path, 'worktree', 'add', ...(repo.branch ? branch.code === 0 ? [repo.worktree, repo.branch] : ['-b', repo.branch, repo.worktree, repo.base ?? 'HEAD'] : ['--detach', repo.worktree, repo.base ?? 'HEAD'])], { timeoutMs: ctx.config.git.timeoutS * 1000 });
+      if (added.code !== 0) throw new AgentctlError(`host ${spec.host}: git worktree add failed for ${repo.worktree}: ${gitErrorLine(added.stderr) || `exit ${added.code}`}`, 'Fix the cause above (branch name, base ref, repo path, disk) on the host and start again.');
     }
     const file = path.posix.join(repo.worktree, '.agentctl.yaml');
     const configFile = await runner.exec('sh', ['-c', 'if [ -f "$1" ]; then cat -- "$1"; fi', 'agentctl-project', file], { readOnly: true });
