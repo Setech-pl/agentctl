@@ -31,6 +31,8 @@ git -C "$repo" show v0.27.2:bin/agentctl-update | AGENTCTL_REPO="$repo" bash -s 
 
 Subsequent clone upgrades can use `agentctl-update --ref vX.Y.Z` directly. The updater saves the previous executable, dependencies, Git checkout and configuration. It restarts watch and any existing board. Within three minutes the candidate must show its version, two completed watch ticks and a fresh snapshot, sensible queue reasons and a successful fake no-op admission, complete MCP reads, and a board header. On failure it prints the cause, restores the previous copy and configuration, restarts services, posts an owner WALL info, and exits nonzero. The backup remains available through the next successful upgrade. `--no-rollback` keeps a failed candidate in place. `--no-watch` skips the service restarts and health check. These clone options do not apply to npm installations.
 
+Since 0.27.8 the updater stops right after `git fetch` when origin does not have the ref ("ref … not found on origin – push it first"), before any backup or checkout, and runs the candidate's `doctor --required-only`: a failing optional check (project links or project config of a task repository) is printed as a warning and does not roll the update back.
+
 ## Reports and quotas
 
 Put the verdict on the first report line. Recognized leading tokens are `PASS with findings` (PARTIAL for dependencies), `PASS`, `PARTIAL`, `FAIL`, `BLOCKED` and `GO`, plus the existing review aliases. Trailing detail is accepted. A complete report in an idle pane becomes report-ready. Watch records ambiguous verdicts and names terminal `after` dependencies that cannot supply one. A schema-1 `agentctl-outputs` block may include `deferred: [{cell: smoke, where: pc}]`. Top-level keys starting with `x_` are ignored.

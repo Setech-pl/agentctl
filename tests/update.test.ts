@@ -20,7 +20,7 @@ interface Run {
  * Run the script with fake git, npm and tmux in front of PATH: they only log their arguments (and fake a few answers),
  * so no real git, npm or tmux is involved. A `worktree add` creates the stable dir with a fake bin/agentctl.ts.
  */
-function runUpdate(name: string, args: string[], env: Record<string, string> = {}, opts: { stableExists?: boolean; dirty?: boolean; windows?: string; doctorRc?: number; healthRc?: number; mutateConfig?: boolean; script?: string } = {}): Run & { dir: string; stable: string } {
+function runUpdate(name: string, args: string[], env: Record<string, string> = {}, opts: { missingRef?: boolean; requiredOnly?: boolean; stableExists?: boolean; dirty?: boolean; windows?: string; doctorRc?: number; healthRc?: number; mutateConfig?: boolean; script?: string } = {}): Run & { dir: string; stable: string } {
   const dir = scratch.sub(name);
   const bin = path.join(dir, 'fakebin');
   const log = path.join(dir, 'calls.log');
@@ -31,7 +31,7 @@ function runUpdate(name: string, args: string[], env: Record<string, string> = {
   const fakeAgentctl = `#!/bin/sh
 echo "agentctl $*" >> "${log}"
 case "$1" in
-  doctor) exit ${opts.doctorRc ?? 0} ;;
+  doctor) case "$2" in --help) ${opts.requiredOnly ? 'echo "  --required-only  exit non-zero only for required checks"' : ':'}; exit 0 ;; --required-only) echo "WARNING: optional checks failed (project links)"; exit 0 ;; esac; exit ${opts.doctorRc ?? 0} ;;
   upgrade-health)
     ${opts.mutateConfig ? `printf 'changed by candidate\n' > "${config}"` : ':'}
     ${opts.healthRc ? 'echo "watch snapshot stale" >&2' : ':'}
@@ -52,6 +52,7 @@ case "$*" in
   *"status --porcelain"*) ${opts.dirty ? 'echo " M src/cli.ts"' : 'true'} ;;
   *"checkout "*) case "$*" in *"checkout --detach "*) true ;; *) echo "already used by worktree" >&2; exit 128 ;; esac ;;
   *"log -1"*) echo "abc1234 Some commit title" ;;
+  *"rev-parse --verify --quiet"*) ${opts.missingRef ? 'exit 1' : 'echo 0123456789012345678901234567890123456789'} ;;
   *"rev-parse HEAD"*) echo "0123456789012345678901234567890123456789" ;;
 esac
 exit 0
@@ -189,10 +190,12 @@ describe('agentctl-update: a real run against mocked git, npm and tmux', () => {
       r.calls.filter((c) => !c.includes(' log -1 ')).map(c => c.replace(/ --since \d+$/, ' --since <ms>')),
       [
         `git -C ${r.dir}/repo fetch origin`,
+        `git -C ${r.dir}/repo rev-parse --verify --quiet origin/main^{commit}`,
         `git -C ${r.dir}/repo worktree add --detach ${r.stable} origin/main`,
         `npm ci (cwd ${fs.realpathSync(r.stable)})`,
         `npm run build (cwd ${fs.realpathSync(r.stable)})`,
         `npm link (cwd ${fs.realpathSync(r.stable)})`,
+        'agentctl doctor --help',
         'agentctl doctor',
         'agentctl watch --tmux --restart',
         'agentctl upgrade-health --expect 0.27.2 --since <ms>',
@@ -219,6 +222,18 @@ describe('agentctl-update: a real run against mocked git, npm and tmux', () => {
     assert.ok(!r.calls.some((c) => c.startsWith('npm link') || c.startsWith('tmux')));
   });
 
+  it('UPDATE0278-REF: a ref missing on origin after fetch fails early with "push it first", before any checkout or npm step', () => {
+    const r = runUpdate('ref0278', ['--ref', 'origin/rel-0.27.8'], {}, { stableExists: true, missingRef: true });
+    assert.equal(r.code, 1);
+    assert.match(r.stderr, /ref origin\/rel-0\.27\.8 not found on origin – push it first/);
+    assert.ok(!r.calls.some((c) => /checkout|worktree add|^npm /.test(c)), r.calls.join('\n'));
+  });
+  it('UPDATE0278-LINKS: a failing optional project-link check warns and does not roll the update back', () => {
+    const r = runUpdate('links0278', [], {}, { stableExists: true, doctorRc: 1, requiredOnly: true });
+    assert.equal(r.code, 0, r.stderr);
+    assert.ok(r.calls.includes('agentctl doctor --required-only'), r.calls.join('\n'));
+    assert.doesNotMatch(r.stderr, /restored previous stable copy/);
+  });
   it('a failing doctor gives a non-zero exit code and leaves the old watcher running', () => {
     const r = runUpdate('rn4', [], {}, { stableExists: true, doctorRc: 1 });
     assert.equal(r.code, 1);

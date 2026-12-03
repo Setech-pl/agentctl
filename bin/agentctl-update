@@ -187,6 +187,11 @@ main() {
   fi
 
   run git -C "$repo" fetch origin
+  # UPDATE0278-REF: a ref that origin does not have fails here, before any backup, checkout or npm step.
+  if [ "$DRY_RUN" -eq 0 ] && ! git -C "$repo" rev-parse --verify --quiet "$ref^{commit}" >/dev/null 2>&1; then
+    echo "agentctl-update: ref $ref not found on origin – push it first (git push origin ${ref#origin/})" >&2
+    return 1
+  fi
   if [ "$watch" -eq 1 ] && LC_ALL="$tmux_locale" tmux has-session -t "=$session" 2>/dev/null; then
     inventory="$(LC_ALL="$tmux_locale" tmux list-windows -t "=$session" -F $'#{window_id}\t#{window_name}\t#{@agentctl-role}' 2>/dev/null || true)"
     watch_target="$(role_target watch)"
@@ -220,7 +225,10 @@ main() {
   elif [ -z "$failed" ]; then
     run_in "$stable" npm link || failed='npm link'
   fi
-  if [ -z "$failed" ]; then run "$stable/dist/bin/agentctl.js" doctor || failed='agentctl doctor'; fi
+  # UPDATE0278-LINKS: a failing optional check (project links of a task repository) warns; only required checks roll back.
+  local doctor_args=(doctor)
+  if [ "$DRY_RUN" -eq 0 ] && [ -z "$failed" ] && "$stable/dist/bin/agentctl.js" doctor --help 2>/dev/null | grep -q -- '--required-only'; then doctor_args+=(--required-only); fi
+  if [ -z "$failed" ]; then run "$stable/dist/bin/agentctl.js" "${doctor_args[@]}" || failed='agentctl doctor'; fi
 
   if [ "$watch" -eq 1 ]; then
     watch_result='no (upgrade failed before watch restart)'

@@ -31,6 +31,8 @@ git -C "$repo" show v0.27.2:bin/agentctl-update | AGENTCTL_REPO="$repo" bash -s 
 
 Przy kolejnych aktualizacjach używaj `agentctl-update --ref vX.Y.Z`. Skrypt zachowuje poprzednią kompilację, zależności, checkout i konfigurację. Restartuje watch oraz istniejące okno board. W ciągu trzech minut kandydat musi potwierdzić wersję, dwa ukończone przebiegi watch i świeży snapshot, prawidłowe powody oczekiwania w kolejce i próbne dopuszczenie zadania na atrapie dostawcy, pełne odczyty MCP i nagłówek board. Przy błędzie skrypt podaje przyczynę, odtwarza poprzednią kopię z konfiguracją, restartuje usługi, wysyła do właściciela informację na WALL i kończy się kodem błędu. Kopia zostaje do następnej udanej aktualizacji. `--no-rollback` pozostawia kandydata po awarii. `--no-watch` pomija restart usług i kontrolę zdrowia. Opcje klona nie dotyczą instalacji przez npm.
 
+Od 0.27.8 skrypt kończy się zaraz po `git fetch`, gdy origin nie ma danego refa ("ref … not found on origin – push it first"), jeszcze przed kopią zapasową i checkoutem, a kandydat uruchamia `doctor --required-only`: nieudany opcjonalny test (linki lub konfiguracja projektu repozytorium zadania) jest ostrzeżeniem i nie wycofuje aktualizacji.
+
 ## Raporty i kwoty
 
 Zacznij raport od werdyktu w pierwszym wierszu. Rozpoznawane są `PASS with findings` (PARTIAL dla zależności), `PASS`, `PARTIAL`, `FAIL`, `BLOCKED` i `GO` oraz dotychczasowe warianty werdyktów przeglądu. Możesz dopisać szczegóły w tym samym wierszu. Gotowy raport przy bezczynnym oknie oznacza report-ready. Watch odnotowuje niejasny werdykt oraz zakończone zależności `after` bez werdyktu. W bloku `agentctl-outputs` wersji 1 można podać `deferred: [{cell: smoke, where: pc}]`. Klucze najwyższego poziomu z prefiksem `x_` są pomijane.

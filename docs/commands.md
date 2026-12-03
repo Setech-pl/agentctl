@@ -2118,6 +2118,7 @@ agentctl doctor [options]
 |---|---|---|
 | `--timings` | Time status, queue list, events and dry queue and close previews; PASS/WARN against read budgets (command wall time, excluding Node startup). |  |
 | `--verbose` | one line per task without a report (default: one count line) |  |
+| `--required-only` | exit non-zero only for required checks; a failing optional check (project links, project config) is a warning (agentctl-update uses it) |  |
 
 Examples:
 

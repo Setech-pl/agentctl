@@ -118,6 +118,9 @@ export async function codexHookCheck(runner: Runner, config: GlobalConfig, self:
     : { status: 'warn', detail: `on, trustStatus ${[...new Set(statuses)].join('/')}: Codex does not run them until you trust this command once in Codex (/hooks); agentctl never bypasses hook trust (${hash.slice(0, 19)}…). Command: ${wiring.command}` };
 }
 
+/** UPDATE0278-LINKS: checks of a project (not of agentctl itself) that `doctor --required-only` reports as warnings. */
+export const OPTIONAL_DOCTOR_CHECKS: ReadonlySet<string> = new Set(['project links', 'project config']);
+
 export async function runDoctor(
   runner: Runner,
   loadConfig: () => GlobalConfig = loadGlobalConfig,

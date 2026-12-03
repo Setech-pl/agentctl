@@ -35,7 +35,7 @@ import { applyCohortArchive, planCohortArchive } from './core/cohort.ts';
 import { cohortEntries, cohortRows, findCohort, listCohorts, openCohortTasks, renderCohortList, setCohortOf, setNote, summarizeCohorts } from './core/cohort.ts';
 import { closeTasks, planClose, resolveCloseTasks } from './core/close.ts';
 import { confirmAction, readClipboard, specFromClipboard, writeClipboard } from './core/clipboard.ts';
-import { runDoctor } from './core/doctor.ts';
+import { runDoctor, OPTIONAL_DOCTOR_CHECKS } from './core/doctor.ts';
 import { renderChecks, renderStatusHints, renderStatusTable } from './render.ts';
 import { adoptTask } from './core/adopt.ts';
 import { attachTask, showWindow, switchAttachedClient } from './core/attach.ts';
@@ -2109,8 +2109,9 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
     .description('Check tmux, node, claude, codex, gh, the cache directory and the configs.')
     .option('--timings', 'Time status, queue list, events and dry queue and close previews; PASS/WARN against read budgets (command wall time, excluding Node startup).')
     .option('--verbose', 'one line per task without a report (default: one count line)')
+    .option('--required-only', 'exit non-zero only for required checks; a failing optional check (project links, project config) is a warning (agentctl-update uses it)')
     .action(
-      guarded(async (opts: { timings?: boolean; verbose?: boolean }) => {
+      guarded(async (opts: { timings?: boolean; verbose?: boolean; requiredOnly?: boolean }) => {
         if (opts.timings) {
           const ctx = contextFor(false, { migrate: false });
           const timings = await measureReadTimings(async name => {
@@ -2128,7 +2129,9 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
         const runner = deps.makeRunner(false, line);
         const checks = await runDoctor(runner, deps.loadConfig, undefined, undefined, undefined, undefined, undefined, { self: deps.selfArgv?.(), verbose: Boolean(opts.verbose) });
         for (const l of renderChecks(checks)) line(l);
-        if (checks.some((c) => c.status === 'fail')) {
+        const optional = opts.requiredOnly ? checks.filter((c) => c.status === 'fail' && OPTIONAL_DOCTOR_CHECKS.has(c.name)) : [];
+        if (optional.length) line(`\nWARNING: optional checks failed (${[...new Set(optional.map((c) => c.name))].join(', ')}); not counted with --required-only.`);
+        if (checks.some((c) => c.status === 'fail' && !optional.includes(c))) {
           line('\nSome required checks failed.');
           exitCode = 1;
         }
