@@ -2117,6 +2117,7 @@ agentctl doctor [options]
 | Option | Meaning | Notes |
 |---|---|---|
 | `--timings` | Time status, queue list, events and dry queue and close previews; PASS/WARN against read budgets (command wall time, excluding Node startup). |  |
+| `--verbose` | one line per task without a report (default: one count line) |  |
 
 Examples:
 

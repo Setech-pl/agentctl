@@ -1,6 +1,6 @@
 # Troubleshooting
 
-Start with `agentctl doctor`, `agentctl version`, `agentctl status --all` and `agentctl queue list` in the intended AGENTCTL_HOME. Do not repair one instance by changing another's home. `doctor --timings` reports read-budget sections; MCP doctor uses cached/budgeted facts and is not a live inference test.
+Start with `agentctl doctor`, `agentctl version`, `agentctl status --all` and `agentctl queue list` in the intended AGENTCTL_HOME. Do not repair one instance by changing another's home. Tasks without a report appear as one `reports` count line; `doctor --verbose` lists them one per task. `doctor --timings` reports read-budget sections; MCP doctor uses cached/budgeted facts and is not a live inference test.
 
 | Symptom | Inspect and recover |
 |---|---|

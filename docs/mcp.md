@@ -428,7 +428,7 @@ CLI arguments and options are generated in [commands.md](commands.md). MCP argum
 - `gate wait`: `--timeout &lt;s&gt;`, `--cache &lt;dir&gt;`
 - `mcp install`: `--desktop`, `--claude-code`, `--config &lt;file&gt;`, `--dry-run`, `-y, --yes`
 - `mcp uninstall`: `--desktop`, `--claude-code`, `--config &lt;file&gt;`, `--dry-run`, `-y, --yes`
-- `doctor`: `--timings`
+- `doctor`: `--timings`, `--verbose`
 
 <!-- END GENERATED MCP PARITY -->
 

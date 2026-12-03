@@ -2108,8 +2108,9 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
     .command('doctor')
     .description('Check tmux, node, claude, codex, gh, the cache directory and the configs.')
     .option('--timings', 'Time status, queue list, events and dry queue and close previews; PASS/WARN against read budgets (command wall time, excluding Node startup).')
+    .option('--verbose', 'one line per task without a report (default: one count line)')
     .action(
-      guarded(async (opts: { timings?: boolean }) => {
+      guarded(async (opts: { timings?: boolean; verbose?: boolean }) => {
         if (opts.timings) {
           const ctx = contextFor(false, { migrate: false });
           const timings = await measureReadTimings(async name => {
@@ -2125,7 +2126,7 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
           return;
         }
         const runner = deps.makeRunner(false, line);
-        const checks = await runDoctor(runner, deps.loadConfig, undefined, undefined, undefined, undefined, undefined, { self: deps.selfArgv?.() });
+        const checks = await runDoctor(runner, deps.loadConfig, undefined, undefined, undefined, undefined, undefined, { self: deps.selfArgv?.(), verbose: Boolean(opts.verbose) });
         for (const l of renderChecks(checks)) line(l);
         if (checks.some((c) => c.status === 'fail')) {
           line('\nSome required checks failed.');

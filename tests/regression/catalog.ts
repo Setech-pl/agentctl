@@ -28,6 +28,7 @@ export interface BugEntry {
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'DOCTOR0278-COLLAPSE', fixedIn: '0.27.8', symptom: 'agentctl doctor printed one "no report" warning per historical task, hundreds of lines on a long history.', scenarios: [s('doctor0278.test.ts', '^DOCTOR0278-COLLAPSE:')] },
   { id: 'REMOTE0278-LOST', fixedIn: '0.27.8', symptom: 'A remote task whose window vanished at a startup dialog stayed needs-input for days instead of dead.', scenarios: [s('host-tasks.test.ts', '^REMOTE0278-LOST:')] },
   { id: 'REMOTE0278-RESUME', fixedIn: '0.27.8', symptom: 'MCP resume of remote tasks ran one SSH worktree check per task in sequence and exhausted its response budget.', scenarios: [s('host-tasks.test.ts', '^REMOTE0278-RESUME:')] },
   { id: 'HOSTCLI0278-VERSION', fixedIn: '0.27.8', symptom: 'The host probe reported the Claude CLI version as "==auth== claude" for `2.1.332 (Claude Code)`.', scenarios: [s('hosts.test.ts', '^HOSTCLI0278-VERSION:')] },

@@ -126,7 +126,7 @@ export async function runDoctor(
   platform: string = os.platform(),
   home: string = os.homedir(),
   env: NodeJS.ProcessEnv = process.env,
-  options: { cachedOnly?: boolean; onTiming?: (name: string, ms: number) => void; self?: string[] } = {},
+  options: { cachedOnly?: boolean; onTiming?: (name: string, ms: number) => void; self?: string[]; /** DOCTOR0278-COLLAPSE: one line per task without a report. */ verbose?: boolean } = {},
 ): Promise<Check[]> {
   cwd = cwd === undefined ? safeCwd() : cwd;
   const cachedOnly = options.cachedOnly ?? cachedRequest();
@@ -357,14 +357,18 @@ export async function runDoctor(
     if (cachedOnly) add('task inventory', 'ok', `${currentRecords.length} current, ${archivedRecords.length} archived; per-task report/link checks skipped in cached mode; active callback wiring checked (CLI doctor runs detailed checks)`);
     else try {
       const reportRows = new Map((await collectStatus(new Context(runner, config, () => {}), { progress: false, archived: true, cachedOnly: true, shallowClosed: true, records: { current: currentRecords, archived: archivedRecords } })).map(r => [r.task, r]));
+      // DOCTOR0278-COLLAPSE: plain "no report" tasks fold into one count line (a long history printed hundreds); --verbose lists them.
+      const noReport: string[] = [];
       for (const record of [...currentRecords, ...archivedRecords]) {
         const report = inspectReport(config, record, runner.now(), !record.attemptId);
-        if (reportRows.get(record.task)?.report !== 'yes') add(`report ${record.task}`, 'warn', `${report.ready ? 'incomplete for current turn' : report.reason}: ${record.report}${record.reportSource ? ` (previous copy: ${record.reportSource})` : ''}`);
+        if (reportRows.get(record.task)?.report !== 'yes' && !options.verbose && !report.ready && report.reason === 'no report' && !record.reportSource) noReport.push(record.task);
+        else if (reportRows.get(record.task)?.report !== 'yes') add(`report ${record.task}`, 'warn', `${report.ready ? 'incomplete for current turn' : report.reason}: ${record.report}${record.reportSource ? ` (previous copy: ${record.reportSource})` : ''}`);
         else if (!record.reportConfirmed && record.reportSource && path.normalize(record.reportSource) !== path.normalize(record.report)) add(`report ${record.task}`, 'warn', `raport pochodzi z kopii ${record.reportSource} – sprawdź`);
         if (record.closed || record.cancelled) continue;
         for (const warning of [...missingLinkTargets(record.links), ...(cachedOnly ? [] : await linkBaseWarnings(runner, record.links, record.repos))]) add(`task links ${record.task}`, 'warn', warning);
 
       }
+      if (noReport.length) add('reports', 'warn', `${noReport.length} task${noReport.length === 1 ? '' : 's'} without a report (${noReport.slice(0, 5).join(', ')}${noReport.length > 5 ? ', …' : ''}); agentctl doctor --verbose lists them`);
     } catch (e) { add('task diagnostics', 'warn', errorMessage(e)); }
     if (cachedOnly) add('link bases', 'ok', 'cached read: live git ancestry checks skipped; CLI doctor performs them');
     section('task diagnostics (cached reads)');

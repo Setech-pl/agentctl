@@ -1,6 +1,6 @@
 # Rozwiązywanie problemów
 
-Zacznij od `agentctl doctor`, `agentctl version`, `agentctl status --all` i `agentctl queue list` w docelowym AGENTCTL_HOME. Nie naprawiaj instancji przez zmiany innego home. `doctor --timings` mierzy sekcje budżetu odczytu; MCP doctor używa cache/budżetu, nie testuje inference.
+Zacznij od `agentctl doctor`, `agentctl version`, `agentctl status --all` i `agentctl queue list` w docelowym AGENTCTL_HOME. Nie naprawiaj instancji przez zmiany innego home. Zadania bez raportu są zliczane w jednym wierszu `reports`; `doctor --verbose` wypisuje je po jednym. `doctor --timings` mierzy sekcje budżetu odczytu; MCP doctor używa cache/budżetu, nie testuje inference.
 
 | Objaw | Sprawdzenie i naprawa |
 |---|---|
