@@ -756,3 +756,29 @@ it('PERF0279: the perf holder is shown with its state, said once after holder_wa
   assert.equal(checkHostLimit(shared.config, { host: 'pc', agent: 'codex' }, await liveWindows(shared.ctx)), undefined, 'a shared perf task does not hold the host');
   assert.deepEqual(statusBanners(shared.config, await collectStatus(shared.ctx, { progress: false }), shared.runner.now()), []);
 });
+
+/*
+ * REMOTEPEEK0279 (prod 03.12: `peek PC-SMOKE-1` → "no tmux window in session agentctl"): a leftover window of an earlier attempt on the host
+ * made the window identity ambiguous, and an MCP read trusted a stale cached host listing; peek and send then found no window at all.
+ */
+it('REMOTEPEEK0279: peek and send reach a host window despite a leftover window of the same name and a stale cached listing', async () => {
+  const w = world(); await startAtTrust(w); await acceptTrust(w);
+  w.tmux.windows[0]!.screen = ready('claude', '');
+  w.tmux.add('r-1', 'leftover of an earlier attempt\n');
+  const peek = await peekTask(w.ctx, 'R-1');
+  assert.equal(peek.task, 'R-1');
+  assert.ok(!peek.lines.join('\n').includes('leftover'), peek.lines.join('\n'));
+  const sent = await sendPrompts(w.ctx, [{ task: 'R-1', window: 'r-1', prompt: 'A follow-up on the host.' }]);
+  assert.equal(sent[0]!.warning, undefined, sent[0]!.message);
+  w.ctx.hosts.connection('pc').windows = [];
+  fakeWatcher(w.config);
+  const deps = { context: () => w.ctx, notify: async () => {}, budgetClock: { now: () => w.runner.now(), schedule: () => () => {} } };
+  const mcp = await MCP_TOOLS.find(tool => tool.name === 'peek')!.run(deps, { task: 'R-1' });
+  assert.match(mcp.text, /R-1: last \d+ lines of its window/, mcp.text);
+  w.tmux.windows.length = 0;
+  await assert.rejects(peekTask(w.ctx, 'R-1'), /no tmux window on host pc \(session "agentctl-pc"\)/);
+  // A remote start that fails readiness saves the last screen it saw even when the host pane cannot be read any more.
+  const { saveStartFailureScreen } = await import('../src/core/start-failure.ts');
+  const file = await saveStartFailureScreen(w.ctx, 'r-1', undefined, 'codex starting...\n');
+  assert.equal(fs.readFileSync(file!, 'utf8'), 'codex starting...\n');
+});

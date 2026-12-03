@@ -1,7 +1,8 @@
 import type { Context } from './context.ts';
 import type { GlobalConfig } from './config.ts';
 import { readQueue } from './queue.ts';
-import { listTaskRecords, readTaskRecordById } from './taskstore.ts';
+import { listTaskRecords, readTaskRecord, readTaskRecordById } from './taskstore.ts';
+import { observeHostWindows, remoteAttachHint } from './host-runtime.ts';
 import { AgentctlError } from './util.ts';
 import { WATCH_WINDOW } from './watch.ts';
 import { BOARD_WINDOW, MANAGER_WINDOW } from './windows.ts';
@@ -71,6 +72,13 @@ export async function resolveRunningTask(ctx: Context, input: string, windows?: 
   }
   const any = matchKnownTask(ctx.config, input, targets);
   if (any.kind === 'one') {
+    // REMOTEPEEK0279: a host task is looked up on its host now (the shared listing may be a cached or stale sample), and the error names the host.
+    const record = readTaskRecord(ctx.config, any.target.window);
+    if (record?.host && !record.closed && !record.cancelled) {
+      const live = await observeHostWindows(() => ctx.hosts.windowsOf(record.host!)).catch(() => []);
+      if (live.some(w => w.plain === record.window && w.exitCode === undefined)) return { ...any.target, alive: true };
+      throw new AgentctlError(`${any.target.task} has no tmux window on host ${record.host} (session "agentctl-${record.host}")`, `The window is gone or the host is unreachable; see "agentctl status" and "agentctl hosts". Attach: ${remoteAttachHint(ctx.config, record) ?? ''}`);
+    }
     throw new AgentctlError(`${any.target.task} has no tmux window in session "${ctx.config.session}"`, 'The task is closed or dead; see "agentctl status". "agentctl pull" reads its report.');
   }
   if (any.kind === 'many') {

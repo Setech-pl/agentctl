@@ -2462,6 +2462,16 @@
       "REMOTEENV0279: Mac provider homes are never forwarded to a host; hosts.<h>.env homes are; doctor warns on a Mac path in a host env"
     ]
   },
+  "REMOTEPEEK0279": {
+    "rev": "v0.27.8",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "REMOTEPEEK0279: peek and send reach a host window despite a leftover window of the same name and a stale cached listing",
+      "REMOTEPEEK0279: peek and send reach a host window despite a leftover window of the same name and a stale cached listing"
+    ]
+  },
   "REMOTEREPORT0279": {
     "rev": "v0.27.8",
     "outcome": "FAILS",

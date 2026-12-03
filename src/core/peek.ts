@@ -1,3 +1,4 @@
+import { observeHostWindows } from './host-runtime.ts';
 import { promptQueueView } from './prompt-queue.ts';
 import { sessionQuestion } from './codex-question.ts';
 import { clip, collapsedQuestion, collapsedQuestionText, extractQuestion, MAX_QUESTION } from './events.ts';
@@ -79,9 +80,11 @@ export async function peekTask(ctx: Context, taskArg: string, count: number = PE
     if (saved) return saved;
     throw e;
   }
-  const screen = await ctx.tmux.capture(target.window, count + PEEK_SLACK);
-  if (screen.code !== 0) throw new AgentctlError(`cannot read window ${target.window}`);
+  let screen = await ctx.tmux.capture(target.window, count + PEEK_SLACK);
   const record = readTaskRecord(ctx.config, target.window);
+  // REMOTEPEEK0279: no cached sample of a host window yet (MCP) is not a missing window: read the host pane now.
+  if (screen.code !== 0 && record?.host) screen = await observeHostWindows(() => ctx.tmux.capture(target.window, count + PEEK_SLACK));
+  if (screen.code !== 0) throw new AgentctlError(`cannot read window ${target.window}${record?.host ? ` on host ${record.host}` : ''}`);
   const agent = record && record.agent !== 'unknown' ? record.agent : guessAgent(screen.stdout);
   const question = peekQuestion(ctx.config, record, screen.stdout);
   const failed = startUnfinished(record) && readStartFailureScreen(ctx.config, target.window) !== undefined ? startFailureScreenFile(ctx.config, target.window) : undefined;

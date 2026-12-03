@@ -91,20 +91,26 @@ export class HostRuntime {
     (this.connection(name).screens ??= {})[window] = { ...screen, stdout: screen.stdout.slice(-256 * 1024) };
     await this.persist(name);
   }
-  async windows(cachedOnly = false, current?: readonly TaskRecord[]): Promise<WindowInfo[]> {
+  /** REMOTEPEEK0279: the windows of one host read now, also inside a cached (MCP) request: peek and send must not trust a stale listing. */
+  async windowsOf(name: string): Promise<WindowInfo[]> {
+    return this.windows(false, undefined, name);
+  }
+  async windows(cachedOnly = false, current?: readonly TaskRecord[], only?: string): Promise<WindowInfo[]> {
     if (!this.hasTrackedHosts()) return [];
-    const records = (current ?? listTaskRecords(this.config)).filter(r => r.host && !r.closed && !r.cancelled);
+    const records = (current ?? listTaskRecords(this.config)).filter(r => r.host && !r.closed && !r.cancelled && (only === undefined || r.host === only));
     const names = [...new Set(records.map(r => r.host!))];
     return (await Promise.all(names.map(async name => {
       const c = this.connection(name);
-      if (cachedOnly || cachedRequest() && !liveHostRequest.getStore() || c.unreachable && this.runner.now() < c.retryAt) return c.windows;
+      if (cachedOnly || only === undefined && cachedRequest() && !liveHostRequest.getStore() || c.unreachable && this.runner.now() < c.retryAt) return c.windows;
       try {
         const discovered = await this.tmux(name).windows();
         c.windows = [];
         for (const record of records.filter(r => r.host === name)) {
           const matches = discovered.filter(w => w.role === record.window || w.plain === record.window);
-          if (matches.length !== 1) continue; // ambiguous identity is never adopted
-          const found = matches[0]!;
+          // REMOTEPEEK0279: a leftover window of an earlier attempt made the identity ambiguous and hid the task's own window; the
+          // window ID the record holds settles it. Without that ID an ambiguous identity is still never adopted.
+          const found = matches.length === 1 ? matches[0] : matches.find(w => record.windowId !== undefined && w.id === record.windowId);
+          if (!found) continue;
           c.windows.push({ ...found, plain: record.window, host: name });
           if (!observing() && found.id && found.id !== record.windowId) await setHeaderField(this.runner, taskFile(this.config, record.window), 'window_id', found.id);
         }
