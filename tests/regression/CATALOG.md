@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| SPEED0278-FOOTER | A false "speed ultrafast" hold stopped every Codex start on the host: the screen reader took "ultrafast" from the echoed prompt preamble, agent text or a codex/… branch name. | `tests/speed0278-footer.test.ts` (`^SPEED0278-FOOTER:`) | 0.27.8 | fails on v0.27.7 (3 failing of 3) |
 | LOCALE0278-WORKTREE | Under a Polish locale an interrupted checkout kept Git's "inicjowanie" worktree lock, so the registration was never set aside and the retried git worktree add failed (missing but locked worktree). | `tests/disk0248.test.ts` (`^LOCALE0278-WORKTREE:`) | 0.27.7 | fails on v0.27.6 (1 failing of 1) |
 | WATCHSTALL0278 | A consultation failing on every tick (post_to channel gone) kept stage consultations from completing; watch restarted its stage loop every ~10 min and posted "Watch wznowił pętlę etapów" at every restart. | `tests/watchstall0278.test.ts` (`^WATCHSTALL0278:`) | 0.27.7 | fails on v0.27.6 (2 failing of 2) |
 | PREAMBLE0277-CODEX | A Codex task prompt said nothing about speed, so an agent running Fast or Ultrafast worked on instead of stopping with BLOCKED. | `tests/preamble0277.test.ts` (`^PREAMBLE0277-CODEX:`) | 0.27.7 | fails on v0.27.6 (2 failing of 2) |

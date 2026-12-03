@@ -2531,6 +2531,19 @@
       "SPEED0277-GUARD: providers_config.codex.allowed_speeds is accepted and widens the guard; stats count the speeds"
     ]
   },
+  "SPEED0278-FOOTER": {
+    "rev": "v0.27.7",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "SPEED0278-FOOTER: preamble, agent text and codex/… branch names on screen give no speed reading",
+      "SPEED0278-FOOTER: a real Codex footer row is still read",
+      "SPEED0278-FOOTER: a hold written by the 0.27.7 detector no longer stops Codex starts; a new reading still holds",
+      "SPEED0278-FOOTER",
+      "SPEED0278-FOOTER: preamble, agent text and codex/… branch names on screen give no speed reading"
+    ]
+  },
   "STATUS0275-FSYNC": {
     "rev": "v0.27.4",
     "outcome": "FAILS",

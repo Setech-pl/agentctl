@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- SPEED0278-FOOTER: The Codex speed guard reads the speed only from the real footer row (`<model id> <effort> · <speed>`) and the session log `service_tier`; an echoed prompt preamble, agent text ("speed ultrafast") or a `codex/…` branch no longer sets a false hold that stopped every Codex start on the host. Holds written by 0.27.7 are ignored; the default Codex preamble no longer names speed words. / SPEED0278-FOOTER: Strażnik szybkości Codexa odczytuje szybkość tylko z prawdziwego wiersza stopki (`<model> <effort> · <szybkość>`) i z `service_tier` logu sesji; preambuła promptu na ekranie, tekst agenta ("speed ultrafast") ani gałąź `codex/…` nie zakładają już fałszywej blokady wszystkich startów Codexa na hoście. Blokady zapisane przez 0.27.7 są ignorowane; domyślna preambuła Codexa nie zawiera już słów szybkości.
+
 - Live release checks follow the 0.27.4 config-rejection wording and replay deferred report acknowledgements through watch before asserting them. / Testy live wydania sprawdzają nowy komunikat o odrzuconej konfiguracji i przed asercją odtwarzają przez watch odroczone potwierdzenia raportów.
 
 - Report reads measure the 100 ms local WALL publication window on the MCP request clock; tests freeze that clock instead of depending on fsync latency (WSL) or suite load. / Odczyt raportu mierzy 100 ms okno lokalnej publikacji WALL zegarem żądania MCP; testy zamrażają ten zegar zamiast zależeć od opóźnienia fsync (WSL) lub obciążenia.

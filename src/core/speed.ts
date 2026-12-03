@@ -54,20 +54,38 @@ export function speedOfTier(tier: unknown): Speed | undefined {
   return undefined;
 }
 
-const MODEL_ID = /\b(?:gpt|codex|o\d)[\w.-]*\b/i;
-const SPEED_WORD = /(?:^|[\s·•|,:()[\]⚡])(ultrafast|fast|standard)(?:\s+mode)?(?=$|[\s·•|,:()[\]])/i;
+/**
+ * SPEED0278-FOOTER: a real model id, the whole first word of the footer: gpt-6.2-sol, GPT-6.2-Sol, o4-mini, codex-mini-latest.
+ * Never a branch (`codex/STREET-DIFF-OPO-1`), a path or a word that only contains "gpt"/"codex".
+ */
+export const MODEL_ID = /^(?:gpt-\d+(?:\.\d+)*(?:-[a-z0-9]+)*|o\d+(?:-[a-z0-9]+)*|codex-[a-z0-9]+(?:[.-][a-z0-9]+)*)$/i;
+const EFFORT = /^(?:minimal|low|medium|high|xhigh|max|ultra|none)$/i;
+const SPEED_SEGMENT = /^(?:⚡\s*)?(ultrafast|fast|standard|flex)(?:\s+mode)?$/i;
 
 /**
- * The speed the Codex footer shows. Only the bottom lines count (the status line under the input), and only a line that names a model
- * or says "… mode": "gpt-6.2-astra high · fast", "Fast mode", "Ultrafast". A footer that names no speed says nothing (undefined).
+ * The speed of one Codex status/footer row: "<model> <effort>" at the start of the row, then the speed as the next word or as one
+ * `·`-separated segment ("gpt-6.1-sol medium · Fast", "GPT-6.2-Sol medium Ultrafast", "gpt-6.2-astra high · fast · 98% context left").
+ * Any other row (the prompt input, an echoed preamble, agent or transcript text) is not a footer: undefined.
+ */
+export function speedFromFooterRow(row: string): Speed | undefined {
+  const m = /^(\S+)\s+(\S+)(.*)$/.exec(row.trim());
+  if (!m || !MODEL_ID.test(m[1]!) || !EFFORT.test(m[2]!.replace(/[·•|,]$/, ''))) return undefined;
+  const segments = m[3]!.split(/[·•|]/).map((x) => x.trim()).filter(Boolean);
+  const next = /^(?:⚡\s*)?(\S+)/.exec(m[3]!.replace(/^[\s·•|,]+/, ''))?.[1];
+  const direct = next && /^(?:ultrafast|fast|standard|flex)$/i.test(next) ? next : undefined;
+  const word = direct ?? segments.map((x) => SPEED_SEGMENT.exec(x)?.[1]).find(Boolean);
+  return word?.toLowerCase();
+}
+
+/**
+ * The speed the Codex footer shows. Only the bottom lines count (the status line under the input), and only a real footer row
+ * (SPEED0278-FOOTER: model id + effort at the start); a footer that names no speed says nothing (undefined).
  */
 export function speedFromScreen(screen: string): Speed | undefined {
   const lines = screen.split('\n').map((l) => l.trim()).filter(Boolean).slice(-4);
   for (const line of lines.reverse()) {
-    if (/\bultrafast\b(?:\s+mode)?/i.test(line) && (MODEL_ID.test(line) || /\bultrafast\s+mode\b|⚡\s*ultrafast/i.test(line))) return 'ultrafast';
-    if (!MODEL_ID.test(line) && !/\b(?:fast|standard)\s+mode\b|⚡\s*fast/i.test(line)) continue;
-    const word = SPEED_WORD.exec(line)?.[1]?.toLowerCase();
-    if (word) return word;
+    const speed = speedFromFooterRow(line);
+    if (speed) return speed;
   }
   return undefined;
 }
@@ -129,7 +147,9 @@ export function observeSpeed(config: GlobalConfig, record: TaskRecord, screen: s
 
 // ---- the per-host hold: no further Codex start on a host where a task ran outside the allowed speeds
 
-export interface SpeedHold { speed: Speed; task: string; at: string }
+/** `detector`: SPEED0278-FOOTER marks holds of the strict footer reader; a 0.27.7 hold (no marker, possibly false) is ignored. */
+export interface SpeedHold { speed: Speed; task: string; at: string; detector?: string }
+export const HOLD_DETECTOR = 'footer-0278';
 export const speedHoldFile = (config: Pick<GlobalConfig, 'stateDir'>): string => path.join(config.stateDir, 'speed-hold.json');
 export const hostKey = (host: string | undefined): string => host ?? 'local';
 
@@ -137,7 +157,7 @@ export function readSpeedHolds(config: Pick<GlobalConfig, 'stateDir'>): Record<s
   try {
     const data: unknown = JSON.parse(fs.readFileSync(speedHoldFile(config), 'utf8'));
     if (!isObject(data)) return {};
-    return Object.fromEntries(Object.entries(data).filter(([, v]) => isObject(v) && typeof v.speed === 'string' && typeof v.task === 'string' && typeof v.at === 'string')) as Record<string, SpeedHold>;
+    return Object.fromEntries(Object.entries(data).filter(([, v]) => isObject(v) && typeof v.speed === 'string' && typeof v.task === 'string' && typeof v.at === 'string' && v.detector === HOLD_DETECTOR)) as Record<string, SpeedHold>;
   } catch { return {}; }
 }
 
@@ -154,7 +174,7 @@ export function recordSpeedReading(config: Pick<GlobalConfig, 'stateDir'>, host:
     delete holds[key];
   } else {
     if (held && held.speed === speed && held.task === task) return false;
-    holds[key] = { speed, task, at: new Date(now).toISOString() };
+    holds[key] = { speed, task, at: new Date(now).toISOString(), detector: HOLD_DETECTOR };
   }
   writeSpeedHolds(config, holds);
   return true;
@@ -187,7 +207,7 @@ export function assertSpeedClear(config: Pick<GlobalConfig, 'stateDir' | 'provid
 
 /** The first paragraph of every task prompt of the provider (`providers_config.<p>.prompt_preamble`); codex by default. */
 export const PROMPT_PREAMBLE_DEFAULT: Readonly<Partial<Record<ProviderId, string>>> = {
-  codex: 'Speed must be Standard. If Fast or Ultrafast is active, stop and report `Werdykt: BLOCKED – speed <mode>`.',
+  codex: 'Run on the default Codex service tier only. If the Codex footer shows another tier, stop and report `Werdykt: BLOCKED – speed <tier>`.',
 };
 
 /** The preamble agentctl puts before the task prompt of `agent`; an empty `prompt_preamble: ""` switches it off. */

@@ -12,7 +12,7 @@ import { makeConfig, makeContext, useScratch } from './helpers.ts';
  * exist in 0.27.6 are imported, so the proof fails on the assertions.
  */
 const scratch = useScratch();
-const GATE = 'Speed must be Standard. If Fast or Ultrafast is active, stop and report `Werdykt: BLOCKED – speed <mode>`.';
+const GATE = 'Run on the default Codex service tier only. If the Codex footer shows another tier, stop and report `Werdykt: BLOCKED – speed <tier>`.';
 let n = 0;
 
 async function startedPrompt(agent: 'codex' | 'claude', yaml = ''): Promise<string> {

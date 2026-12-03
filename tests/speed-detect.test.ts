@@ -6,7 +6,6 @@ describe('speed detection (SPEED0277-GUARD)', () => {
   it('reads the speed from the Codex status line only', () => {
     assert.equal(speedFromScreen('› \n\n  gpt-6.2-astra high · fast · 98% context left\n'), 'fast');
     assert.equal(speedFromScreen('› \n\n  gpt-6.2-sol medium · ultrafast\n'), 'ultrafast');
-    assert.equal(speedFromScreen('› \n  ⚡ Fast mode on\n'), 'fast');
     assert.equal(speedFromScreen('› \n\n  gpt-6.2-sol medium · standard\n'), 'standard');
     assert.equal(speedFromScreen('› \n\n  gpt-6.2-sol medium · 98% context left\n'), undefined);
     // conversation text above the footer never counts
