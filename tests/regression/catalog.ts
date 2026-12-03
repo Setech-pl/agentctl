@@ -28,6 +28,7 @@ export interface BugEntry {
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'DIALOG0278-BENIGN', fixedIn: '0.27.8', symptom: 'A Claude task stopped in needs-input on the "Teach auto mode about your environment?" tip until the owner pressed a key.', scenarios: [s('dialog0278.test.ts', '^DIALOG0278-BENIGN:')] },
   { id: 'SPEED0278-FOOTER', fixedIn: '0.27.8', symptom: 'A false "speed ultrafast" hold stopped every Codex start on the host: the screen reader took "ultrafast" from the echoed prompt preamble, agent text or a codex/… branch name.', scenarios: [s('speed0278-footer.test.ts', '^SPEED0278-FOOTER:')] },
   { id: 'LOCALE0278-WORKTREE', fixedIn: '0.27.7', symptom: 'Under a Polish locale an interrupted checkout kept Git\'s "inicjowanie" worktree lock, so the registration was never set aside and the retried git worktree add failed (missing but locked worktree).', scenarios: [s('disk0248.test.ts', '^LOCALE0278-WORKTREE:')] },
   { id: 'WATCHSTALL0278', fixedIn: '0.27.7', symptom: 'A consultation failing on every tick (post_to channel gone) kept stage consultations from completing; watch restarted its stage loop every ~10 min and posted "Watch wznowił pętlę etapów" at every restart.', scenarios: [s('watchstall0278.test.ts', '^WATCHSTALL0278:')] },

@@ -1,4 +1,5 @@
 import { reconcileHostYield } from './host-yield.ts';
+import { answerBenignDialogs } from './benign-dialogs.ts';
 import { remoteAttachHint } from './host-runtime.ts';
 import { applyReportDeliveries } from './report-delivery.ts';
 import { attentionTick } from './attention.ts';
@@ -494,6 +495,8 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
     ['overload recovery', (rows: StatusRow[]) => overloadTick(ctx, rows, notifier)],
     ['window decorations', (rows: StatusRow[]) => decorateWindows(ctx, memory, rows)],
   ] as const) stage(name, async () => { const rows = activeRows(); if (rows) await run(rows); }, 'task delivery and reports');
+  // DIALOG0278-BENIGN: a tip dialog ("Teach auto mode … 3. Don't show again") is answered and logged, not left in needs-input.
+  stage('benign dialogs', async () => { const rows = activeRows(); if (rows) for (const l of await answerBenignDialogs(ctx, rows)) await startLog(l); }, 'status collection');
   stage('away', async () => {
     const awayChange = await awayTick(ctx);
     if (awayChange) await startLog(`away ${awayChange} (away.auto_idle)`);
