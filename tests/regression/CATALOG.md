@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| QUEUEHOLD0279 | "perf: przekroczono wait_max (queue retry)" was a dead end: the hold stayed for hours with the PC idle, queue_retry said "is queued, not failed" and queue_up did not clear it. | `tests/host-tasks.test.ts` (`^QUEUEHOLD0279:`) | 0.27.9 | fails on v0.27.8 (2 failing of 2) |
 | REMOTEPEEK0279 | peek PC-SMOKE-1 said "no tmux window in session agentctl" for a live task on a remote host (a leftover window of the same name or a stale cached host listing). | `tests/host-tasks.test.ts` (`^REMOTEPEEK0279:`) | 0.27.9 | fails on v0.27.8 (1 failing of 1) |
 | PERF0279 | A perf holder waited 1h38m for folder trust while 11 PC tasks queued behind it; nothing said who held the host, since when or why, and no spec could share the host. | `tests/host-tasks.test.ts` (`^PERF0279:`) | 0.27.9 | cannot run on v0.27.8: the code under test did not exist there (import error) |
 | REMOTEREPORT0279 | A host task whose spec said report: ~/… wrote its report on the host where watch never looked; the task stayed working and kept the perf reservation. | `tests/host-tasks.test.ts` (`^REMOTEREPORT0279:`) | 0.27.9 | fails on v0.27.8 (1 failing of 1) |

@@ -17,7 +17,7 @@ import { pulledOpen, pulledSummary, pulledCohortTasks, checkPulledClose } from '
 import { holdUntil, readProviderHoldState, providerHoldText, providerHoldLines } from './provider-hold.ts';
 import { statusBanners } from './status-banners.ts';
 import { withStartLock } from './start-lock.ts';
-import { commitQueueAdd } from './queue.ts';
+import { commitQueueAdd, entryHeld } from './queue.ts';
 import { acceptConsult, planConsult } from './consult.ts';
 import { reportMessageWarning } from './prompt-queue.ts';
 import { queueViews as coreQueueViews } from './queue.ts';
@@ -2246,7 +2246,9 @@ async function confirmationScope(ctx: Context, name: string, args: Record<string
   }
   if (name === 'queue_retry') {
     let entry = findEntry(ctx.config, args.task as string);
-    if (entry.status !== 'failed') throw new AgentctlError(`${entry.task} is ${entry.status}, not failed`);
+    // QUEUEHOLD0279: a held queued entry is retried by clearing its hold (queue retry); only a starting or accepted entry is refused.
+    if (entry.status === 'queued' && entryHeld(entry)) return { queue: [entry] };
+    if (entry.status !== 'failed') throw new AgentctlError(`${entry.task} is ${entry.status}, not failed or queued`);
     if (entry.autoReview) entry = await rebuildAutoReview(ctx, entry, { write: false });
     const spec = resolveSpec(splitSpecs(entry.spec, 'queue retry')[0]!, { config: ctx.config });
     await checkRetryWorktrees(ctx.runner, spec.repos);

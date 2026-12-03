@@ -689,7 +689,7 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
 
   queue
     .command('retry')
-    .description('Put a failed task back at the end of the line; it is tried once more (over the worktree the failed start left; a window the failed start kept open is closed first, its saved screen stays).')
+    .description('Put a failed task back at the end of the line, or clear the hold of a queued task (WSTRZYMANE); it is tried once more (over the worktree the failed start left; a window the failed start kept open is closed first, its saved screen stays).')
     .argument('<task>', 'task ID; a unique prefix is enough')
     .action(guarded(async (task: string) => line(`${(await retryEntry(contextFor(false, { migrate: false }), task)).task}: back in the queue`)));
 

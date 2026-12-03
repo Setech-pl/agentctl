@@ -782,3 +782,51 @@ it('REMOTEPEEK0279: peek and send reach a host window despite a leftover window 
   const file = await saveStartFailureScreen(w.ctx, 'r-1', undefined, 'codex starting...\n');
   assert.equal(fs.readFileSync(file!, 'utf8'), 'codex starting...\n');
 });
+
+/*
+ * QUEUEHOLD0279 (prod incident 03.12): "perf: przekroczono wait_max (queue retry)" was a dead end. The entry stayed queued with a sticky hold,
+ * queue_retry said "is queued, not failed", unblock said "not blocked", queue_up kept it, and the hold stayed for hours with the PC idle.
+ */
+const freshSample = (w: ReturnType<typeof world>) => writeHostsCache(w.runner, [{ name: 'pc', state: 'reachable', probedAt: new Date(w.runner.now()).toISOString(), load: 0, cpus: 8, clis: [{ id: 'claude', present: true, loggedIn: 'in' }], tmux: { present: true }, repos: [{ name: 'app', present: true }], disk: { workDir: w.work, freeKb: 256 * 1024 ** 2, totalKb: 1024 ** 3 } } as never]);
+async function heldPerf() {
+  const w = world();
+  await startAtTrust(w);
+  await freshSample(w);
+  const raws = splitSpecs('---\ntask: R-9\nhost: pc\nagent: claude\nclass: perf\nrepos: [{path: app, base: origin/main, branch: remote-perf}]\n---\nMeasure.');
+  await commitQueueAdd(w.ctx, (await planQueueAdd(w.ctx, raws)).items);
+  const memory = new QueueMemory(), notify = { notify: async () => {} };
+  await queueTick(w.ctx, memory, notify);
+  assert.ok(readQueue(w.config)[0]!.perfWaitSince, 'the perf entry waits for the running task');
+  await w.runner.sleep(w.config.perf.waitMaxMs + 1000);
+  await freshSample(w);
+  await queueTick(w.ctx, memory, notify);
+  const entry = readQueue(w.config)[0]!;
+  assert.equal(entry.holdNotified, true);
+  const view = describeQueue(w.config, [entry], await liveWindows(w.ctx))[0]!;
+  assert.match(view.condition.text, /agentctl queue retry R-9/);
+  return { w, memory, notify };
+}
+it('QUEUEHOLD0279: a perf hold clears by itself when the host becomes free; the entry starts within one tick', async () => {
+  const { w, memory, notify } = await heldPerf();
+  await closeTask(w.ctx, 'R-1');
+  await freshSample(w);
+  const began = await queueTick(w.ctx, memory, notify);
+  assert.deepEqual(began, ['R-9']);
+  await Promise.all([...memory.inflight.values()].map(item => item.promise));
+  assert.ok(readJournal(w.config).some(e => e.kind === 'unblocked' && e.task === 'R-9'));
+});
+it('QUEUEHOLD0279: queue retry (CLI and MCP) accepts a held queued task and clears its hold', async () => {
+  const { w } = await heldPerf();
+  const tool = MCP_TOOLS.find(t => t.name === 'queue_retry')!;
+  fakeWatcher(w.config);
+  const deps = { context: () => w.ctx, notify: async () => {}, budgetClock: { now: () => w.runner.now(), schedule: () => () => {} } };
+  const preview = await tool.run(deps, { task: 'R-9' });
+  assert.doesNotMatch(preview.text, /not failed/, preview.text);
+  const { retryEntry } = await import('../src/core/queue.ts');
+  const again = await retryEntry(w.ctx, 'R-9');
+  assert.equal(again.status, 'queued');
+  const entry = readQueue(w.config)[0]!;
+  assert.equal(entry.perfWaitSince, undefined);
+  assert.equal(entry.holdNotified, undefined);
+  assert.equal(entry.holdReason, undefined);
+});

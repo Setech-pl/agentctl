@@ -1771,6 +1771,18 @@
       "PREAMBLE0277-CODEX: Claude gets no preamble; prompt_preamble switches it off or sets one per provider"
     ]
   },
+  "QUEUEHOLD0279": {
+    "rev": "v0.27.8",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "QUEUEHOLD0279: a perf hold clears by itself when the host becomes free; the entry starts within one tick",
+      "QUEUEHOLD0279: queue retry (CLI and MCP) accepts a held queued task and clears its hold",
+      "QUEUEHOLD0279: a perf hold clears by itself when the host becomes free; the entry starts within one tick",
+      "QUEUEHOLD0279: queue retry (CLI and MCP) accepts a held queued task and clears its hold"
+    ]
+  },
   "QUOTA0250-CEILINGS": {
     "rev": "v0.24.0",
     "outcome": "FAILS",
