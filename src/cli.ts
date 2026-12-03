@@ -4,6 +4,7 @@ import { linkBaseWarnings } from './core/links.ts';
 import { peakLines } from './core/peak.ts';
 import { holdUntil, providerHoldLines } from './core/provider-hold.ts';
 import { statusBanners } from './core/status-banners.ts';
+import { type CwdOps, enterStableDir, REAL_CWD, stableDir, windowDir } from './core/stable-cwd.ts';
 import { watchDeadAlarm } from './core/watch-alarm.ts';
 import { pulledCohortTasks, checkPulledClose } from './core/pulled.ts';
 import { acceptConsult, planConsult } from './core/consult.ts';
@@ -128,6 +129,8 @@ export interface CliDeps {
   readClipboard: () => Promise<string>;
   /** Command line that starts `agentctl watch` in a tmux window. */
   watchCommand: () => string;
+  /** WATCHCWD0279: tests pass a fake working directory to see watch pin it; the real process is used with a RealRunner. */
+  cwdOps?: CwdOps;
   /** Command line that starts `agentctl board` in a tmux window. */
   boardCommand?: () => string;
   /** Run the full-screen board in this terminal until the user quits. */
@@ -370,7 +373,7 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
 
   /** `watch --tmux`: window "watch" in the agentctl session (never a second one), the navigation key and the task counts in the status bar. */
   const startWatchWindow = async (ctx: Context, statusLine: boolean): Promise<'created' | 'exists'> => {
-    const result = await ensureWatchWindow(ctx, deps.watchCommand(), safeCwd());
+    const result = await ensureWatchWindow(ctx, deps.watchCommand(), windowDir(ctx.config));
     if (result === 'exists') line(`Window ${ctx.config.session}:${WATCH_WINDOW} already exists, left alone.`);
     else line(`${result === 'restarted' ? 'Started again (its process had ended)' : 'Started'} the watcher in window ${ctx.config.session}:${WATCH_WINDOW}${result === 'session-created' ? ' (session created)' : ''}. Attach: ${attachHint(ctx.config)}. If it fails to start, the window stays with the error; ${startLogPath(ctx.config, 'watch')} has it too.`);
     for (const l of describeNavigation(await applyNavigation(ctx), ctx.config.session)) line(l);
@@ -385,7 +388,7 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
 
   /** `board --tmux`: window "board" in the agentctl session (never a second one). */
   const startBoardWindow = async (ctx: Context): Promise<'created' | 'exists'> => {
-    const result = await ensureWindow(ctx, BOARD_WINDOW, deps.boardCommand?.() ?? 'agentctl board', safeCwd());
+    const result = await ensureWindow(ctx, BOARD_WINDOW, deps.boardCommand?.() ?? 'agentctl board', windowDir(ctx.config));
     if (result === 'exists') line(`Window ${ctx.config.session}:${BOARD_WINDOW} already exists, left alone.`);
     else line(`${result === 'restarted' ? 'Started again (its process had ended)' : 'Started'} the board in window ${ctx.config.session}:${BOARD_WINDOW}${result === 'session-created' ? ' (session created)' : ''}. If it fails to start, the window stays with the error; ${startLogPath(ctx.config, 'board')} has it too.`);
     for (const l of describeNavigation(await applyNavigation(ctx), ctx.config.session)) line(l);
@@ -1626,6 +1629,9 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
     .action(
       guarded(async (opts: { tmux?: boolean; statusLine?: boolean; restart?: boolean; supervise?: boolean }) => {
         const ctx = contextFor(false);
+        // WATCHCWD0279: watch (supervisor, workers, auto-restart) never works in the caller's directory, which gc may remove.
+        const pinCwd = ctx.runner instanceof RealRunner ? undefined : deps.cwdOps;
+        if (ctx.runner instanceof RealRunner || pinCwd) enterStableDir(ctx.config, pinCwd);
         if (opts.tmux) {
           if (opts.restart) await ctx.tmux.killRole('watch');
           await startWatchWindow(ctx, opts.statusLine !== false);
@@ -1635,13 +1641,14 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
         const endHeartbeat = opts.supervise ? () => {} : watchWorkerHeartbeat();
         try {
           if (opts.supervise) {
-            await superviseWatch(ctx, () => runWatchWorker(deps.selfArgv?.() ?? selfArgv(), interrupt?.signal), interrupt?.signal);
+            await superviseWatch(ctx, () => runWatchWorker(deps.selfArgv?.() ?? selfArgv(), interrupt?.signal, stableDir(ctx.config)), interrupt?.signal);
             return;
           }
           const note = await loggedRun(startLogPath(ctx.config, 'watch'), 'watch', async () => {
             const notifier = await makeNotifier(ctx);
             const self = deps.selfArgv?.();
             await runWatch(ctx, notifier, { insideTmux: deps.insideTmux, ...(interrupt ? { signal: interrupt.signal } : {}), ...(self ? { self } : {}), configStore: new ConfigStore(deps.loadConfig, ctx.config), remakeNotifier: () => makeNotifier(ctx),
+              ...(ctx.runner instanceof RealRunner ? { pinCwd: REAL_CWD } : pinCwd ? { pinCwd } : {}),
               ...(process.env.AGENTCTL_WATCH_WORKER === '1' || process.env.AGENTCTL_WATCH_SUPERVISED === '1' ? {onStall: () => { throw new WatchRestart(); }} : {}) });
           });
           if (note && !interrupt?.signal.aborted) throw new AgentctlError(note);

@@ -1,6 +1,8 @@
-import { watchDeadLine } from './watch-alarm.ts';
+import { pidAlive } from './native-state.ts';
+import { stableDir } from './stable-cwd.ts';
+import { watchDeadLine, watchRestartCommand } from './watch-alarm.ts';
 import { quotaWarnings } from './chat-quotas.ts';
-import { watchSnapshotTime, watchSnapshotWarning, watchStepWarning } from './watch-snapshot.ts';
+import { watchSnapshotTime, watchSnapshotWarning, watchStepWarning, readWatchProgress } from './watch-snapshot.ts';
 import { performance } from 'node:perf_hooks';
 import { cachedRequest } from './response-budget.ts';
 import { socketRunner } from './tmux-socket.ts';
@@ -304,6 +306,11 @@ export async function runDoctor(
     // WATCHDEAD0279: a dead watch is the first line of doctor, with the exact restart command of this instance.
     const dead = watchDeadLine(config, now, at);
     if (dead) checks.unshift({ name: 'watch alarm', status: 'warn', detail: dead });
+    // WATCHCWD0279: a running watch in a removed directory fails every start that resolves a path ("removed by gc?").
+    const progress = readWatchProgress(config);
+    if (progress?.cwd && pidAlive(progress.pid) && !fs.existsSync(progress.cwd)) {
+      add('watch cwd', 'warn', `running watch (PID ${progress.pid}) works in a removed directory ${progress.cwd}; it moves to ${stableDir(config)} at its next tick – if it does not, restart: ${watchRestartCommand(config)}`);
+    }
     if (tmuxVersion.code === 0) {
       const tmux = new Tmux(runner, config.session);
       const window = (await tmux.windows()).find((w) => w.role === 'watch' || w.plain === 'watch');

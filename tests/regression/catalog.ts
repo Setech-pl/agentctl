@@ -28,6 +28,7 @@ export interface BugEntry {
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'WATCHCWD0279', fixedIn: '0.27.9', symptom: 'Queued PC starts and a cohort queue failed on "current directory no longer exists (removed by gc?)": watch kept working in the directory it was launched from after gc removed it.', scenarios: [s('watch-snapshot.test.ts', '^WATCHCWD0279:')] },
   { id: 'WATCHDEAD0279', fixedIn: '0.27.9', symptom: 'The dev watch was dead for more than 30 minutes and nobody noticed: status, events_since, board and doctor had no top alarm with the restart command, and no notification fired.', scenarios: [s('watch-snapshot.test.ts', '^WATCHDEAD0279:')] },
   { id: 'WATCHHOST0279', fixedIn: '0.27.9', symptom: 'After watch --restart status collection and host sampling were skipped for over 30 minutes ("brak świeżej próbki hosta", stale hosts cache) behind a slow host.', scenarios: [s('host-tasks.test.ts', '^WATCHHOST0279:')] },
   { id: 'QUEUEHOLD0279', fixedIn: '0.27.9', symptom: '"perf: przekroczono wait_max (queue retry)" was a dead end: the hold stayed for hours with the PC idle, queue_retry said "is queued, not failed" and queue_up did not clear it.', scenarios: [s('host-tasks.test.ts', '^QUEUEHOLD0279:')] },

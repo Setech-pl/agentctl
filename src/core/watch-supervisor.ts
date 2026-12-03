@@ -42,13 +42,14 @@ export async function superviseWatch(ctx: Context, worker: () => Promise<string>
 }
 
 /** The parent can terminate a worker whose event loop is blocked and reap its command groups. */
-export function runWatchWorker(argv: string[], signal?: AbortSignal): Promise<string> {
+export function runWatchWorker(argv: string[], signal?: AbortSignal, cwd?: string): Promise<string> {
   const [executable, ...args] = argv;
   if (!executable) throw new Error('Watch worker command is missing');
   return new Promise(resolve => {
     const child = spawn(executable, [...args, 'watch'], {
       env: { UV_THREADPOOL_SIZE: WATCH_IO_THREADS, ...process.env, AGENTCTL_WATCH_WORKER: '1' },
       stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
+      ...(cwd ? { cwd } : {}),
     });
     const groups = new Set<number>();
     let lastHeartbeat = Date.now();

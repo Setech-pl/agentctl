@@ -10,7 +10,7 @@ export const watchHeartbeatPath = (config: GlobalConfig): string => path.join(co
 /** WATCHSTALL0278: the stages of the current stall incident; the owner hears of an incident once, not at every restart. */
 export const watchStallIncidentPath = (config: GlobalConfig): string => path.join(config.stateDir, 'watch-stall-incident.json');
 export const watchProgressPath = (config: GlobalConfig): string => path.join(config.stateDir, 'watch-progress.json');
-export interface WatchProgress { version: string; pid: number; tick: number; startedAt: number; at: number }
+export interface WatchProgress { version: string; pid: number; tick: number; startedAt: number; at: number; /** WATCHCWD0279: the watch's working directory at the tick. */ cwd?: string }
 
 export function readWatchProgress(config: GlobalConfig): WatchProgress | undefined {
   try {

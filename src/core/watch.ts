@@ -1,3 +1,4 @@
+import { type CwdOps, currentDir, enterStableDir } from './stable-cwd.ts';
 import { reconcileHostYield } from './host-yield.ts';
 import { answerBenignDialogs } from './benign-dialogs.ts';
 import { remoteAttachHint } from './host-runtime.ts';
@@ -610,6 +611,8 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
 }
 
 export interface WatchOptions {
+  /** WATCHCWD0279: pin the working directory to AGENTCTL_HOME at start and every tick (the CLI passes the real process; tests a fake). */
+  pinCwd?: CwdOps;
   titleOutput?: { write(text: string): unknown };
   insideTmux?: boolean;
   /** Where the configuration is read again from; default: config.yaml next to the one this run started with. */
@@ -727,6 +730,12 @@ async function watchLoop(ctx: Context, notifier: Notifier, opts: WatchOptions): 
       if (tick > 0) await ctx.runner.sleep(ctx.config.watch.interval * 1000, opts.signal);
       if (opts.signal?.aborted) break;
       const tickStarted = performance.now();
+      if (opts.pinCwd) {
+        try {
+          const moved = enterStableDir(ctx.config, opts.pinCwd);
+          if (moved) await ctx.runner.appendFile(watchLogPath(ctx), `${new Date(ctx.runner.now()).toISOString()} ${moved}\n`).catch(() => undefined);
+        } catch (error) { ctx.out(`watch cwd: ${errorMessage(error)}`); }
+      }
       await reload();
       if (tick === 0 && backgroundStarts) {
         // Finish one cold inventory before optional scans compete with it. Its time counts toward tick one.
@@ -743,7 +752,7 @@ async function watchLoop(ctx: Context, notifier: Notifier, opts: WatchOptions): 
       }
       if (!ctx.runner.dryRun && !opts.signal?.aborted) {
         try {
-          atomicWriteFile(watchProgressPath(ctx.config), JSON.stringify({version, pid: process.pid, tick: tick + 1, startedAt, at: ctx.runner.now()}));
+          atomicWriteFile(watchProgressPath(ctx.config), JSON.stringify({version, pid: process.pid, tick: tick + 1, startedAt, at: ctx.runner.now(), cwd: currentDir(opts.pinCwd)}));
         } catch (error) { ctx.out(`watch progress: ${errorMessage(error)}`); }
       }
       await opts.onTick?.(tick + 1, memory, performance.now() - tickStarted);

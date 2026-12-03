@@ -8,7 +8,8 @@ import { runDoctor } from '../src/core/doctor.ts';
 import { collectDisk } from '../src/core/disk.ts';
 import { MCP_TOOLS, publishDegradedMcpSnapshot, publishMcpSnapshot } from '../src/core/mcp-tools.ts';
 import { snapshotRecords, TaskRecordIndex } from '../src/core/taskstore.ts';
-import { WatchMemory, watchLogPath, watchTick } from '../src/core/watch.ts';
+import { runWatch, WatchMemory, watchLogPath, watchTick } from '../src/core/watch.ts';
+import { windowDir } from '../src/core/stable-cwd.ts';
 import { automaticProviderHold } from '../src/core/provider-hold.ts';
 import { saveEntry } from '../src/core/queue.ts';
 import { boardBanners } from '../src/core/status-banners.ts';
@@ -354,4 +355,30 @@ it('WATCHDEAD0279: a watch snapshot older than watch.stale_alarm_s is the first 
   await runner.sleep(301_000);
   assert.match((await tool('status').run(deps, {})).text.split('\n')[0]!, alarm);
   assert.equal(notices.length, 2, 'a new incident is notified again');
+});
+
+it('WATCHCWD0279: watch works in AGENTCTL_HOME from its first tick; a directory removed under it heals at the next tick; doctor warns about a running watch in a removed directory', async () => {
+  const config = makeConfig(scratch.sub('watch-cwd'));
+  const home = path.dirname(config.path);
+  const ctx = new Context(new DiskRunner({dryRun: false, respond: new FakeTmux().respond}), config, () => {});
+  // The watch was launched from a worktree that gc removed afterwards (prod 03.12).
+  let cwd: string | undefined;
+  const moves: string[] = [];
+  const ops = {cwd: () => { if (cwd === undefined) throw new Error('ENOENT: no such file or directory, uv_cwd'); return cwd; }, chdir: (dir: string) => { moves.push(dir); cwd = dir; }, mkdir: (dir: string) => { fs.mkdirSync(dir, {recursive: true}); }};
+  await runWatch(ctx, {clickable: false, notify: async () => undefined}, {maxTicks: 1, pinCwd: ops, insideTmux: false, titleOutput: {write: () => true}});
+  assert.deepEqual(moves, [home], 'the first tick moves watch into AGENTCTL_HOME');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(config.stateDir, 'watch-progress.json'), 'utf8')).cwd, home);
+  assert.match(fs.readFileSync(watchLogPath(ctx), 'utf8'), /working directory was removed; watch moved to /);
+  cwd = undefined;
+  await runWatch(ctx, {clickable: false, notify: async () => undefined}, {maxTicks: 1, pinCwd: ops, insideTmux: false, titleOutput: {write: () => true}});
+  assert.deepEqual(moves, [home, home], 'a directory removed under a running watch heals at the next tick');
+  // A running watch whose directory is gone: doctor names it and the restart command.
+  const gone = path.join(scratch.sub('watch-cwd-gone'), 'removed-worktree');
+  fs.writeFileSync(path.join(config.stateDir, 'watch-progress.json'), JSON.stringify({version: 'x', pid: process.pid, tick: 1, startedAt: 0, at: Date.now(), cwd: gone}));
+  const checks = await runDoctor(new DiskRunner({dryRun: false, respond: new FakeTmux().respond}), () => config, null, undefined, undefined, undefined, undefined, {cachedOnly: true});
+  const warning = checks.find(c => c.name === 'watch cwd');
+  assert.equal(warning?.status, 'warn');
+  assert.match(warning!.detail, new RegExp(`removed directory ${gone.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*agentctl watch --tmux --restart`));
+  // The tmux windows agentctl opens (watch, board) start in AGENTCTL_HOME, never in the caller's directory.
+  assert.equal(windowDir(config), home);
 });
