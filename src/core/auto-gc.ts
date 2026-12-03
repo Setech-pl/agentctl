@@ -1,3 +1,4 @@
+import { protectedInstancePaths, protectInstances } from './gc-protect.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -75,7 +76,16 @@ function blockersFor(skipped: GcSkip[]): AutoGcSummary['blockers'] {
 interface Candidates { items: GcItem[]; skipped: GcSkip[] }
 
 /** Cheap candidate lists per category from the run's one inventory; every safety fact is checked lazily, item by item. */
-async function autoGcCandidates(ctx: Context, run: AutoGcRun, kind: GcKind, olderThanMs: number): Promise<Candidates> {
+export async function autoGcCandidates(ctx: Context, run: AutoGcRun, kind: GcKind, olderThanMs: number): Promise<Candidates> {
+  // GCINSTANCE0279: the cwd and install of running agentctl processes and of configured instances are never candidates.
+  const found = await categoryCandidates(ctx, run, kind, olderThanMs);
+  let roots = protectedRoots.get(run);
+  if (!roots) { roots = protectedInstancePaths(ctx); protectedRoots.set(run, roots); }
+  return { items: protectInstances(found.items, found.skipped, await roots), skipped: found.skipped };
+}
+const protectedRoots = new WeakMap<AutoGcRun, Promise<string[]>>();
+
+async function categoryCandidates(ctx: Context, run: AutoGcRun, kind: GcKind, olderThanMs: number): Promise<Candidates> {
   const { config, runner } = ctx;
   const items: GcItem[] = [], skipped: GcSkip[] = [];
   if (kind === 'node-modules') return { items: staleNodeModules(config, olderThanMs, runner.now()).map(entry => ({ ...entry, kind, task: 'nm-store', detail: 'unused node_modules store entry' })), skipped };

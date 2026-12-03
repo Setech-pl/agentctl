@@ -208,7 +208,7 @@ export interface GlobalConfig extends Layer {
   git: { timeoutS: number };
   startLockStaleS: number;
   setupTimeoutS: number;
-  gc: { afterIntegration: 'off' | 'propose'; deleteMode: 'delete' | 'trash' };
+  gc: { afterIntegration: 'off' | 'propose'; deleteMode: 'delete' | 'trash'; /** `gc.protect` (GCINSTANCE0279): folders gc and auto-gc never remove (another instance's worktree, e.g. the dev `devtest`). */ protect?: string[] };
   capacity: { loadThreshold?: number; snapshot: boolean; staleMinutes: number; sampleLimit: number; thresholds: number[]; codexRefresh: boolean; claudeUsageProbe: boolean; claudeUsageProbeIntervalMinutes: number; kimiUsageProbe?: boolean; kimiUsageProbeModel?: string };
   /** Set by a long-running process (watch, MCP) when the file on disk does not load and the previous settings stay in force. */
   reloadWarning?: string;
@@ -1535,7 +1535,11 @@ export function loadGlobalConfig(dir: string = configDir(), now = Date.now(), te
   if (raw.gc !== undefined) {
     if (!isObject(raw.gc)) p.add('config.gc must be a mapping');
     else {
-      checkKeys(raw.gc, ['after_integration', 'delete_mode'], 'config.gc', p);
+      checkKeys(raw.gc, ['after_integration', 'delete_mode', 'protect'], 'config.gc', p);
+      if (raw.gc.protect !== undefined) {
+        if (Array.isArray(raw.gc.protect) && raw.gc.protect.every(item => typeof item === 'string' && item.trim() !== '')) gc.protect = (raw.gc.protect as string[]).map(item => resolvePath(item.trim(), path.dirname(file)));
+        else p.add('config.gc.protect must be a list of folders, e.g. [~/Projects/agentctl-devtest]');
+      }
       gc.afterIntegration = parseEnumValue(raw.gc.after_integration, ['off', 'propose'] as const, 'config.gc.after_integration', p) ?? gc.afterIntegration;
       gc.deleteMode = parseEnumValue(raw.gc.delete_mode, ['delete', 'trash'] as const, 'config.gc.delete_mode', p) ?? gc.deleteMode;
     }

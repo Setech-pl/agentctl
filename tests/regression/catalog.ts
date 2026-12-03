@@ -28,6 +28,7 @@ export interface BugEntry {
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'GCINSTANCE0279', fixedIn: '0.27.9', symptom: 'GC removed what a running instance used: the dev instance lost node_modules/yaml and could not start; nothing protected the install, cwd or devtest worktree of an instance.', scenarios: [s('field0279-gc.test.ts', '^GCINSTANCE0279:')] },
   { id: 'WATCHCWD0279', fixedIn: '0.27.9', symptom: 'Queued PC starts and a cohort queue failed on "current directory no longer exists (removed by gc?)": watch kept working in the directory it was launched from after gc removed it.', scenarios: [s('watch-snapshot.test.ts', '^WATCHCWD0279:')] },
   { id: 'WATCHDEAD0279', fixedIn: '0.27.9', symptom: 'The dev watch was dead for more than 30 minutes and nobody noticed: status, events_since, board and doctor had no top alarm with the restart command, and no notification fired.', scenarios: [s('watch-snapshot.test.ts', '^WATCHDEAD0279:')] },
   { id: 'WATCHHOST0279', fixedIn: '0.27.9', symptom: 'After watch --restart status collection and host sampling were skipped for over 30 minutes ("brak świeżej próbki hosta", stale hosts cache) behind a slow host.', scenarios: [s('host-tasks.test.ts', '^WATCHHOST0279:')] },

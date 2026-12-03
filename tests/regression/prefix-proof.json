@@ -875,6 +875,16 @@
       "G1b: codex fixture 4 marks limited and holds starts without usage data"
     ]
   },
+  "GCINSTANCE0279": {
+    "rev": "v0.27.8",
+    "outcome": "IMPORT-ERROR",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "tests/field0279-gc.test.ts",
+      "tests/field0279-gc.test.ts"
+    ]
+  },
   "H1": {
     "rev": "v0.22.3",
     "outcome": "FAILS",
