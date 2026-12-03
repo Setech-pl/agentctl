@@ -1,4 +1,5 @@
 import { chatQuotaWait } from './chat-quotas.ts';
+import { sendContextWarning } from './task-metrics.ts';
 import { checkHostLimit } from './host-limits.ts';
 import { withStartLock } from './start-lock.ts';
 import { liveWindows } from './plan.ts';
@@ -43,6 +44,8 @@ export async function sendPrompts(ctx: Context, items: SendItem[]): Promise<Send
     const record = readTaskRecord(config, item.window);
     let message = 'wklejono (prompt sent)';
     let warning: string | undefined;
+    const ctxWarning = record && !runner.dryRun ? sendContextWarning(config, record, item.prompt, runner.now()) : undefined;
+    if (ctxWarning) ctx.info(`WARNING ${ctxWarning}`);
     let outcome: SendResult['outcome'];
     let messageId: string | undefined;
     if (record && record.agent !== 'unknown' && !runner.dryRun) {
@@ -92,6 +95,7 @@ export async function sendPrompts(ctx: Context, items: SendItem[]): Promise<Send
       if (runner.dryRun) await submit();
       else await withPromptQueueLock(ctx, item.window, submit);
     }
+    if (ctxWarning) warning = warning ? `${warning}; ${ctxWarning}` : ctxWarning;
     results.push({ task: item.task, message, ...(warning ? { warning } : {}), ...(outcome ? { outcome, message_id: messageId } : {}) });
     ctx.info(`${item.task}: ${message}`);
   }

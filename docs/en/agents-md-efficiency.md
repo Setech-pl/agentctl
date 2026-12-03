@@ -32,3 +32,6 @@ Per-task metrics come from the task's own session files (no inference): model tu
 read from the prompt cache and tool results above 2k tokens. `agentctl status --detail` prints them per task, `stats` adds a
 CONTEXT column (median mean / max context, cache-read share, big tool results) and the report header of `pull` / `get_report`
 carries a `metrics:` line.
+
+`agentctl send` (and MCP `send`) warns when a follow-up above 1 KB goes into a session whose newest turn had more than 150k tokens
+of context; the message is still delivered, and short corrections never warn.

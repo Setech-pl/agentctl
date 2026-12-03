@@ -38,3 +38,6 @@ Metryki zadania pochodzą z jego własnych plików sesji (bez inferencji): tury 
 z cache promptu i wyniki narzędzi powyżej 2k tokenów. `agentctl status --detail` pokazuje je per zadanie, `stats` dodaje kolumnę
 CONTEXT (mediana średniego / maksymalny kontekst, udział cache, duże wyniki narzędzi), a nagłówek raportu w `pull` / `get_report`
 zawiera wiersz `metrics:`.
+
+`agentctl send` (i MCP `send`) ostrzega, gdy wiadomość powyżej 1 KB trafia do sesji, której ostatnia tura miała ponad 150k tokenów
+kontekstu; wiadomość i tak jest dostarczana, a krótkie poprawki nigdy nie ostrzegają.

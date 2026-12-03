@@ -12,7 +12,7 @@ import { isObject } from './util.ts';
  * and `function_call_output` / `custom_tool_call_output` items.
  */
 export const BIG_TOOL_RESULT_TOKENS = 2000;
-export interface TaskMetrics { turns: number; meanContext: number; maxContext: number; cacheReadShare: number | null; bigToolResults: number }
+export interface TaskMetrics { turns: number; meanContext: number; maxContext: number; cacheReadShare: number | null; bigToolResults: number; /** The context of the newest turn. */ lastContext?: number }
 
 interface Acc { contexts: number[]; cacheRead: number; contextSum: number; big: number; claudeIds: Map<string, { ctx: number; cache: number }> }
 const acc = (): Acc => ({ contexts: [], cacheRead: 0, contextSum: 0, big: 0, claudeIds: new Map() });
@@ -59,7 +59,7 @@ function settle(a: Acc): void {
 function result(a: Acc): TaskMetrics {
   settle(a);
   const turns = a.contexts.length;
-  return { turns, meanContext: turns ? Math.round(a.contextSum / turns) : 0, maxContext: turns ? Math.max(...a.contexts) : 0, cacheReadShare: a.contextSum ? a.cacheRead / a.contextSum : null, bigToolResults: a.big };
+  return { turns, meanContext: turns ? Math.round(a.contextSum / turns) : 0, maxContext: turns ? Math.max(...a.contexts) : 0, cacheReadShare: a.contextSum ? a.cacheRead / a.contextSum : null, bigToolResults: a.big, ...(turns ? { lastContext: a.contexts[turns - 1]! } : {}) };
 }
 
 /** The metrics of the text of session files (each one a JSONL log of `provider`). */
@@ -106,4 +106,19 @@ export function metricsLine(m: TaskMetrics): string {
 export function metricsHeaderLine(config: GlobalConfig, record: TaskRecord | undefined, now: number): string {
   const m = record ? taskMetrics(config, record, now) : undefined;
   return m && m.turns ? `metrics: ${metricsLine(m)}\n` : '';
+}
+
+/** SEND0278-CTX: a follow-up above this many bytes into a session above SEND_CTX_TOKENS of context gets a warning (short corrections pass). */
+export const SEND_WARN_BYTES = 1024;
+export const SEND_CTX_TOKENS = 150_000;
+export function sendContextWarning(config: GlobalConfig, record: TaskRecord, prompt: string, now: number): string | undefined {
+  if (Buffer.byteLength(prompt, 'utf8') <= SEND_WARN_BYTES) return undefined;
+  return contextWarningText(record.task, prompt, taskMetrics(config, record, now)?.lastContext);
+}
+
+/** The warning for `prompt` into a session whose newest turn had `lastContext` tokens, or undefined. */
+export function contextWarningText(task: string, prompt: string, lastContext: number | undefined): string | undefined {
+  const bytes = Buffer.byteLength(prompt, 'utf8');
+  if (bytes <= SEND_WARN_BYTES || !lastContext || lastContext <= SEND_CTX_TOKENS) return undefined;
+  return `${task}: ${(bytes / 1024).toFixed(1)} KB sent into a session with ${formatTokens(lastContext)} tokens of context (> ${formatTokens(SEND_CTX_TOKENS)}); a long follow-up there is expensive and may be compacted – prefer a short correction or a new task`;
 }
