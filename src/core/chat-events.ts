@@ -1,6 +1,8 @@
+import { directReportRows } from './direct-reports.ts';
+import { selectReady } from './pull.ts';
 import { channelMessages, wallAge } from './wall.ts';
 import { journalOutputs } from './outputs.ts';
-import { listTaskRecords } from './taskstore.ts';
+import { listArchivedRecords, listTaskRecords, snapshotRecords, type TaskRecord } from './taskstore.ts';
 import { withFileLock } from './file-lock.ts';
 import fs from 'node:fs';
 import { foldHistory, readHistory } from './history.ts';
@@ -15,7 +17,7 @@ import { secretRedactor } from './secret-redaction.ts';
 import { readJournal } from './journal.ts';
 import type { JournalEntry } from './journal.ts';
 import { readQueue, waiting } from './queue.ts';
-import { selectReady } from './pull.ts';
+import { accountTasks, taskNames } from './task-accounting.ts';
 import { collectStatus } from './status.ts';
 import { AgentctlError, cohortKey, formatLocalTime, isObject, plural } from './util.ts';
 
@@ -45,6 +47,11 @@ const GC_PREVIEW_DROPPED = { dropped: 'oversized payload; details via gc_preview
  * seamlessly, a cursor past it pointed into the dropped payload and the entry counts as delivered.
  */
 function summarizeLegacyGc(entry: JournalEntry): { entry: JournalEntry; prefix: number } | null {
+  const oldResult = entry.kind === 'mcp-applied' && /^gc (.*?): wykonane przez watch – \{/.exec(entry.text);
+  if (oldResult) {
+    const target = oldResult[1]!.startsWith('cohort ') ? ` ${oldResult[1]}` : '';
+    return { entry: { ...entry, text: `gc${target}: zakończono; szczegóły w historii żądania` }, prefix: 0 };
+  }
   if (entry.gc_preview === undefined) return null;
   const raw = JSON.stringify(entry);
   if (Buffer.byteLength(raw) <= 4000) return null;
@@ -90,13 +97,19 @@ export function parseSince(text: string | undefined, client: EventClient, config
 export interface EventsSummary {
   /** Tasks with a window that are not finished. */
   active: number;
+  activeTasks?: string[];
   unmarked?: number;
   working: number;
+  workingTasks?: string[];
   /** Tasks that wait for the user: needs-input, needs-trust, waiting. */
   needYou: string[];
+  needYouCount?: number;
   queued: number;
+  queuedTasks?: string[];
   /** Reports ready and not pulled yet. */
   reportsToPull: string[];
+  reportCount?: number;
+  reportsToPullTotal?: number;
 }
 
 export interface EventsReport {
@@ -110,6 +123,7 @@ export interface EventsReport {
   note?: string;
   cohort: string | null;
   events: JournalEntry[];
+  otherChatEvents?: number;
   summary: EventsSummary;
   /** Away mode: while on, the phone gets the notifications. */
   away: AwayView;
@@ -119,14 +133,27 @@ export interface EventsReport {
   next_cursor: string;
 }
 
-export async function collectEvents(ctx: Context, opts: { client: EventClient; since?: string | undefined; cohort?: string | undefined; keep?: boolean | undefined; cursor?: string; limit?: number; maxBytes?: number; /** WALL events only of these channels (the caller's subscriptions); undefined: every channel (the owner). */ wallIdentity?: string; wallOpenChannels?: ReadonlySet<string>; wallChannels?: ReadonlySet<string> | undefined }): Promise<EventsReport> {
+export function chatEventScope(config: GlobalConfig, chat: string, records?: TaskRecord[], queue = readQueue(config)) {
+  const items = [...(records ?? [...listArchivedRecords(config), ...listTaskRecords(config)]), ...queue];
+  const tasks = new Set(items.filter(item => item.owner === chat).map(item => item.task));
+  const cohorts = new Set([
+    ...Object.entries(config.quotas?.cohorts ?? {}).filter(([, owner]) => owner === chat).map(([cohort]) => cohort),
+    ...items.filter(item => item.owner === chat && item.cohort).map(item => cohortKey(item.cohort!)),
+  ]);
+  return (item: { task?: string; cohort?: string | null; owner?: string }) =>
+    item.owner?.startsWith('chat:') ? item.owner === chat
+      : Boolean(item.task && tasks.has(item.task)) || Boolean(item.cohort && cohorts.has(cohortKey(item.cohort)));
+}
+
+export async function collectEvents(ctx: Context, opts: { client: EventClient; since?: string | undefined; cohort?: string | undefined; keep?: boolean | undefined; cursor?: string; limit?: number; maxBytes?: number; chat?: string; /** WALL events only of these channels (the caller's subscriptions); undefined: every channel (the owner). */ wallIdentity?: string; wallOpenChannels?: ReadonlySet<string>; wallChannels?: ReadonlySet<string> | undefined }): Promise<EventsReport> {
   const { config, runner } = ctx;
   const now = runner.now();
   const since = parseSince(opts.since, opts.client, config, now);
   const cohort = opts.cohort === undefined ? null : findCohort(config, opts.cohort).name;
-  for (const record of listTaskRecords(config)) await journalOutputs(ctx, record, { readOnly: true });
+  const records = await snapshotRecords(config, true);
+  for (const record of records.current) await journalOutputs(ctx, record, { readOnly: true });
   const journal = readJournal(config, -1);
-  const redacted = secretRedactor([config, process.env, journal], new Set(listTaskRecords(config).map(r => r.task)))(journal);
+  const redacted = secretRedactor([config, process.env, journal], new Set(records.current.map(r => r.task)))(journal);
   const legacyGc = redacted.map(summarizeLegacyGc);
   const all = redacted.map((e, i) => legacyGc[i]?.entry ?? e);
   const key = cohort === null ? opts.client : `${opts.client}|cohort:${cohortKey(cohort)}`;
@@ -140,21 +167,34 @@ export async function collectEvents(ctx: Context, opts: { client: EventClient; s
   const wallStart = wallSaved?.startsWith('e2:') ? decodeCursor(wallSaved) : {...taskStart};
   if (wallStart.index < position.index || (wallStart.index === position.index && wallStart.offset < position.offset)) position = {...wallStart};
   const events: Array<JournalEntry & { fragment?: { offset: number; total: number; encoding: string } }> = [];
-  const rows = await collectStatus(ctx, { progress: false, archived: false, cachedOnly: true, shallowClosed: true });
-  const open = rows.filter((r) => !r.closed && !r.cancelled && !r.hidden && (cohort === null || (r.cohort !== null && cohortKey(r.cohort) === cohortKey(cohort))));
-  const alive = open.filter((r) => r.window === 'alive' && !r.finished);
-  const queue = waiting(readQueue(config)).filter((e) => cohort === null || (e.cohort !== undefined && cohortKey(e.cohort) === cohortKey(cohort)));
+  const rows = await collectStatus(ctx, { progress: false, archived: false, cachedOnly: true, shallowClosed: true, records: {current: records.current, archived: []} });
+  const orders = readQueue(config);
+  const inScope = opts.chat ? chatEventScope(config, opts.chat, records.all, orders) : undefined;
+  const open = rows.filter((r) => !r.closed && !r.cancelled && !r.hidden && (!inScope || inScope(r)) && (cohort === null || (r.cohort !== null && cohortKey(r.cohort) === cohortKey(cohort))));
+  const accounting = accountTasks(open);
+  const queue = waiting(orders).filter((e) => (!inScope || inScope(e)) && (cohort === null || (e.cohort !== undefined && cohortKey(e.cohort) === cohortKey(cohort))));
   const ratingKey = `${config.path}|${opts.client}`;
+  const attention = open.filter(r => ['limited', 'needs-attention', 'needs-input', 'needs-trust', 'waiting'].includes(r.state)
+    || (r.reportCandidate && r.report !== 'yes'));
+  // Report files decide readiness even when status rows are cached or partial (READFAST0269-COUNT); status adds remote rows.
+  const direct = selectReady(directReportRows(ctx, false, records.current).filter(r => !r.hidden && (!inScope || inScope(r)) && (cohort === null || (r.cohort !== null && cohortKey(r.cohort) === cohortKey(cohort)))), false);
+  const readyTasks = [...new Set([...accounting.reports.map(r => r.task), ...direct.map(r => r.task)])].sort((a, b) => a.localeCompare(b));
   const summary: EventsSummary = {
-    active: alive.length,
-    ...(!ratingShown.has(ratingKey) ? { unmarked: foldHistory(readHistory(config)).filter(r => r.reportAt && !r.result).length } : {}),
-    working: alive.filter((r) => r.state === 'working' || r.state === 'background').length,
-    needYou: open.filter((r) => r.state === 'limited' || r.state === 'needs-attention' || r.state === 'needs-input' || r.state === 'needs-trust' || r.state === 'waiting' || (r.reportCandidate && r.report !== 'yes')).map((r) => `${r.task} (${r.state})${r.state === 'limited' ? `: ${r.usage_hint ?? 'limit wyczerpany'}${r.usage_reset_at ? `; reset ${formatLocalTime(r.usage_reset_at)}` : ''}` : ''}${r.question ? `: ${r.question}` : r.state === 'needs-attention' || (r.reportCandidate && r.report !== 'yes') ? `: ${r.hint}` : ''}`),
+    active: accounting.active.length,
+    activeTasks: accounting.active.slice(0, 6).map(r => r.task),
+    ...(!ratingShown.has(ratingKey) ? { unmarked: foldHistory(readHistory(config)).filter(r => r.reportAt && !r.result && (!inScope || inScope(r))).length } : {}),
+    working: accounting.working.length,
+    workingTasks: accounting.working.slice(0, 6).map(r => r.task),
+    needYou: attention.slice(0, 6).map((r) => `${r.task} (${r.state})${r.state === 'limited' ? `: ${r.usage_hint ?? 'limit wyczerpany'}${r.usage_reset_at ? `; reset ${formatLocalTime(r.usage_reset_at)}` : ''}` : ''}${r.question ? `: ${r.question}` : r.state === 'needs-attention' || (r.reportCandidate && r.report !== 'yes') ? `: ${r.hint}` : ''}`.slice(0, 240)),
+    ...(attention.length > 6 ? {needYouCount: attention.length} : {}),
     queued: queue.length,
-    reportsToPull: selectReady(open, false).map((r) => r.task).slice(0, 10),
+    queuedTasks: queue.slice(0, 6).map(e => e.task),
+    reportsToPull: readyTasks,
+    reportCount: readyTasks.length,
+    reportsToPullTotal: readyTasks.length,
   };
   // Bound the complete JSON and text forms before advancing the persistent cursor.
-  const report: EventsReport = { client: opts.client, since: new Date(since.ms).toISOString(), sinceLabel: since.label, ...(since.note ? { note: since.note } : {}), cohort, events, summary, away: awayView(config), markerMoved: false, has_more: false, next_cursor: '' };
+  const report: EventsReport = { client: opts.client, since: new Date(since.ms).toISOString(), sinceLabel: since.label, ...(since.note ? { note: since.note } : {}), ...(inScope ? {otherChatEvents: 0} : {}), cohort, events, summary, away: awayView(config), markerMoved: false, has_more: false, next_cursor: '' };
   if (opts.wallIdentity?.startsWith('chat:')) {
     report.wallIdentity = opts.wallIdentity;
     report.wallOpen = [...(opts.wallOpenChannels ?? opts.wallChannels ?? [])].flatMap(c => channelMessages(config, c))
@@ -166,12 +206,20 @@ export async function collectEvents(ctx: Context, opts: { client: EventClient; s
   const attentionTasks = new Set(rows.filter(r => !r.closed && !r.cancelled && !r.pulled).map(r => r.task));
   const updateNeedYou = () => { report.summary.needYou = [...new Set([...baseNeedYou, ...events.filter(e => !('fragment' in e) && e.kind === 'report-outputs' && attentionTasks.has(e.task ?? '')).flatMap(e => [...(e.decisions ?? []).map(text => `${e.reviewOf ? 'przegląd ' : ''}${e.task}: decision: ${text}`), ...(e.actions ?? []).map(a => `${e.reviewOf ? 'przegląd ' : ''}${e.task}: action: ${a.title} (${a.shell})`)])])]; };
   const fits = () => { updateNeedYou(); return Math.max(Buffer.byteLength(JSON.stringify(report, null, 2)), Buffer.byteLength(renderEvents(report).join('\n'))) <= (opts.maxBytes ?? 16000); };
+  while (summary.reportsToPull.length > 1 && !fits()) {
+    summary.reportsToPull.length = Math.floor(summary.reportsToPull.length / 2);
+  }
   const limit = Math.max(1, Math.min(200, opts.limit ?? 100));
   while (position.index < all.length && events.length < limit) {
     const event = all[position.index]!;
     const start = event.kind === 'wall' ? wallStart : taskStart;
     if (position.index < start.index) { position = {index: position.index + 1, offset: 0}; continue; }
     if (position.index === start.index) position.offset = Math.max(position.offset, start.offset);
+    if (event.kind !== 'wall' && inScope && (event.task || event.cohort || event.owner?.startsWith('chat:')) && !inScope(event)) {
+      report.otherChatEvents = (report.otherChatEvents ?? 0) + 1;
+      position = { index: position.index + 1, offset: 0 };
+      continue;
+    }
     if (event.kind !== 'wall' && cohort !== null && (!event.cohort || cohortKey(event.cohort) !== cohortKey(cohort))) { position = { index: position.index + 1, offset: 0 }; continue; }
     if (event.kind === 'wall' && opts.wallChannels && !opts.wallChannels.has(event.wall?.channel ?? '') && !(opts.wallIdentity && event.wall?.recipients?.includes(opts.wallIdentity))) { position = { index: position.index + 1, offset: 0 }; continue; }
     if (event.kind === 'wall' && event.wall?.recipients && opts.wallIdentity && !event.wall.recipients.includes(opts.wallIdentity) && !event.wall.recipients.includes(event.wall.channel)) { position = { index: position.index + 1, offset: 0 }; continue; }
@@ -234,9 +282,16 @@ export async function collectEvents(ctx: Context, opts: { client: EventClient; s
 const PHONE_MARK = ' 📱';
 const hhmm = (iso: string): string => formatLocalTime(iso).slice(-5);
 const KIND_LABEL: Record<JournalEntry['kind'], string> = {
+  'host-sync': 'Synchronizacja gałęzi',
+  'host-availability': 'Dostępność hosta',
+  'perf-transfer': 'Transfer perf',
   'host-unreachable': 'HOST NIEDOSTĘPNY',
   'host-recovered': 'HOST OSIĄGALNY',
   'watch-resumed': 'WATCH',
+  'watch-stage-restarted': 'WATCH',
+  'watch-stalled': 'WATCH',
+  'start-lock-recovered': 'BLOKADA STARTU',
+  'ambiguous-verdict': 'NIEJASNY WERDYKT',
   'state-write-recovered': 'ZAPIS STANU',
   'tmux-lost': 'TMUX UTRACONY',
   'machine-load-high': 'OBCIĄŻENIE',
@@ -246,20 +301,25 @@ const KIND_LABEL: Record<JournalEntry['kind'], string> = {
   'review-repinned': 'PRZEGLĄD PRZYPIĘTY',
   gc_suggest: 'SUGESTIA GC',
   'gc-freed': 'GC',
+  'gc-force-dirty': 'GC',
   'limited-resume': 'WZNOWIENIE',
   'needs-attention': 'WYMAGA UWAGI',
   'report-candidate': 'KANDYDAT',
   overloaded: 'PRZECIĄŻENIE',
   'overload-retry': 'PONOWIENIE',
   'queue-retry': 'PONOWIENIE STARTU',
+  'launch-legacy': 'START DO RĘCZNEGO WZNOWIENIA',
+  'launch-failed': 'BŁĄD STARTU',
   'mcp-write': 'MCP',
   'disk-warn': 'DYSK',
   'disk-critical': 'DYSK KRYTYCZNY',
   'disk-ok': 'DYSK OK',
+  'disk-auto-gc': 'AUTO GC',
   'report-ready': 'RAPORT',
   'task-start': 'START',
   'task-ordered': 'ZLECENIE',
   'queue-start': 'START',
+  'queue-held': 'KOLEJKA',
   'queue-failed': 'BŁĄD STARTU',
   'setup-started': 'SETUP',
   'setup-finished': 'SETUP OK',
@@ -288,9 +348,10 @@ const KIND_LABEL: Record<JournalEntry['kind'], string> = {
 };
 
 export function summaryLine(s: EventsSummary): string {
-  const parts = [`${s.active} aktywne${s.working > 0 ? ` (${s.working} pracuje)` : ''}`, `${s.queued} w kolejce`, s.reportsToPull.length > 0 ? `${s.reportsToPull.length} ${plural(s.reportsToPull.length, 'raport', 'raporty', 'raportów')} do pobrania (${s.reportsToPull.join(', ')})` : 'brak raportów do pobrania'];
+  const reports = s.reportCount ?? s.reportsToPullTotal ?? s.reportsToPull.length;
+  const parts = [`${s.active} aktywne${taskNames(s.activeTasks ?? [])}`, ...(s.working ? [`${s.working} pracuje${taskNames(s.workingTasks ?? [])}`] : []), `${s.queued} w kolejce${taskNames(s.queuedTasks ?? [])}`, reports > 0 ? `${reports} ${plural(reports, 'raport', 'raporty', 'raportów')} do pobrania${s.reportsToPull.length ? ` (${s.reportsToPull.join(', ')}${reports > s.reportsToPull.length ? ', …' : ''})` : ''}` : 'brak raportów do pobrania'];
   if (s.unmarked) parts.push(`${s.unmarked} ${plural(s.unmarked, 'zadanie', 'zadania', 'zadań')} bez oceny`);
-  if (s.needYou.length > 0) parts.push(`czeka na Ciebie: ${s.needYou.join(', ')}`);
+  if (s.needYou.length > 0) parts.push(`czeka na Ciebie${s.needYouCount ? ` (${s.needYouCount})` : ''}: ${s.needYou.join(', ')}`);
   return `Teraz: ${parts.join(' · ')}.`;
 }
 
@@ -301,6 +362,7 @@ export function renderEvents(report: EventsReport): string[] {
     ...(report.note ? [report.note] : []),
     ...(report.wallOpen ? ['WALL do Ciebie (open)', ...report.wallOpen.map(m => `${m.id}: ${m.subject} (${m.age})${m.from === report.wallIdentity ? ' (yours)' : ''}`), ...(!report.wallOpen.length ? ['brak'] : [])] : []),
     ...report.events.map((e) => `${hhmm(e.at)}  ${KIND_LABEL[e.kind]}${e.task ? `  ${e.task}` : ''}  ${e.verdict ? `${e.verdict}` : e.text}${e.kind === 'wall' && report.wallIdentity && e.wall?.from === report.wallIdentity ? ' (yours)' : ''}${e.phone ? PHONE_MARK : ''}`),
+    ...(report.otherChatEvents !== undefined ? [`inne czaty: ${report.otherChatEvents} zdarzeń`] : []),
     summaryLine(report.summary),
     `has_more: ${report.has_more}; next_cursor: ${report.next_cursor}`,
     ...(report.away.on ? ['Away włączone: telefon dostaje powiadomienia (📱 przy zdarzeniu = poszło na telefon).'] : []),

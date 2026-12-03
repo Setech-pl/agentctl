@@ -1,6 +1,6 @@
 # Rozwiązywanie problemów
 
-Zacznij od `agentctl doctor`, `agentctl version`, `agentctl status --all` i `agentctl queue list` w docelowym AGENTCTL_HOME. Nie naprawiaj instancji przez zmiany innego home. `doctor --timings` mierzy sekcje budżetu odczytu; MCP doctor używa cache/budżetu, nie testuje inference.
+Zacznij od `agentctl doctor`, `agentctl version`, `agentctl status --all` i `agentctl queue list` w docelowym AGENTCTL_HOME. Nie naprawiaj instancji przez zmiany innego home. Zadania bez raportu są zliczane w jednym wierszu `reports`; `doctor --verbose` wypisuje je po jednym. `doctor --timings` mierzy sekcje budżetu odczytu; MCP doctor używa cache/budżetu, nie testuje inference.
 
 | Objaw | Sprawdzenie i naprawa |
 |---|---|
@@ -87,3 +87,28 @@ Po utracie serwera/sesji niedokończone zadania pokazują `needs-attention`, wsk
 <!-- tmux-dev-end -->
 
 Baza `main` nie istnieje: komunikat wskazuje lokalną gałąź domyślną (np. `master`) albo brak metadanych. Popraw `repos[].base` i ponów; agentctl nie zmienia jej automatycznie.
+
+## Watch przestał odpowiadać lub wystąpił timeout `start.lock`
+
+Sprawdź log watch i `agentctl events`. Zobaczysz etap, który się zatrzymał, odzyskanie blokady i wynik restartu. Po ponad trzech cyklach bez zakończenia etapu watch zapisuje jedno zdarzenie dla właściciela. Po dziesięciu minutach kończy działanie. Nadzorca tmux wznawia watch z rosnącą przerwą, do pięciu restartów w dziesięć minut. Po wyczerpaniu limitu sprawdź log i użyj `agentctl watch --tmux --restart`.
+
+Właściciel dostaje jedną informację WALL „Watch wznowił pętlę etapów” na incydent: kolejne restarty, dopóki te same etapy się nie zakończyły, dopisują tylko linię do logu watch, a incydent kończy się, gdy każdy z jego etapów raz się zakończy. Konsultacja czekająca na naprawę (niepełna odpowiedź, brak bazy read-only, nieistniejący kanał `post_to`) nie zatrzymuje watch: jest zapisywana raz jako zdarzenie `CONSULT held: …`, a etap konsultacji działa dalej.
+
+Przerwany start wraca do kolejki i wykorzystuje kompletne, zweryfikowane worktree. Watch zachowuje rozpoczęte dostarczanie promptu i odmawia użycia niepewnego checkoutu. Zapis MCP przerwany w trakcie wykonywania otrzymuje błąd z poleceniem sprawdzenia skutków i wykonania nowego podglądu. agentctl uruchamia Gita z komunikatami po angielsku (`LANGUAGE=en`), więc checkout przerwany przy polskim locale jest odzyskiwany jak każdy inny; starsza blokada o treści `inicjowanie` też jest rozpoznawana.
+
+## Odzyskiwanie miejsca ze starych wpisów w koszu
+
+`agentctl gc --purge-trash` pokazuje kandydatów i pierwotne ścieżki. Przejrzyj listę, wykonaj `agentctl gc --purge-trash --apply` i potwierdź. W MCP ustaw `purge_trash: true` i użyj podglądu oraz tokena potwierdzenia. GC pokazuje przyrost dostępnych bloków systemu plików. Równoległe zapisy mogą zmienić wynik pomiaru.
+
+
+## Start Codexa kończy się błędem „did not show its input prompt”
+
+Przed 0.26.3 start Codexa 0.167+ mógł kończyć się błędem `codex did not show its input prompt within 60s`, mimo że `start-failure-screen.txt` pokazywał gotowego Codexa. Stopka zawiera poziom usługi, np. `GPT-6.2-Sol medium Fast · <katalog>`, którego starsze wersje nie rozpoznawały. 0.26.3 czyta tę stopkę i pomija kody ANSI oraz CRLF w zrzucie. Po upływie limitu wykonuje jeszcze jeden zrzut. Limit gotowości rośnie z obciążeniem: wartość bazowa to `providers_config.<p>.ready_timeout_s` albo `agents.<p>.ready_timeout`, domyślnie 60 s, mnożona przez load1/rdzenie do 180 s. Start z kolejki czeka drugi raz w tym samym oknie. Stan `needs-attention` z zapisanym ekranem pojawia się dopiero po drugim przekroczeniu limitu.
+
+Odzyskanie zadań, które zostały w `needs-attention` z komunikatem „did not become ready”: zaktualizuj agentctl i pozostaw uruchomiony `agentctl watch --tmux`. Jeśli okno pokazuje puste pole Codexa, watch raz dostarczy oryginalny prompt z TASK.md. Nic nie zostanie wklejone dwukrotnie. Jeśli okna już nie ma albo agent dalej nie jest gotowy, uruchom `agentctl queue retry ZADANIE`. Polecenie zamknie zachowane okno i uruchomi nowe na tym samym worktree.
+
+Wiadomość wysłana do zajętego agenta zostanie przetworzona po zakończeniu bieżącej tury. Po `delivery_confirm_s` ma teraz stan `w kolejce agenta – niepotwierdzone` zamiast `needs-attention`. Hook albo wpis w transkrypcie potwierdzi ją później. Przy pierwszym przebiegu watch po aktualizacji starsze wpisy „Prompt delivery not confirmed” dla takich dostaw wracają do stanu kolejki.
+
+## Claude Code: „SessionStart:startup hook failed – prompt-type hooks are not supported”
+
+Claude Code 2.1.332 odrzuca hooki SessionStart innego typu niż `command`. Ustawienia zadania agentctl zawierają tylko hooki typu `command` (SessionStart, UserPromptSubmit, Notification, Stop, StopFailure), akceptowane przez każdą obsługiwaną wersję Claude Code. Jeśli komunikat się pojawia, odrzucony hook pochodzi z Twoich lub projektowych ustawień Claude (albo z wtyczki). `agentctl new` wskazuje plik w ostrzeżeniu WARNING, np. `~/.claude/settings.json (prompt)`. Zmień ten hook na `"type": "command"` albo go usuń. Niezależnie od tego pierwszy prompt zostanie dostarczony, gdy okno pokaże gotowe, puste pole. Transkrypt sesji potwierdzi go lokalnie i na hostach SSH, nawet gdy żaden hook się nie uruchomi.

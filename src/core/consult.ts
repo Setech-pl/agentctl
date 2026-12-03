@@ -223,7 +223,7 @@ async function completed(ctx: Context, state: ConsultState, task: string): Promi
 export async function consultTick(ctx: Context): Promise<void> {
   let names: string[];
   try { names = fs.readdirSync(consultDir(ctx)).filter(n => n.endsWith('.json')); } catch { return; }
-  const errors: string[] = [];
+  const errors: string[] = [], held: string[] = [];
   for (const name of names) { try { await withFileLock(`${path.join(consultDir(ctx), name)}.lock`, async () => {
     const state = readConsult(ctx, name.slice(0, -5));
     if (!state || state.phase === 'blocked') return;
@@ -270,6 +270,24 @@ export async function consultTick(ctx: Context): Promise<void> {
         await save(ctx, state);
       }
     }
-  }); } catch (error) { errors.push(error instanceof Error ? error.message : String(error)); } }
-  if (errors.length) throw new AgentctlError(errors.join('\n'));
+  }); } catch (error) { (error instanceof AgentctlError ? held : errors).push(error instanceof Error ? error.message : String(error)); } }
+  if (errors.length) throw new AgentctlError([...held, ...errors].join('\n'));
+  if (held.length) throw new ConsultHeld(held.join('\n'));
+}
+
+/**
+ * WATCHSTALL0278: a consultation held by its content (an incomplete answer, a missing baseline, a synthesis without its verdict line,
+ * a post_to channel that is gone) waits for the owner's repair. It is not a stalled watch stage: the stage finishes and says why
+ * once (journal kind `consult`, plus the watch log), instead of failing on every tick until the watcher restarts its stage loop.
+ */
+export class ConsultHeld extends AgentctlError {}
+export async function noteConsultHeld(ctx: Context, error: ConsultHeld, log: (text: string) => Promise<void>): Promise<void> {
+  const seen = new Set(readJournal(ctx.config, -1).filter(e => e.kind === 'consult').map(e => e.text));
+  for (const line of error.message.split('\n').filter(Boolean)) {
+    const text = `CONSULT held: ${line}`;
+    if (seen.has(text)) continue;
+    seen.add(text);
+    await recordJournal(ctx, { kind: 'consult', text });
+    await log(text);
+  }
 }

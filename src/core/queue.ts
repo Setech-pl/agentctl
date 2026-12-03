@@ -1,16 +1,28 @@
+import { contextBudgetLines, promptSizeLine } from './prompt-extras.ts';
+import { matrixPreviewLines, promptSizeLines } from './matrix.ts';
+import { speedHoldText } from './speed.ts';
+import { HostUnreachable } from './host-runner.ts';
+import { choosePlacement } from './placement.ts';
+import { perfExpired, perfScheduleHold } from './perf-queue.ts';
+import { refreshHostHealth } from './disk.ts';
+import { linkBaseWarnings } from './links.ts';
 import { checkHostLimit } from './host-limits.ts';
+import { collectMachine } from './machine.ts';
+import { readReservations, reservationText } from './limits.ts';
+import type { Reservations } from './limits.ts';
 import { peakHold } from './peak.ts';
-import { freshTaskDiskStartHold, taskDiskStartHold, worktreeCostEstimates } from './disk.ts';
+import { freshTaskDiskStartHold, taskDiskStartHold, worktreeCostEstimates, worktreeVolumeLabel } from './disk.ts';
 import { expireProviderHolds, providerHolds } from './provider-hold.ts';
 import { readMcpRequests } from './mcp-requests.ts';
 import { heavyBudget, heavyPreviewUsed, heavyWait, isHeavy } from './heavy.ts';
 import { secretRedactor } from './secret-redaction.ts';
 import { activeProviders, perProvider, isActive } from './providers/registry.ts';
-import { releaseStarts, reserveStarts, withStartLock } from './start-lock.ts';
+import { commitStart, releaseStarts, reserveStarts, withStartLock } from './start-lock.ts';
 import { authorCheckoutBusy, authorTerminal, authorWaitReason, effectiveAfter, findAuthorRecord, repinReview, syncReviewLedger } from './review-gate.ts';
 import { queueFile as promptQueueFile } from './prompt-queue.ts';
-import { closeFailedStartWindow, keepFailedWindow, saveStartFailureScreen, startFailureScreenFile } from './start-failure.ts';
+import { closeFailedStartWindow, keepFailedWindow, LaunchExited, saveStartFailureScreen, startFailureScreenFile } from './start-failure.ts';
 import { withFileLock } from './file-lock.ts';
+import { fileVersion } from './file-version.ts';
 import { reportPathWarnings } from './report-path.ts';
 import { missingLinkTargets, checkLinkTargets } from './links.ts';
 import type { OutputVerdict } from './outputs.ts';
@@ -26,7 +38,7 @@ import { chatOwner, chatQuotaWait, DEFAULT_OWNER, globalQuotaWait, nextQuotaTask
 import { overProviderLimit } from './checks.ts';
 import type { AgentModel } from './checks.ts';
 import { Alerts } from './alert.ts';
-import { recordJournal } from './journal.ts';
+import { recordJournal, recordJournalChanges } from './journal.ts';
 import { cancelledTasks, checkAfter, DEFAULT_AFTER_VERDICTS, findBlocked, blockedText, hasReport, unmetAfter, verdictPending, waitingText } from './depends.ts';
 import type { VerdictClock } from './depends.ts';
 import type { Blockers } from './depends.ts';
@@ -45,10 +57,10 @@ import type { StatusRow } from './status.ts';
 import { resolveSpec, splitSpecs } from './spec.ts';
 import { assertReviewBase, ReviewBlocked } from './review-freshness.ts';
 import type { RawSpec, ResolvedSpec, AutoReviewSource } from './spec.ts';
-import { archiveDir, parseTaskRecord, readTaskRecordById, findRecordAnywhere, listArchivedRecords, listTaskRecords, readTaskRecord, recordFromSpec, renderTaskMd, taskDir, taskFile } from './taskstore.ts';
+import { archiveDir, invalidateTaskRecord, parseTaskRecord, readTaskRecordById, findRecordAnywhere, listArchivedRecords, listTaskRecords, readTaskRecord, recordFromSpec, renderTaskMd, taskDir, taskFile } from './taskstore.ts';
 import type { CancelSource, TaskRecord } from './taskstore.ts';
-import { queueHolds, usageSummaryLines } from './usage-limits.ts';
-import { AgentctlError, cohortKey, errorMessage, formatLocalTime, plural, windowName } from './util.ts';
+import { queueHolds, refreshExpiredStartPlan, usageSummaryLines } from './usage-limits.ts';
+import { AgentctlError, cohortKey, errorMessage, formatLocalTime, isObject, plural, windowName } from './util.ts';
 import { clearSetupProgress, readSetupProgress, startProgressText } from './setup-progress.ts';
 
 /*
@@ -63,6 +75,14 @@ export interface QueueConfirmation { token: string; key: string; tool: string; t
 export interface QueueEntry {
   owner?: string;
   host?: string;
+  placement?: 'auto';
+  placementReason?: string;
+  perf?: boolean;
+  startAfter?: string;
+  dailyAt?: string;
+  onPass?: string;
+  perfWaitSince?: string;
+  reuseWorktree?: string;
   /** Durable idempotency identity installed with the queue entry. */
   confirmation?: QueueConfirmation;
   autoReview?: AutoReviewSource;
@@ -107,6 +127,9 @@ export interface QueueEntry {
   startingPid?: number;
   /** The cancelled authors of `after` that the watcher has announced as "blocked" already (once per author). */
   blockedNotified?: string[];
+  /** The once-per-registration hold event was emitted. */
+  holdNotified?: boolean;
+  holdReason?: string;
   /** Mount point that blocked this start. Remounting alone does not restart an interrupted checkout. */
   volumeBlock?: string;
   reviewBlock?: { text: string; retryOnUpdate: boolean };
@@ -155,36 +178,62 @@ function parseEntry(text: string): QueueEntry | undefined {
   };
 }
 
+interface CachedQueueEntry { version: string; entry: QueueEntry | undefined }
+let queueCache: { dir: string; files: Map<string, CachedQueueEntry> } | undefined;
+
 /** Every entry, in the order the queue serves them: waiting ones (high priority first, then by order), the ones being started, the failed ones last. */
 export function readQueue(config: Pick<GlobalConfig, 'path'>): QueueEntry[] {
+  const dir = queueDir(config);
   let names: string[];
   try {
-    names = fs.readdirSync(queueDir(config));
+    names = fs.readdirSync(dir);
   } catch {
     return [];
   }
+  const previous = queueCache?.dir === dir ? queueCache.files : undefined;
+  const files = new Map<string, CachedQueueEntry>();
+  const holds = readHoldNotices(config);
   const entries: QueueEntry[] = [];
   for (const name of names.sort()) {
     if (!name.endsWith('.json')) continue;
     try {
-      const entry = parseEntry(fs.readFileSync(path.join(queueDir(config), name), 'utf8'));
-      if (entry) entries.push(entry);
+      const file = path.join(dir, name);
+      const version = fileVersion(fs.statSync(file, {bigint: true}));
+      const cached = previous?.get(name);
+      const parsed = cached && cached.version === version ? cached.entry : parseEntry(fs.readFileSync(file, 'utf8'));
+      if (version !== undefined) files.set(name, {version, entry: parsed});
+      const entry = parsed && structuredClone(parsed);
+      if (entry) {
+        const hold = holds[holdNoticeKey(entry)];
+        entries.push(!entry.holdNotified && hold ? {...entry, holdNotified: true, holdReason: hold} : entry);
+      }
     } catch {
       // removed between the listing and the read
     }
   }
+  queueCache = {dir, files};
   const rank = (e: QueueEntry): number => (e.status === 'queued' || e.status === 'accepted' ? 0 : e.status === 'starting' ? 1 : 2);
   return entries.sort((a, b) => rank(a) - rank(b) || (a.status === 'queued' && b.status === 'queued' ? Number(b.priority === 'high') - Number(a.priority === 'high') : 0) || a.order - b.order || a.seq - b.seq);
+}
+
+const holdNoticeFile = (config: Pick<GlobalConfig, 'path'>): string => path.join(path.dirname(config.path), 'queue-hold-notices.json');
+const holdNoticeKey = (entry: QueueEntry): string => JSON.stringify([entry.seq, entry.task, entry.queuedAt, entry.attempts?.length ?? 0, entry.unvalidated === true]);
+function readHoldNotices(config: Pick<GlobalConfig, 'path'>): Record<string, string> {
+  try {
+    const value: unknown = JSON.parse(fs.readFileSync(holdNoticeFile(config), 'utf8'));
+    return isObject(value) ? Object.fromEntries(Object.entries(value).filter((entry): entry is [string, string] => typeof entry[1] === 'string')) : {};
+  }
+  catch { return {}; }
 }
 
 /** The entries that wait for their turn, in turn order. */
 export const waiting = (entries: QueueEntry[]): QueueEntry[] => entries.filter((e) => e.status === 'queued');
 
-export function findEntry(config: Pick<GlobalConfig, 'path'>, input: string): QueueEntry {
+export function findEntry(config: GlobalConfig, input: string): QueueEntry {
   const entries = readQueue(config);
   const wanted = input.trim().toLowerCase();
   const exact = entries.filter((e) => e.task.toLowerCase() === wanted);
-  const found = exact.length > 0 ? exact : entries.filter((e) => e.task.toLowerCase().startsWith(wanted) && wanted !== '');
+  const found = exact.length > 0 || readTaskRecordById(config, wanted) ? exact : entries.filter((e) => e.task.toLowerCase().startsWith(wanted) && wanted !== '');
   if (found.length === 1) return found[0] as QueueEntry;
   if (found.length > 1) throw new AgentctlError(`"${input}" fits more than one queued task: ${found.map((e) => e.task).join(', ')}`, 'Use the full task ID.');
   throw new AgentctlError(`${input} is not in the queue`, entries.length > 0 ? `In the queue: ${entries.map((e) => e.task).join(', ')}` : 'The queue is empty. "agentctl queue list" shows it.');
@@ -235,6 +284,7 @@ export async function planQueueAdd(ctx: Context, raws: RawSpec[], opts: { agent?
   const entries = readQueue(config);
   const items = await validateQueueAdd(ctx, raws, opts.replace ? entries.filter(e => !raws.some(raw => raw.header.task === e.task)) : entries, opts);
   const specs = items.map((i) => i.spec);
+  for (const spec of specs) if (!spec.host) spec.linkWarnings = [...(spec.linkWarnings ?? []), ...await linkBaseWarnings(ctx.runner, spec.links, spec.repos)];
   const rows = await queueDependencyRows(ctx, [...entries, ...specs]);
   const warnings = [...await touchWarnings(ctx, specs, { cachedOnly: true }), ...specs.flatMap(s => reportPathWarnings(ctx.config, s).map(w => `${s.task}: ${w}`)), ...specs.flatMap(s => [...(s.linkWarnings ?? []), ...(s.warnings ?? []), ...missingLinkTargets(s.links, s.repos[0]?.worktree)].map(w => `${s.task}: ${w}`))];
   const capacity = config.capacity.snapshot && !ctx.runner.dryRun ? capacitySnapshot(await collectCapacity(ctx, { cachedOnly: true, ...(opts.diskBudgetMs === undefined ? {} : { diskBudgetMs: opts.diskBudgetMs }) }), specs.map((s) => s.agent)) : undefined;
@@ -248,7 +298,7 @@ function inQueueError(spec: { task: string }, entry: QueueEntry): AgentctlError 
 
 /** The checks of a queue add against the other entries: not in the queue yet, the batch plan (`specs`: already planned by the preview), `after`. */
 async function validateQueueAdd(ctx: Context, raws: RawSpec[], entries: QueueEntry[], opts: { agent?: AgentName; owner?: string; specs?: ResolvedSpec[] }): Promise<QueueAddItem[]> {
-  const resolved = raws.map((raw) => resolveSpec(raw, { config: ctx.config }));
+  const resolved = raws.map((raw) => resolveSpec(raw, { config: ctx.config, owner: opts.owner }));
   for (const spec of resolved) {
     const inQueue = entries.find((e) => e.task === spec.task);
     if (inQueue) {
@@ -283,9 +333,14 @@ export function describeQueueAdd(ctx: Context, specs: ResolvedSpec[], entries: Q
     const full = overProviderLimit(limit, used);
     lines.push(`${spec.task}  ${spec.agent}/${spec.model}/${spec.effort}  priority ${spec.priority}${spec.switchedBy ? ` (ordered ${spec.requested.agent} ${spec.requested.model}/${spec.requested.effort})` : ''}`);
     if (spec.owner) lines.push(`  owner:    ${spec.owner}`);
+    lines.push(...matrixPreviewLines({ ...spec, class: spec.modelClass }), ...promptSizeLines(spec));
     lines.push(`  repos:    ${spec.repos.map((r) => r.path).join(', ')}`);
+    const volumes = spec.host ? [`[${spec.host}] ${config.hosts[spec.host]?.workDir ?? 'work_dir'}`] : [...new Set(spec.repos.map(worktreeVolumeLabel))];
+    if (volumes.length) lines.push(`  worktree volumes: ${volumes.join(', ')}`);
     if (spec.after.length > 0) {
       const unmet = unmetAfter(spec.after, rows, spec.afterVerdicts);
+      const blocked = findBlocked([{ ...spec, status: 'queued' }], rows, verdictClock(config, ctx.runner.now())).get(spec.task);
+      for (const reason of blocked?.verdicts ?? []) lines.push(`  WARNING: after ${reason.task}: ${reason.reason}`);
       lines.push(`  after:    ${spec.after.join(', ')}${unmet.length === 0 ? ' (all have a report already)' : ` – ${waitingText(unmet)}`}`);
     }
     const unmetNow = unmetAfter(spec.after, rows, spec.afterVerdicts);
@@ -300,7 +355,7 @@ export function describeQueueAdd(ctx: Context, specs: ResolvedSpec[], entries: Q
       }`,
     );
     if (spec.review) lines.push(`  review:   auto -> ${spec.task}-REV after the confirmed author report; another provider, else another configured model; rerun=${Boolean(spec.review.rerun)}`);
-    lines.push(`  prompt:   ${spec.prompt.length} characters`);
+    lines.push(promptSizeLine(config, spec), ...contextBudgetLines(spec));
     const reviewedTasks = spec.reviewOfAll ?? (spec.reviewOf ? [spec.reviewOf] : []);
     const withoutReport = reviewedTasks.filter((t) => !hasReport(rows.find((r) => r.task === t)));
     if (withoutReport.length > 0 && spec.after.length === 0) {
@@ -314,13 +369,16 @@ export function describeQueueAdd(ctx: Context, specs: ResolvedSpec[], entries: Q
 }
 
 /** Write the entries (one per spec). Returns them in the order they were added. */
-export async function commitQueueAdd(ctx: Context, items: QueueAddItem[], opts: { agent?: AgentName; reuse?: boolean; autoReview?: AutoReviewSource; confirmation?: QueueConfirmation; direct?: { noAgent: boolean }; /** Validated accepted entries, one per item: their file, place and confirmation stay. */ accepted?: QueueEntry[] } = {}): Promise<QueueEntry[]> {
-  for (const { spec } of items) checkOwnLinkTargets(spec);
+export async function commitQueueAdd(ctx: Context, items: QueueAddItem[], opts: { agent?: AgentName; reuse?: boolean; noAgent?: boolean; autoReview?: AutoReviewSource; confirmation?: QueueConfirmation; direct?: { noAgent: boolean }; /** Validated accepted entries, one per item: their file, place and confirmation stay. */ accepted?: QueueEntry[] } = {}): Promise<QueueEntry[]> {
+  for (const { spec } of items) {
+    if (spec.perf && (opts.noAgent || opts.direct?.noAgent)) throw new AgentctlError(`${spec.task}: class: perf requires an agent`);
+    checkOwnLinkTargets(spec);
+  }
   return withAcceptLock(ctx, () => commitQueueAddLocked(ctx, items, opts));
 }
 /** A link into the task's own worktree cannot exist before the start made it (the same exception `new` makes); every other target must exist. */
 function checkOwnLinkTargets(spec: ResolvedSpec): void {
-  if (spec.host) return;
+  if (spec.host || spec.placement) return;
   checkLinkTargets(spec.links.filter((l) => !spec.repos.some((r) => l.to === r.worktree || l.to.startsWith(`${r.worktree}/`))), spec.task);
 }
 async function commitQueueAddLocked(ctx: Context, items: QueueAddItem[], opts: Parameters<typeof commitQueueAdd>[2] & object): Promise<QueueEntry[]> {
@@ -341,13 +399,17 @@ async function commitQueueAddLocked(ctx: Context, items: QueueAddItem[], opts: P
       ...(owner ? { owner } : {}),
       ...(opts.reuse ? { reuse: true } : {}),
       ...(opts.autoReview ? { autoReview: opts.autoReview } : {}),
-      ...(opts.direct ? { direct: true, ...(opts.direct.noAgent ? { noAgent: true } : {}) } : {}),
+      ...(opts.direct && !spec.perf ? { direct: true } : {}),
+      ...(opts.noAgent || opts.direct?.noAgent ? { noAgent: true } : {}),
       ...(opts.direct && author ? { directAuthor: author.task, directAuthorOrder: { agent: author.agent, model: author.model } } : {}),
       order: kept?.order ?? seq,
       priority: opts.direct ? 'high' : spec.priority,
       status: 'queued',
       queuedAt: kept?.queuedAt ?? new Date(runner.now()).toISOString(),
       host: spec.host,
+      ...(spec.reuseWorktree ? { reuseWorktree: spec.reuseWorktree } : {}),
+      ...(spec.placement ? { placement: spec.placement } : {}),
+      ...(spec.perf ? { perf: true, startAfter: spec.perf.startAfter, dailyAt: spec.perf.at, onPass: spec.perf.onPass } : {}),
       agent: spec.agent,
       model: spec.model,
       effort: spec.effort,
@@ -381,6 +443,29 @@ async function commitQueueAddLocked(ctx: Context, items: QueueAddItem[], opts: P
 // ---- explicit starts handed to the watcher
 
 const workerFile = (config: Pick<GlobalConfig, 'stateDir'>): string => path.join(config.stateDir, 'queue-worker.json');
+function workerAt(config: Pick<GlobalConfig, 'stateDir'>): number | undefined {
+  try { const {at} = JSON.parse(fs.readFileSync(workerFile(config), 'utf8')); return typeof at === 'number' ? at : undefined; }
+  catch { return undefined; }
+}
+
+export function durableQueueCondition(config: GlobalConfig, entry: QueueEntry, now: number, lastTick = workerAt(config)): string {
+  const interval = config.watch.interval * 1000;
+  if ((entry.status === 'queued' || entry.status === 'accepted') && now - Date.parse(entry.queuedAt) >= interval && config.queue.enabled && (lastTick === undefined || now - lastTick > 2 * interval)) return 'WSTRZYMANE: opóźnienie watch';
+  if (entry.status === 'queued' && entry.holdReason) return `WSTRZYMANE: ${entry.holdReason}`;
+  return entry.status === 'queued' ? 'registered' : entry.status;
+}
+
+function queueLoadHold(config: GlobalConfig): string | undefined {
+  if (!config.queue.holdOnLoad || config.capacity.loadThreshold === undefined) return undefined;
+  const machine = collectMachine(config);
+  return machine.overloaded ? `obciążenie (load1 ${machine.loadAverage[0]!.toFixed(1)} > ${machine.threshold})` : undefined;
+}
+
+function providerSlotWait(config: GlobalConfig, agent: AgentName, used: number, reservations: Reservations): string | undefined {
+  const wait = globalQuotaWait(config, agent, used);
+  const reservation = reservations[agent];
+  return wait && reservation && !globalQuotaWait(config, agent, used - reservation.count) ? reservationText(agent, reservation) : wait;
+}
 
 /** Every tick of the watcher says it is there: the MCP `new` only hands a start over to a watcher that is alive. */
 async function touchWorker(ctx: Context): Promise<void> {
@@ -523,34 +608,42 @@ export async function validateAccepted(ctx: Context, notifier: Notifier, opts: Q
     batches.set(key, [...(batches.get(key) ?? []), entry]);
   }
   for (const batch of batches.values()) {
-    await withStartLock(ctx, async () => {
-      const all = readQueue(ctx.config);
-      const same = (a: QueueEntry, b: QueueEntry) => a.seq === b.seq && a.task === b.task;
-      const fresh = batch.map((e) => all.find((f) => same(e, f))).filter((e): e is QueueEntry => e?.status === 'accepted');
-      if (!fresh.length) return;
-      const others = all.filter((e) => !fresh.some((f) => same(e, f)));
-      const first = fresh[0]!;
-      try {
-        const raws = fresh.map((e) => splitSpecs(e.spec, `queue entry ${e.task}`)[0] as RawSpec);
-        const agent = first.agentOverride ? { agent: first.agentOverride } : {};
-        let items: QueueAddItem[];
-        if (first.direct) {
-          const knownAuthors = new Map(others.filter((e) => e.direct).map((e) => [e.task, { agent: e.agent, model: e.model }]));
-          // A confirmed start waits for a free window of its provider like every direct start; a full provider is not a reason to fail it.
-          const resolved = raws.map((raw) => resolveSpec(raw, { config: ctx.config }));
-          const specs = await planBatch(ctx, resolved, { ...agent, noSwitch: true, reuse: Boolean(first.reuse), knownAuthors, ignoreLimits: true, afterRows: await queueDependencyRows(ctx, resolved) });
-          for (const spec of specs) { const warnings = reportPathWarnings(ctx.config, spec); if (warnings.length) throw new AgentctlError(`${spec.task}: ${warnings.join('; ')}`); }
-          items = specs.map((spec, i) => ({ raw: raws[i] as RawSpec, spec }));
-        } else {
-          items = await validateQueueAdd(ctx, raws, others, agent);
-          for (const { spec } of items) { const warnings = reportPathWarnings(ctx.config, spec); if (warnings.length) throw new AgentctlError(`${spec.task}: ${warnings.join('; ')}`); }
-        }
-        await commitQueueAdd(ctx, items, { ...agent, ...(first.reuse ? { reuse: true } : {}), ...(first.direct ? { direct: { noAgent: Boolean(first.noAgent) } } : {}), accepted: fresh });
-        await opts.log?.(`queue: ${fresh.map((e) => e.task).join(', ')} accepted spec validated`);
-      } catch (e) {
-        const error = e instanceof AgentctlError && e.hint ? `${e.message}\nHint: ${e.hint}` : errorMessage(e);
-        for (const entry of fresh) await rejectAccepted(ctx, entry, error, notifier, opts);
+    const config = ctx.config;
+    const all = readQueue(config);
+    const same = (a: QueueEntry, b: QueueEntry) => a.seq === b.seq && a.task === b.task && a.spec === b.spec && b.status === 'accepted';
+    if (!batch.every(entry => all.some(candidate => same(entry, candidate)))) continue;
+    const others = all.filter(entry => !batch.some(candidate => same(candidate, entry)));
+    const first = batch[0]!;
+    const agent = first.agentOverride ? { agent: first.agentOverride } : {};
+    let items: QueueAddItem[] | undefined;
+    let problem: string | undefined;
+    try {
+      const raws = batch.map(e => splitSpecs(e.spec, `queue entry ${e.task}`)[0] as RawSpec);
+      if (first.direct && !raws.some(raw => raw.header.class === 'perf')) {
+        const knownAuthors = new Map(others.filter(e => e.direct).map(e => [e.task, { agent: e.agent, model: e.model }]));
+        // A confirmed start waits for its selected provider. Its current capacity is checked at admission.
+        const resolved = raws.map(raw => resolveSpec(raw, {config, owner: first.owner}));
+        const specs = await planBatch(ctx, resolved, { ...agent, noSwitch: true, reuse: Boolean(first.reuse), knownAuthors, ignoreLimits: true, afterRows: await queueDependencyRows(ctx, resolved) });
+        items = specs.map((spec, i) => ({ raw: raws[i]!, spec }));
+      } else items = await validateQueueAdd(ctx, raws, others, { ...agent, owner: first.owner });
+      for (const {spec} of items) {
+        const warnings = reportPathWarnings(config, spec);
+        if (warnings.length) throw new AgentctlError(`${spec.task}: ${warnings.join('; ')}`);
       }
+    } catch (error) {
+      problem = error instanceof AgentctlError && error.hint ? `${error.message}\nHint: ${error.hint}` : errorMessage(error);
+    }
+    await withStartLock(ctx, async () => {
+      if (ctx.config !== config) return;
+      const latest = readQueue(config);
+      const fresh = batch.map(entry => latest.find(candidate => same(entry, candidate)));
+      if (!fresh.every((entry): entry is QueueEntry => entry !== undefined)) return;
+      if (problem !== undefined) {
+        for (const entry of fresh) await rejectAccepted(ctx, entry, problem, notifier, opts);
+        return;
+      }
+      await commitQueueAdd(ctx, items!, { ...agent, ...(first.reuse ? { reuse: true } : {}), ...(first.direct ? { direct: { noAgent: Boolean(first.noAgent) } } : {}), accepted: fresh });
+      await opts.log?.(`queue: ${fresh.map(e => e.task).join(', ')} accepted spec validated`);
     });
   }
 }
@@ -615,7 +708,9 @@ export async function writeCancelledRecord(ctx: Context, entry: QueueEntry, opts
   record.started = '';
   Object.assign(record, { cancelled: true, cancelledAt: opts.at ?? new Date(runner.now()).toISOString(), ...(opts.reason ? { cancelReason: opts.reason } : {}), cancelSource: opts.source ?? 'cli' });
   await runner.mkdir(taskDir(config, record.window));
-  await runner.writeFile(taskFile(config, record.window), renderTaskMd(record, prompt));
+  const file = taskFile(config, record.window);
+  await runner.writeFile(file, renderTaskMd(record, prompt));
+  if (!runner.dryRun) invalidateTaskRecord(file);
 }
 
 /**
@@ -647,7 +742,7 @@ export async function unblockEntry(ctx: Context, input: string, opts: { dropAfte
       const fresh = findEntry(ctx.config, entry.task);
       if (!fresh.volumeBlock) throw new AgentctlError(`${fresh.task} is not volume-blocked`);
       const spec = resolveSpec(splitSpecs(fresh.spec)[0]!, { config: ctx.config });
-      const missing = spec.host ? undefined : missingWorktreeVolume(spec.repos);
+      const missing = spec.host || spec.placement ? undefined : missingWorktreeVolume(spec.repos);
       if (missing) throw new WorktreeVolumeError(missing, fresh.task);
       const { volumeBlock: _volume, startingPid: _pid, startingAt: _start, ...rest } = fresh;
       const updated: QueueEntry = { ...rest, status: 'queued', reuse: true };
@@ -677,7 +772,7 @@ export async function unblockEntry(ctx: Context, input: string, opts: { dropAfte
     if (dropped.length === 0) throw new AgentctlError(`${entry.task} does not wait for ${opts.dropAfter}`, entry.after.length > 0 ? `Its after: ${entry.after.join(', ')}` : `${entry.task} has no after.`);
   } else {
     if (!blocked) throw new AgentctlError(`${entry.task} is not blocked`, entry.after.length > 0 ? `It waits for ${entry.after.join(', ')}; "agentctl unblock ${entry.task} --drop-after <task>" removes one of them.` : undefined);
-    dropped = [...blocked.cancelled, ...blocked.blocked, ...(blocked.verdicts ?? []).map(v => v.task)];
+    dropped = [...blocked.cancelled, ...(blocked.dead ?? []), ...blocked.blocked, ...(blocked.verdicts ?? []).map(v => v.task)];
   }
   const after = entry.after.filter((t) => !dropped.includes(t));
   const raw = splitSpecs(entry.spec, `queue entry ${entry.task}`)[0] as RawSpec;
@@ -732,7 +827,12 @@ export async function announceBlocked(ctx: Context, notifier: Notifier, rows: re
   const blocked = findBlocked(entries.map((e) => ({ ...e, after: effectiveAfter(ctx.config, e, rows, ctx.runner.now()) })), rows, verdictClock(ctx.config, ctx.runner.now()));
   for (const entry of entries) {
     const b = blocked.get(entry.task);
-    const reasons = b ? [...b.cancelled.map(task => ({ key: task, text: `${task} anulowane` })), ...(b.verdicts ?? []).map(v => ({ key: `${v.task}:${v.reason}`, text: `${v.task}: ${v.reason}` }))] : [];
+    const deadText = (task: string) => `${entry.task} czeka na martwe zadanie ${task}`;
+    const reasons = b ? [
+      ...b.cancelled.map(task => ({ key: task, text: `${task} anulowane`, journalDetail: deadText(task) })),
+      ...(b.dead ?? []).map(task => ({ key: `${task}:dead`, text: deadText(task) })),
+      ...(b.verdicts ?? []).map(v => ({ key: `${v.task}:${v.reason}`, text: `${v.task}: ${v.reason}` })),
+    ] : [];
     const fresh = reasons.filter(r => !(entry.blockedNotified ?? []).includes(r.key));
     if (!b || fresh.length === 0) continue;
     await writeEntry(ctx, { ...entry, blockedNotified: [...(entry.blockedNotified ?? []), ...fresh.map(r => r.key)] });
@@ -740,7 +840,8 @@ export async function announceBlocked(ctx: Context, notifier: Notifier, rows: re
       const text = `${entry.task} zablokowane – ${reason.text}`;
       await opts.log?.(`queue: ${text}`);
       await notifyPlain(ctx, notifier, entry.task, text, opts.self);
-      await recordJournal(ctx, { kind: 'blocked', task: entry.task, owner: entry.owner, text, ...(entry.cohort ? { cohort: entry.cohort } : {}) });
+      const journalText = 'journalDetail' in reason ? `${text}; ${reason.journalDetail}` : text;
+      await recordJournal(ctx, { kind: 'blocked', task: entry.task, owner: entry.owner, text: journalText, ...(entry.cohort ? { cohort: entry.cohort } : {}) });
       said.push(text);
     }
   }
@@ -767,11 +868,16 @@ export async function retryEntry(ctx: Context, input: string): Promise<QueueEntr
 async function retryEntryLocked(ctx: Context, input: string): Promise<QueueEntry> {
   const original = findEntry(ctx.config, input);
   let entry = original;
+  if (entry.status === 'queued' && perfExpired(ctx.config, entry, ctx.runner.now())) {
+    const { perfWaitSince: _wait, holdNotified: _hold, holdReason: _reason, ...again } = entry;
+    await writeEntry(ctx, again);
+    return again;
+  }
   if (entry.status !== 'failed') throw new AgentctlError(`${entry.task} is ${entry.status}, not failed`);
   // An old-format automatic review is rebuilt BEFORE any residue check: the residue it complains about is the author's checkout it must not use.
   if (entry.unvalidated) {
     // The spec never passed the watcher's validation (P93): it goes back to it, in its place; the watcher checks it again at its next tick.
-    const { failedAt: _f, error: _e, ...rest } = entry;
+    const { failedAt: _f, error: _e, holdNotified: _hold, holdReason: _reason, ...rest } = entry;
     const again: QueueEntry = { ...rest, status: 'accepted' };
     await writeEntry(ctx, again);
     return again;
@@ -782,7 +888,7 @@ async function retryEntryLocked(ctx: Context, input: string): Promise<QueueEntry
   // P96: a failed start keeps its window (start_failure.keep_window); the fresh start needs the name, so the old window goes, its capture stays.
   await closeFailedStartWindow(ctx, entry.task);
   const highest = readQueue(ctx.config).reduce((n, e) => Math.max(n, e.order, e.seq), 0);
-  const { failedAt: _f, error: _e, startingAt: _s, reviewBlock: _b, ...rest } = entry;
+  const { failedAt: _f, error: _e, startingAt: _s, reviewBlock: _b, holdNotified: _hold, holdReason: _reason, ...rest } = entry;
   const again: QueueEntry = { ...rest, status: 'queued', order: highest + 1, ...(entry !== original && !entry.reuse ? {} : { reuse: true }) };
   if (entry !== original && entry.autoReview) await syncReviewLedger(ctx, entry.autoReview.author, entry.task, entry.autoReview.heads);
   await writeEntry(ctx, again);
@@ -833,6 +939,12 @@ function entryWorktrees(config: GlobalConfig, entry: QueueEntry): ResolvedSpec['
   try { return resolveSpec(splitSpecs(entry.spec)[0]!, {config}).repos; } catch { return []; }
 }
 
+async function entryDiskStartHold(ctx: Context, entry: QueueEntry): Promise<string | undefined> {
+  const worktrees = entryWorktrees(ctx.config, entry);
+  return entry.host ? taskDiskStartHold(ctx.config, entry.host, worktrees, ctx.runner.now()) : freshTaskDiskStartHold(ctx, undefined, worktrees);
+}
+
+
 const volumeBlockText = (mount: string, task: string) => `volume missing: ${mount} (po zamontowaniu: agentctl unblock ${task})`;
 
 export async function blockEntryVolume(ctx: Context, entry: QueueEntry, mount: string, notifier: Notifier, self?: SelfArgv): Promise<void> {
@@ -866,7 +978,26 @@ export async function blockEntryReview(ctx: Context, entry: QueueEntry, error: R
  * For every entry: what it waits for. Entries are walked in turn order, each one that will start in the next tick uses up a window of its
  * provider, so the answer matches what `watch` does. `inflight` are the tasks this very process is starting.
  */
-export function describeQueue(config: GlobalConfig, entries: QueueEntry[], live: { window?: string; owner?: string; host?: string; agent?: AgentName; counted?: boolean }[], rows: StatusRow[] = [], nowMs: number = Date.now()): QueueView[] {
+function queuePlacement(config: GlobalConfig, entry: QueueEntry, live: Parameters<typeof choosePlacement>[2], entries: QueueEntry[], rows: StatusRow[], now: number) {
+  const reserving = entries.filter(e => e.perf && e.status === 'queued' && !perfExpired(config, e, now) && !perfScheduleHold(e, rows, now)
+    && !unmetAfter(effectiveAfter(config, e, rows, now), rows, e.afterVerdicts).length
+    && !globalQuotaWait(config, e.agent, live.filter(slot => slot.agent === e.agent && slot.counted !== false).length)
+    && e.host && !choosePlacement(config, e, [], now).hold);
+  if (entry.perf) {
+    const first = reserving.find(e => e.host === entry.host);
+    if (first && first.task !== entry.task) return { hold: `[${entry.host}] czeka na perf ${first.task}` };
+  }
+  const slots = entry.perf ? live : [...live, ...reserving.map(e => ({host: e.host, agent: e.agent, perf: true, counted: false}))];
+  try { return choosePlacement(config, entry, slots, now); }
+  catch { return { host: entry.host, reason: `[${entry.host ?? 'local'}] walidacja spec przy starcie` }; }
+}
+
+export function waitingPerfReservation(config: GlobalConfig, host: string, now: number): string | undefined {
+  return readQueue(config).find(entry => entry.host === host && entry.perf &&
+    entry.status === 'queued' && entry.perfWaitSince && !perfExpired(config, entry, now))?.task;
+}
+
+export function describeQueue(config: GlobalConfig, entries: QueueEntry[], live: { window?: string; owner?: string; host?: string; agent?: AgentName; counted?: boolean; perf?: boolean; reportReady?: boolean }[], rows: StatusRow[] = [], nowMs: number = Date.now()): QueueView[] {
   const redact = secretRedactor([config, process.env, ...queueDiagnosticSources(entries)]);
   const failed = new Set(entries.filter((e) => e.status === 'failed').map((e) => e.task));
   const used: Record<AgentName, number> = perProvider(activeProviders(config), () => 0);
@@ -877,7 +1008,9 @@ export function describeQueue(config: GlobalConfig, entries: QueueEntry[], live:
   const cancelled = cancelledTasks(rows);
   // `usage.queue_hold`: a provider whose plan is above the limit starts nothing (off by default).
   const holds = queueHolds(config, nowMs);
+  const reservations = readReservations(config, nowMs);
   const heavy = heavyBudget(config, entries, live);
+  const parallelFull = entries.filter(e => e.status === 'starting').length >= config.queue.parallelStarts;
   const hostSlots = [...live, ...entries.filter(e => e.status === 'starting' && !live.some(w => w.window === e.task.toLowerCase()))];
   let setups = setupSlots(config, entries);
   let position = 0;
@@ -888,12 +1021,16 @@ export function describeQueue(config: GlobalConfig, entries: QueueEntry[], live:
     if (entry.status === 'starting') return { position: null, entry, condition: { kind: 'starting', text: entry.direct || readSetupProgress(config, entry.task, queueDiagnosticSources(entries)) ? startProgressText(readSetupProgress(config, entry.task, queueDiagnosticSources(entries)), nowMs) : 'starting' }, since: entry.startingAt ?? entry.queuedAt };
     position++;
     const repos = entryWorktrees(config, entry);
-    const mount = entry.volumeBlock ?? (entry.host ? undefined : missingWorktreeVolume(repos));
+    const mount = entry.volumeBlock ?? (entry.host || entry.placement ? undefined : missingWorktreeVolume(repos));
     if (mount) return { position, entry, condition: { kind: 'blocked', text: volumeBlockText(mount, entry.task) }, since: entry.queuedAt };
     const peak = entryPeakHold(config, entry, nowMs);
     if (peak) return {position, entry, condition: {kind: 'hold', text: peak}, since: entry.queuedAt};
-    const diskHold = taskDiskStartHold(config, entry.host, repos, nowMs);
-    if (diskHold) return {position, entry, condition: {kind: 'hold', text: diskHold}, since: entry.queuedAt};
+    const scheduled = perfScheduleHold(entry, rows, nowMs);
+    if (scheduled || perfExpired(config, entry, nowMs)) return { position, entry, condition: { kind: 'hold', text: `[${entry.host}] ${scheduled ?? 'perf: przekroczono wait_max (queue retry)'}` }, since: entry.queuedAt };
+    const placement = queuePlacement(config, entry, hostSlots, entries, rows, nowMs);
+    if (placement.hold) return { position, entry, condition: { kind: /host .* limit reached/.test(placement.hold) ? 'slot' : 'hold', text: placement.hold }, since: entry.queuedAt };
+    entry = { ...entry, host: placement.host, placementReason: placement.reason };
+    if (parallelFull) return {position, entry, condition: {kind: 'slot', text: 'czeka na równoległy start'}, since: entry.queuedAt};
     if (setups >= config.queue.maxParallelSetups) return {position, entry, condition: {kind: 'slot', text: `czeka na setup: ${setups}/${config.queue.maxParallelSetups}`}, since: entry.queuedAt};
     const heavyReason = heavyWait(config, isHeavy(entry), heavy.size);
     if (heavyReason) {
@@ -903,8 +1040,6 @@ export function describeQueue(config: GlobalConfig, entries: QueueEntry[], live:
     }
     const author = directAuthorState(config, entry, entries);
     if (author.waiting || author.failed) return { position, entry, condition: { kind: 'after', text: author.waiting ?? author.failed! }, since: entry.queuedAt };
-    const hostProblem = checkHostLimit(config, entry, hostSlots);
-    if (hostProblem) return { position, entry, condition: { kind: 'slot', text: hostProblem }, since: entry.queuedAt };
     if (holds[entry.agent]) return { position, entry, condition: {kind: 'hold', text: holds[entry.agent]!}, since: entry.queuedAt };
     if (entry.direct && !(entry.retryAt && Date.parse(entry.retryAt) > nowMs) && (config.quotas || !overProviderLimit(config.limits[entry.agent], used[entry.agent]))) {
       if (!config.quotas) {
@@ -916,7 +1051,7 @@ export function describeQueue(config: GlobalConfig, entries: QueueEntry[], live:
       return { position, entry, condition: { kind: 'ready', text: config.queue.enabled ? 'uruchamiane – czeka na najbliższy tick watch' : 'queue.enabled is false; the watcher does not start it' }, since: entry.queuedAt };
     }
     const stuck = blocked.get(entry.task);
-    if (stuck) return { position, entry, condition: { kind: 'blocked', text: blockedText(stuck), blockers: stuck }, since: entry.queuedAt };
+    if (stuck) return { position, entry, condition: { kind: 'blocked', text: blockedText(stuck, entry.task), blockers: stuck }, since: entry.queuedAt };
     if (paused) return { position, entry, condition: { kind: 'paused', text: reason }, since: entry.queuedAt };
     if (entry.retryAt && Date.parse(entry.retryAt) > nowMs) return { position, entry, condition: { kind: 'hold', text: `retry at ${entry.retryAt}: ${entry.error ?? ''}` }, since: entry.queuedAt };
     const unmet = unmetAfter(effectiveAfter(config, entry, rows, nowMs), rows, entry.afterVerdicts);
@@ -927,23 +1062,23 @@ export function describeQueue(config: GlobalConfig, entries: QueueEntry[], live:
     }
     const waitsFor = authorWaitReason(config, entry.autoReview, rows, nowMs);
     if (waitsFor) return { position, entry, condition: { kind: 'after', text: waitsFor }, since: entry.queuedAt };
-    const held = holds[entry.agent];
+    const held = holds[entry.agent] ?? speedHoldText(config, entry.agent, entry.host);
     if (held) return { position, entry, condition: { kind: 'hold', text: held }, since: entry.queuedAt };
     if (!config.quotas) {
-      const text = globalQuotaWait(config, entry.agent, used[entry.agent]);
+      const text = providerSlotWait(config, entry.agent, used[entry.agent], reservations);
       if (text) return { position, entry, condition: { kind: 'slot', text }, since: entry.queuedAt };
       used[entry.agent]++;
       hostSlots.push(entry);
       setups++;
       if (isHeavy(entry)) heavy.add(entry.task);
     }
-    return { position, entry, condition: { kind: 'ready', text: 'wolne miejsce – start przy najbliższym ticku watch' }, since: entry.queuedAt };
+    return { position, entry, condition: { kind: 'ready', text: entry.placement ? `${placement.reason} – start przy najbliższym ticku watch` : 'wolne miejsce – start przy najbliższym ticku watch' }, since: entry.queuedAt };
   });
   if (config.quotas) {
     const ready = new Map(views.filter(view => view.condition.kind === 'ready').map(view => [view.entry, view]));
     while (ready.size) {
       for (const [entry, view] of ready) {
-        const reason = globalQuotaWait(config, entry.agent, used[entry.agent]) ?? chatQuotaWait(config, entry, hostSlots)
+        const reason = providerSlotWait(config, entry.agent, used[entry.agent], reservations) ?? chatQuotaWait(config, entry, hostSlots)
           ?? checkHostLimit(config, entry, hostSlots)
           ?? (setups >= config.queue.maxParallelSetups ? `czeka na setup: ${setups}/${config.queue.maxParallelSetups}` : undefined)
           ?? heavyWait(config, isHeavy(entry), heavy.size);
@@ -961,7 +1096,16 @@ export function describeQueue(config: GlobalConfig, entries: QueueEntry[], live:
       if (isHeavy(next)) heavy.add(next.task);
     }
   }
-  return views.map(view => ({ ...view, ...(config.quotas && !view.entry.owner ? {entry: {...view.entry, owner: DEFAULT_OWNER}} : {}), condition: { ...view.condition, text: redact(view.condition.text) } }));
+  const lastTick = workerAt(config);
+  return views.map(view => {
+    const {entry, condition} = view;
+    const interval = config.watch.interval * 1000;
+    const lag = config.queue.enabled && (condition.kind === 'ready' || condition.kind === 'accepted') && nowMs - Date.parse(entry.queuedAt) >= interval
+      && (lastTick === undefined || nowMs - lastTick > 2 * interval);
+    const text = lag ? 'WSTRZYMANE: opóźnienie watch'
+      : entry.holdNotified && entry.status === 'queued' && condition.kind !== 'ready' ? `WSTRZYMANE: ${condition.text}` : condition.text;
+    return { ...view, ...(config.quotas && !entry.owner ? {entry: {...entry, owner: DEFAULT_OWNER}} : {}), condition: { ...condition, text: redact(text) } };
+  });
 }
 
 /** The clock of the verdict rules (P94): now and `report.settle_s`. */
@@ -972,6 +1116,8 @@ export function verdictClock(config: Pick<GlobalConfig, 'reportSettleS'>, nowMs:
 /** Queue reads load only explicitly named dependencies, never every report or task record. */
 export async function queueDependencyRows(ctx: Context, entries: readonly (Pick<QueueEntry, 'after' | 'autoReview'> & { reviewOf?: string; reviewOfAll?: string[] })[]): Promise<StatusRow[]> {
   const ids = new Set(entries.flatMap(e => [...e.after, ...(e.reviewOfAll ?? (e.reviewOf ? [e.reviewOf] : [])), ...(e.autoReview ? [e.autoReview.author] : [])]));
+  const integration = entries.some(e => 'onPass' in e && e.onPass || 'perf' in e && typeof e.perf === 'object' && e.perf && 'onPass' in e.perf && e.perf.onPass);
+  if (integration) for (const record of [...listTaskRecords(ctx.config), ...listArchivedRecords(ctx.config)]) if (record.integration) ids.add(record.task);
   if (!ids.size) return [];
   const current: TaskRecord[] = [], archived: TaskRecord[] = [];
   for (const task of ids) {
@@ -1032,12 +1178,38 @@ export function renderQueueList(views: QueueView[], nowMs: number): string[] {
   return [fmt(header), ...body.map(fmt)];
 }
 
+async function recordHeldOrders(ctx: Context, reasons: ReadonlyMap<number, string>): Promise<void> {
+  if (!reasons.size) return;
+  await withStartLock(ctx, async () => {
+    const entries = readQueue(ctx.config);
+    const holds = Object.fromEntries(entries.flatMap(entry => entry.holdReason && (entry.status === 'queued' || entry.status === 'accepted') ? [[holdNoticeKey(entry), entry.holdReason]] : []));
+    const events: Parameters<typeof recordJournalChanges>[1] = [];
+    for (const fresh of entries) {
+      const reason = reasons.get(fresh.seq);
+      if (!reason || fresh.holdNotified || (fresh.status !== 'queued' && fresh.status !== 'accepted')) continue;
+      const identity = holdNoticeKey(fresh);
+      events.push({kind: 'queue-held', task: fresh.task, owner: fresh.owner, cohort: fresh.cohort, changeId: identity, text: `WSTRZYMANE: ${reason}`});
+      holds[identity] = reason;
+    }
+    if (!events.length) return;
+    if (await recordJournalChanges(ctx, events)) await ctx.runner.writeFile(holdNoticeFile(ctx.config), `${JSON.stringify(holds)}\n`);
+  });
+}
+
+async function recordUndispatchedOrders(ctx: Context, live: Awaited<ReturnType<typeof liveWindows>>, rows: StatusRow[]): Promise<void> {
+  const entries = readQueue(ctx.config);
+  if (!entries.some(e => e.status === 'queued' && !e.holdNotified)) return;
+  const views = describeQueue(ctx.config, entries, live, rows, ctx.runner.now());
+  await recordHeldOrders(ctx, new Map(views.filter(({entry, condition}) => entry.status === 'queued' && !entry.holdNotified && !['after', 'blocked'].includes(condition.kind))
+    .map(({entry, condition}) => [entry.seq, condition.kind === 'ready' ? 'czeka na kolejny tick watch' : condition.text])));
+}
+
 // ---- starting
 
 /** What `watch` remembers about the starts it has begun. */
 export class QueueMemory {
   /** Tasks being started by this process: their agent counts against the provider limit before the window exists. */
-  readonly inflight = new Map<string, { agent: AgentName; host?: string; owner?: string; promise: Promise<void> }>();
+  readonly inflight = new Map<string, { agent: AgentName; host?: string; owner?: string; perf?: boolean; promise: Promise<void> }>();
   /** Tasks the plan holds back (`usage.queue_hold`) and the reason last said, so that the log says it once. */
   readonly held = new Map<string, string>();
 
@@ -1050,6 +1222,8 @@ export class QueueMemory {
 export interface QueueTickOptions {
   self?: SelfArgv | undefined;
   signal?: AbortSignal | undefined;
+  /** Watch applies MCP writes in its own stage. */
+  acceptedWrites?: boolean;
   /** Status rows including closed and archived tasks (the watcher has them already). */
   rows?: StatusRow[];
   /** Where a start is reported to (the watch log). */
@@ -1080,6 +1254,31 @@ async function closeNeverReadyWindow(ctx: Context, task: string, opts: { force?:
   return false;
 }
 
+/** Restart the preparation only while the prompt is known to be untouched. */
+async function recoverInterruptedStart(ctx: Context, entry: QueueEntry): Promise<void> {
+  const { config } = ctx;
+  const window = windowName(entry.task);
+  const record = readTaskRecord(config, window);
+  const live = record && await liveStartedRecord(ctx, entry.task);
+  if (record && !live && !record.deliveryStartedAt && !['sending', 'confirming', 'sent'].includes(record.promptDelivery ?? '')) {
+    await closeNeverReadyWindow(ctx, entry.task, { force: true });
+    if ((await ctx.tmux.windows()).some(w => w.plain === window)) return;
+  }
+  if (live || record?.deliveryStartedAt || ['sending', 'confirming', 'sent'].includes(record?.promptDelivery ?? '')) {
+    await dropEntry(ctx, entry);
+    await recordJournal(ctx, { kind: 'queue-start', task: entry.task, owner: entry.owner, text: `${entry.task}: watch przejął stan po przerwanym starcie; zachowano dostarczenie promptu` });
+    return;
+  }
+  const { startingAt, startingPid, ...queued } = entry;
+  await withStartLock(ctx, async () => {
+    const fresh = readQueue(config).find(e => e.seq === entry.seq && e.task === entry.task);
+    if (fresh?.status !== 'starting' || fresh.startingPid !== startingPid || fresh.startingAt !== startingAt) return;
+    clearSetupProgress(config, entry.task);
+    await writeEntry(ctx, { ...queued, status: 'queued', reuse: true });
+  }, entry.task);
+  await recordJournal(ctx, { kind: 'queue-retry', task: entry.task, owner: entry.owner, text: `${entry.task}: start przerwany (PID ${startingPid ?? 'nieznany'}, od ${startingAt ?? 'nieznana'}); wraca do kolejki z ponownym użyciem worktree` });
+}
+
 /**
  * One look at the queue: start every waiting entry whose provider has a free window, in turn order. The starts run in the background
  * (a start waits for a human to answer the folder-trust dialog, and the queue must not stand still meanwhile), at most
@@ -1087,17 +1286,26 @@ async function closeNeverReadyWindow(ctx: Context, task: string, opts: { force?:
  */
 export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Notifier, opts: QueueTickOptions = {}): Promise<string[]> {
   const { config } = ctx;
+  if (opts.signal?.aborted) return [];
   await expireProviderHolds(ctx);
+  const now = ctx.runner.now(), interval = config.watch.interval * 1000, lastTick = workerAt(config);
+  const loadHold = queueLoadHold(config);
+  if (config.queue.enabled && !loadHold && (lastTick === undefined || now - lastTick > 2 * interval)) {
+    await recordHeldOrders(ctx, new Map(readQueue(config).filter(entry => (entry.status === 'queued' || entry.status === 'accepted') && !entry.holdNotified && now - Date.parse(entry.queuedAt) >= interval).map(entry => [entry.seq, 'opóźnienie watch'])));
+  }
   await touchWorker(ctx);
   // Accepted MCP confirms are validated even while the queue is paused or disabled: the answer (queued, or failed with the reason) is due either way.
   await validateAccepted(ctx, notifier, opts);
-  await applyAcceptedWrites(ctx, notifier, opts);
+  if (opts.acceptedWrites !== false) await applyAcceptedWrites(ctx, notifier, opts);
   for (const entry of waiting(readQueue(config))) {
-    if (entry.host || entry.volumeBlock) continue;
+    if (entry.host || entry.placement || entry.volumeBlock) continue;
     const mount = missingWorktreeVolume(entryWorktrees(config, entry));
     if (mount) await blockEntryVolume(ctx, entry, mount, notifier, opts.self);
   }
-  if (!config.queue.enabled) return [];
+  if (!config.queue.enabled) {
+    await recordHeldOrders(ctx, new Map(waiting(readQueue(config)).filter(e => !e.holdNotified).map(entry => [entry.seq, 'queue.enabled is false'])));
+    return [];
+  }
   // A paused queue starts nothing that waits in line; an explicit start (`direct`) is not in the line.
   const paused = isPaused(config);
   let entries = readQueue(config);
@@ -1109,13 +1317,13 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
     await recordJournal(ctx, { kind: 'queue-start', task: entry.task, text: `${entry.task}: usunięto nieaktualny błąd startu z kolejki; okno zadania działa, watch obsługuje oczekujący prompt`, ...(entry.cohort ? { cohort: entry.cohort } : {}) });
   }
   entries = readQueue(config);
-  const records = new Set([...listTaskRecords(config), ...listArchivedRecords(config)].map((r) => r.task));
   // A start that died with its watcher: the entry says "starting" and nothing here is doing it. Its task exists (the window is up,
   // the prompt may be missing) or not: either way it goes to "failed", where a human decides.
   for (const entry of entries) {
     if (entry.status !== 'starting' || memory.inflight.has(entry.task)) continue;
     if (entry.startingPid) { try { process.kill(entry.startingPid, 0); continue; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') continue; } }
-    if (!entry.host && !records.has(entry.task)) {
+    const record = readTaskRecordById(config, entry.task);
+    if (!entry.host && !entry.placement && !record) {
       const repos = entryWorktrees(config, entry);
       const mount = missingWorktreeVolume(repos) ?? await interruptedWorktreeVolume(ctx.runner, repos).catch(() => undefined);
       if (mount) {
@@ -1124,37 +1332,48 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
         continue;
       }
     }
-    if (records.has(entry.task)) {
-      // The record and the queue must not disagree: the entry goes away with the record in place, a leftover never-ready
-      // window is closed, and the task (worktree kept) lands in "to resume" like its siblings.
-      const closed = await closeNeverReadyWindow(ctx, entry.task, { force: true }).catch(() => false);
-      fs.rmSync(entryFile(config, entry), { force: true });
-      fs.rmSync(queueLogFile(config, entry), { force: true });
-      await recordJournal(ctx, { kind: 'queue-failed', task: entry.task, text: `${entry.task}: the start was interrupted (the watcher stopped before it finished); ${closed ? 'the never-ready window was closed, t' : 't'}he worktree stays – to resume: agentctl resume ${entry.task}`, ...(entry.cohort ? { cohort: entry.cohort } : {}) });
-    } else await failEntry(ctx, entry, 'the start was interrupted (the watcher stopped before it finished)', notifier, opts, false);
+    await recoverInterruptedStart(ctx, entry);
   }
   entries = readQueue(config);
-  if (paused && !entries.some(e => e.direct)) return [];
-  const live = await liveWindows(ctx);
+  if (paused && !entries.some(e => e.direct)) {
+    await recordHeldOrders(ctx, new Map(waiting(entries).filter(e => !e.holdNotified).map(entry => [entry.seq, 'queue paused (agentctl queue resume)'])));
+    return [];
+  }
+  if (loadHold) {
+    await recordHeldOrders(ctx, new Map(waiting(entries).filter(entry => !entry.holdNotified).map(entry => [entry.seq, loadHold])));
+    return [];
+  }
+  if (entries.some(e => e.placement || e.perf || e.host && config.disk.minFreeStartGb > 0) || config.localHost) {
+    void refreshHostHealth(ctx, true).catch(error => opts.log?.(`host health: ${errorMessage(error)}`));
+  }
+  const live = await liveWindows(ctx, undefined, undefined, true);
   const rows = opts.rows ?? await queueDependencyRows(ctx, entries);
   const used: Record<AgentName, number> = perProvider(activeProviders(config), () => 0);
   for (const w of live) if (w.agent && w.counted !== false) used[w.agent]++;
   // A start in progress whose window is not up yet already holds its place.
-  for (const [task, i] of memory.inflight) if (!live.some((w) => w.window === task.toLowerCase())) { used[i.agent]++; live.push({ window: task.toLowerCase(), agent: i.agent, host: i.host, owner: i.owner }); }
+  for (const [task, i] of memory.inflight) if (!live.some((w) => w.window === task.toLowerCase())) { used[i.agent]++; live.push({ window: task.toLowerCase(), agent: i.agent, host: i.host, owner: i.owner, perf: i.perf }); }
 
   // A block that the author's corrected report lifted is said before the released task starts (P94).
   await announceReleased(ctx, notifier, rows, opts).catch((e: unknown) => opts.log?.(`queue: ${errorMessage(e)}`));
   entries = readQueue(config);
   const began: string[] = [];
   const holds = queueHolds(config, ctx.runner.now());
+  const refreshed = new Set<AgentName>();
   const stillHeld = new Set<string>();
   const candidates: QueueEntry[] = [];
+  const heldProviders = providerHolds(config, ctx.runner.now());
+  let occupiedSetups = setupSlots(config, entries);
   const hasPlace = (entry: QueueEntry): boolean => !overProviderLimit(config.limits[entry.agent], used[entry.agent])
-    && !chatQuotaWait(config, entry, live) && !checkHostLimit(config, entry, live);
+    && (Boolean(entry.placement) || !chatQuotaWait(config, entry, live));
   const start = async (entry: QueueEntry): Promise<void> => {
-    if (!await beginStart(ctx, memory, notifier, entry, opts)) return;
+    const started = await beginStart(ctx, memory, notifier, entry, { ...opts, rows });
+    if (!started) {
+      if (memory.held.has(entry.task)) stillHeld.add(entry.task);
+      return;
+    }
+    occupiedSetups++;
     used[entry.agent]++;
-    live.push({ window: windowName(entry.task), agent: entry.agent, host: entry.host, owner: entry.owner });
+    live.push({ window: windowName(entry.task), agent: entry.agent, host: started.host, owner: entry.owner, perf: entry.perf });
     began.push(entry.task);
   };
   const consider = async (entry: QueueEntry): Promise<void> => {
@@ -1166,14 +1385,20 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
     if (entry.volumeBlock) continue;
     if (paused && !entry.direct) continue;
     if (entry.retryAt && Date.parse(entry.retryAt) > ctx.runner.now()) continue;
-    const author = directAuthorState(config, entry, readQueue(config));
+    const author = directAuthorState(config, entry, entries);
     if (author.failed) { await failEntry(ctx, entry, author.failed, notifier, opts, true); continue; }
     if (author.waiting) continue;
     if (memory.inflight.size >= config.queue.parallelStarts) break;
-    if (checkHostLimit(config, entry, live)) continue;
-    if (providerHolds(config, ctx.runner.now())[entry.agent]) continue;
-    if (taskDiskStartHold(config, entry.host, entryWorktrees(config, entry), ctx.runner.now()) || setupSlots(config, readQueue(config)) >= config.queue.maxParallelSetups) continue;
-    if (providerHolds(config, ctx.runner.now())[entry.agent] || entryPeakHold(config, entry, ctx.runner.now())) continue;
+    if (heldProviders[entry.agent]) continue;
+    if (occupiedSetups >= config.queue.maxParallelSetups) continue;
+    if (perfScheduleHold(entry, rows, ctx.runner.now()) || perfExpired(config, entry, ctx.runner.now())) continue;
+    if (entry.perf && !entry.perfWaitSince && !unmetAfter(effectiveAfter(config, entry, rows, ctx.runner.now()), rows, entry.afterVerdicts).length && live.some(slot => slot.agent && slot.host === entry.host && !slot.reportReady)) {
+      await withStartLock(ctx, async () => {
+        const fresh = readQueue(config).find(e => e.seq === entry.seq && e.status === 'queued');
+        if (fresh && !fresh.perfWaitSince) await writeEntry(ctx, { ...fresh, perfWaitSince: new Date(ctx.runner.now()).toISOString() });
+      });
+    }
+    if (entryPeakHold(config, entry, ctx.runner.now())) continue;
     if (entry.reviewBlock?.retryOnUpdate) {
       try {
         const spec = resolveSpec(splitSpecs(entry.spec, `queue entry ${entry.task}`)[0]!, { config });
@@ -1203,7 +1428,11 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
       if (memory.held.get(entry.task) !== waitsFor) { memory.held.set(entry.task, waitsFor); await opts.log?.(`queue: ${entry.task} ${waitsFor}`); }
       continue;
     }
-    const held = holds[entry.agent];
+    if (hasPlace(entry) && !refreshed.has(entry.agent)) {
+      refreshed.add(entry.agent);
+      void refreshExpiredStartPlan(ctx, entry.agent).catch(error => ctx.info(errorMessage(error)));
+    }
+    const held = holds[entry.agent] ?? speedHoldText(config, entry.agent, entry.host);
     if (held) {
       stillHeld.add(entry.task);
       if (memory.held.get(entry.task) !== held) {
@@ -1222,6 +1451,7 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
     await start(next);
   }
   for (const task of [...memory.held.keys()]) if (!stillHeld.has(task)) memory.held.delete(task);
+  await recordUndispatchedOrders(ctx, live, rows);
   return began;
 }
 
@@ -1270,22 +1500,39 @@ export async function rebuildAutoReview(ctx: Context, entry: QueueEntry, opts: {
   return updated;
 }
 
-async function beginStart(ctx: Context, memory: QueueMemory, notifier: Notifier, initial: QueueEntry, opts: QueueTickOptions): Promise<boolean> {
+async function beginStart(ctx: Context, memory: QueueMemory, notifier: Notifier, initial: QueueEntry, opts: QueueTickOptions): Promise<QueueEntry | undefined> {
   const { config } = ctx;
+  // Sample the volume before taking the shared lock. newTasks rechecks before setup.
+  if (opts.signal?.aborted) return undefined;
+  // Automatic placement checks the disk of each candidate host itself.
+  const diskHold = initial.placement ? undefined : await entryDiskStartHold(ctx, initial);
+  if (diskHold) {
+    if (memory.held.get(initial.task) !== diskHold) {
+      memory.held.set(initial.task, diskHold);
+      await opts.log?.(`queue: ${initial.task} ${diskHold}`);
+    }
+    return undefined;
+  }
+  memory.held.delete(initial.task);
   let entry = initial;
   let reservation: string | undefined;
   const claim = async (fresh: QueueEntry): Promise<boolean> => {
-    if (fresh.volumeBlock || entryPeakHold(config, fresh, ctx.runner.now()) || taskDiskStartHold(config, fresh.host, entryWorktrees(config, fresh), ctx.runner.now()) || setupSlots(config, readQueue(config)) >= config.queue.maxParallelSetups) return false;
-    const slots = await liveWindows(ctx);
-    if (heavyWait(config, isHeavy(fresh), heavyBudget(config, readQueue(config), slots).size)) return false;
-    if (config.quotas) {
-      const used = slots.filter(slot => slot.agent === fresh.agent && slot.counted !== false).length;
-      if (globalQuotaWait(config, fresh.agent, used) || chatQuotaWait(config, fresh, slots) || checkHostLimit(config, fresh, slots)) return false;
-    }
-    await writeEntry(ctx, { ...fresh, status: 'starting', startingPid: process.pid, startingAt: new Date(ctx.runner.now()).toISOString() });
-    if (config.quotas && !fresh.noAgent) {
+    const now = ctx.runner.now();
+    const entries = readQueue(config);
+    if (fresh.volumeBlock || queueLoadHold(config) || entryPeakHold(config, fresh, now) || setupSlots(config, entries) >= config.queue.maxParallelSetups) return false;
+    const slots = await liveWindows(ctx, undefined, undefined, true);
+    if (heavyWait(config, isHeavy(fresh), heavyBudget(config, entries, slots).size)) return false;
+    if (perfScheduleHold(fresh, opts.rows ?? [], now) || perfExpired(config, fresh, now)) return false;
+    const placement = queuePlacement(config, fresh, slots, entries, opts.rows ?? [], now);
+    if (placement.hold) return false;
+    const showHost = fresh.placement || fresh.host || config.localHost || splitSpecs(fresh.spec)[0]?.header.host === 'local';
+    fresh = { ...fresh, host: placement.host, placementReason: showHost ? placement.reason : undefined };
+    const used = slots.filter(slot => slot.agent === fresh.agent && slot.counted !== false).length;
+    if (globalQuotaWait(config, fresh.agent, used) || chatQuotaWait(config, fresh, slots)) return false;
+    await writeEntry(ctx, { ...fresh, status: 'starting', startingPid: process.pid, startingAt: new Date(now).toISOString() });
+    if (!fresh.noAgent) {
       try {
-        [reservation] = await reserveStarts(ctx, [{ task: fresh.task, window: windowName(fresh.task), agent: fresh.agent, host: fresh.host, owner: fresh.owner }]);
+        [reservation] = await reserveStarts(ctx, [{ task: fresh.task, window: windowName(fresh.task), agent: fresh.agent, host: fresh.host, owner: fresh.owner, perf: fresh.perf, reuseWorktree: fresh.reuseWorktree }]);
       } catch (error) {
         await writeEntry(ctx, fresh);
         throw error;
@@ -1294,41 +1541,44 @@ async function beginStart(ctx: Context, memory: QueueMemory, notifier: Notifier,
     entry = fresh;
     return true;
   };
-  const claimed = await withStartLock(ctx, async () => {
-    const fresh = readQueue(config).find(e => e.seq === entry.seq && e.task === entry.task);
-    if (!fresh || fresh.status !== 'queued' || providerHolds(config, ctx.runner.now())[fresh.agent]) return false;
-    const author = directAuthorState(config, fresh, readQueue(config));
+  const claimStart = () => withStartLock(ctx, async () => {
+    const current = readQueue(config);
+    const fresh = current.find(e => e.seq === entry.seq && e.task === entry.task);
+    if (!fresh || fresh.autoReview?.author !== initial.autoReview?.author || fresh.status !== 'queued' || fresh.spec !== initial.spec || providerHolds(config, ctx.runner.now())[fresh.agent]) return false;
+    const author = directAuthorState(config, fresh, current);
     if (author.failed) { await failEntry(ctx, fresh, author.failed, notifier, opts, true); return false; }
     if (author.waiting) return false;
     if (!fresh.autoReview) return claim(fresh);
-    // The review starts on the author's state as it is NOW: under the lock that send/enqueuePrompt takes, a follow-up cannot slip in between the check and the claim.
-    const authorWindow = findAuthorRecord(config, fresh.autoReview.author)?.window ?? windowName(fresh.autoReview.author);
-    return withFileLock(`${promptQueueFile(ctx, authorWindow)}.lock`, async () => {
-      try {
-        // The last read before the claim is the status: whatever the checks below took time for, the decision is on the state as it is now.
-        const busy = await authorCheckoutBusy(ctx, fresh.autoReview!.author);
-        const rows = await queueDependencyRows(ctx, [fresh]);
-        const terminal = authorTerminal(config, fresh.autoReview, rows, ctx.runner.now());
-        if (terminal) { await failEntry(ctx, fresh, terminal.text, notifier, opts, true); return false; }
-        if (unmetAfter(effectiveAfter(config, fresh, rows, ctx.runner.now()), rows, fresh.afterVerdicts).length > 0) return false;
-        const waits = authorWaitReason(config, fresh.autoReview, rows, ctx.runner.now()) ?? (busy ? `czeka na autora ${fresh.autoReview!.author}: ${busy}` : undefined);
-        if (waits) { await opts.log?.(`queue: ${fresh.task} ${waits}`); return false; }
-        return claim(await rebuildAutoReview(ctx, fresh, { write: true, ...(opts.log ? { log: opts.log } : {}) }));
-      } catch (e) {
-        await failEntry(ctx, fresh, e instanceof AgentctlError && e.hint ? `${e.message}\nHint: ${e.hint}` : errorMessage(e), notifier, opts, false);
-        return false;
-      }
-    });
-  });
-  if (!claimed) return false;
-  const starting: QueueEntry = { ...entry, status: 'starting', startingAt: new Date(ctx.runner.now()).toISOString() };
+    try {
+      // The last read before the claim is the status: whatever the checks below took time for, the decision is on the state as it is now.
+      const busy = await authorCheckoutBusy(ctx, fresh.autoReview!.author);
+      const rows = await queueDependencyRows(ctx, [fresh]);
+      const terminal = authorTerminal(config, fresh.autoReview, rows, ctx.runner.now());
+      if (terminal) { await failEntry(ctx, fresh, terminal.text, notifier, opts, true); return false; }
+      if (unmetAfter(effectiveAfter(config, fresh, rows, ctx.runner.now()), rows, fresh.afterVerdicts).length > 0) return false;
+      const waits = authorWaitReason(config, fresh.autoReview, rows, ctx.runner.now()) ?? (busy ? `czeka na autora ${fresh.autoReview!.author}: ${busy}` : undefined);
+      if (waits) { await opts.log?.(`queue: ${fresh.task} ${waits}`); return false; }
+      return claim(await rebuildAutoReview(ctx, fresh, { write: true, ...(opts.log ? { log: opts.log } : {}) }));
+    } catch (e) {
+      await failEntry(ctx, fresh, e instanceof AgentctlError && e.hint ? `${e.message}\nHint: ${e.hint}` : errorMessage(e), notifier, opts, false);
+      return false;
+    }
+  }, initial.task);
+  // Match send's lock order: the author FIFO must stay unchanged through the claim.
+  const author = initial.autoReview?.author;
+  const claimed = author
+    ? await withFileLock(`${promptQueueFile(ctx, findAuthorRecord(config, author)?.window ?? windowName(author))}.lock`, claimStart)
+    : await claimStart();
+  if (!claimed) return undefined;
+  const starting: QueueEntry = readQueue(config).find(e => e.seq === entry.seq && e.task === entry.task)!;
   const log: string[] = [];
   const startCtx = new ContextClass(ctx.runner, config, (l) => void log.push(l));
   const run = async (): Promise<void> => {
     try {
       await opts.log?.(`queue: starting ${entry.task} (${entry.agent})`);
       const raws = splitSpecs(entry.spec, `queue entry ${entry.task}`);
-      const spec = resolveSpec(raws[0] as RawSpec, { config });
+      const spec = resolveSpec(raws[0] as RawSpec, { config, placedHost: entry.host ?? 'local', owner: entry.owner, hostProvider: entry.agent });
+      spec.placementReason = entry.placementReason;
       if (entry.owner || config.quotas) spec.owner = entry.owner ?? DEFAULT_OWNER;
       // The review invariant (own report, own checkout) is checked by the door every agent window goes through (window-guard).
       if (entry.autoReview) spec.autoReview = entry.autoReview;
@@ -1349,21 +1599,34 @@ async function beginStart(ctx: Context, memory: QueueMemory, notifier: Notifier,
         ...(opts.signal ? { signal: opts.signal } : {}),
       });
       // no_agent intentionally writes no TASK.md. Commit its successful preparation and dependent metadata under the admission lock.
-      await withStartLock(ctx, async () => {
+      await commitStart(ctx, async () => {
         if (entry.noAgent) for (const dependent of readQueue(config)) {
           if (dependent.noAgent && dependent.directAuthor === entry.task) await writeEntry(ctx, { ...dependent, authorPrepared: true });
         }
         fs.rmSync(entryFile(config, starting), { force: true });
-      });
+      }, entry.task, opts.signal);
       fs.rmSync(queueLogFile(config, starting), { force: true });
       await opts.log?.(`queue: ${entry.task} started`);
       const done = entry.noAgent ? `Przygotowano ${entry.task} (worktree, setup i linki, bez agenta)` : entry.direct ? `Uruchomiono ${entry.task} (MCP new, setup zakończony)` : `Uruchomiono ${entry.task} z kolejki`;
       await notifyPlain(ctx, notifier, entry.task, done, opts.self);
-      await recordJournal(ctx, { kind: 'queue-start', task: entry.task, owner: entry.owner, text: `${done} (${entry.agent})`, ...(entry.cohort ? { cohort: entry.cohort } : {}) });
+      await recordJournal(ctx, { kind: 'queue-start', task: entry.task, owner: entry.owner, text: `${done} (${entry.agent}) ${entry.placementReason ?? ''}`.trim(), ...(entry.cohort ? { cohort: entry.cohort } : {}) });
     } catch (e) {
+      if (e instanceof LaunchExited) {
+        await dropEntry(ctx, starting);
+        await opts.log?.(`queue: ${entry.task}: ${e.message.split('\n')[0]}`);
+        return;
+      }
+      if (opts.signal?.aborted) {
+        if (await liveStartedRecord(ctx, entry.task)) await dropEntry(ctx, starting);
+        return;
+      }
+      if (e instanceof HostUnreachable && entry.placement && !readTaskRecord(config, windowName(entry.task))) {
+        await writeEntry(ctx, { ...entry, status: 'queued', host: undefined, retryAt: new Date(ctx.runner.now() + 30_000).toISOString(), error: e.message });
+        return;
+      }
       if (e instanceof WorktreeVolumeError) { await blockEntryVolume(ctx, entry, e.mount, notifier, opts.self); return; }
       if (e instanceof ReviewBlocked) { await blockEntryReview(ctx, entry, e); return; }
-      if (/window limit for .* reached|czeka na kwotę|host .* limit reached|provider hold:|szczyt do|wstrzymane: dysk/.test(errorMessage(e))) { await writeEntry(ctx, { ...entry, status: 'queued' }); return; }
+      if (/window limit for .* reached|czeka na kwotę|host .* limit reached|provider hold:|szczyt do|wstrzymane: (?:dysk|trwa GC)/.test(errorMessage(e))) { await writeEntry(ctx, { ...entry, status: 'queued' }); return; }
       // A never-ready window is untrusted state nobody watches: close it so it cannot hold a slot (the record and its worktree stay).
       const closedLeftover = await closeNeverReadyWindow(ctx, entry.task, { force: Boolean(opts.signal?.aborted) }).catch(() => false);
       if (await liveStartedRecord(ctx, entry.task)) {
@@ -1374,26 +1637,18 @@ async function beginStart(ctx: Context, memory: QueueMemory, notifier: Notifier,
         await recordJournal(ctx, { kind: 'queue-start', task: entry.task, owner: entry.owner, text, ...(entry.cohort ? { cohort: entry.cohort } : {}) });
         return;
       }
-      if (opts.signal?.aborted && readTaskRecord(config, windowName(entry.task))) {
-        // The watcher itself stopped mid-wait: not a failure of the task. Record and queue must agree — drop the entry;
-        // with its window closed the task lands in "to resume", a window waiting for trust is served by the next watch.
-        fs.rmSync(entryFile(config, starting), { force: true });
-        fs.rmSync(queueLogFile(config, starting), { force: true });
-        await opts.log?.(`queue: ${entry.task} start interrupted (the watcher stopped) – the task is to resume`);
-        await recordJournal(ctx, { kind: 'queue-failed', task: entry.task, text: `${entry.task}: the start was interrupted (the watcher stopped before it finished); ${closedLeftover ? 'the never-ready window was closed, t' : 't'}he worktree stays – to resume: agentctl resume ${entry.task}`, ...(entry.cohort ? { cohort: entry.cohort } : {}) });
-        return;
-      }
       await failEntry(ctx, starting, `${e instanceof AgentctlError && e.hint ? `${e.message}\nHint: ${e.hint}` : errorMessage(e)}${closedLeftover ? '\nThe window that never became ready was closed; the worktree stays. queue_retry starts a fresh window over it.' : keptWindowNote(ctx, entry.task)}`, notifier, opts, !opts.signal?.aborted, log).catch(() => undefined);
     } finally {
       try { if (reservation) await releaseStarts(ctx, [reservation]); }
       finally {
-        clearSetupProgress(config, entry.task);
         memory.inflight.delete(entry.task);
+        clearSetupProgress(config, entry.task);
       }
     }
   };
-  memory.inflight.set(entry.task, { agent: entry.agent, host: entry.host, owner: entry.owner, promise: run() });
-  return true;
+  const promise = run().catch(error => opts.log?.(`queue: ${entry.task}: ${errorMessage(error)}`)).then(() => undefined);
+  memory.inflight.set(entry.task, { agent: entry.agent, host: entry.host, owner: entry.owner, perf: entry.perf, promise });
+  return entry;
 }
 
 /** The failed start's window stayed open (`start_failure.keep_window`): say so, with the file that holds its last screen. */
@@ -1417,7 +1672,8 @@ async function failEntry(ctx: Context, entry: QueueEntry, error: string, notifie
   await writeEntry(ctx, failed);
   await ctx.runner.writeFile(queueLogFile(config, failed), `${log.join('\n')}${log.length > 0 ? '\n' : ''}error: ${error}\n`);
   const safeError = (redactQueue({ ...entry, error }, config) as QueueEntry).error ?? 'n/d';
-  const text = retry ? `${entry.task}: start z kolejki – ${firstLine(safeError)}; ponowienie ${attempts.length}/3 o ${failed.retryAt}` : `${entry.task}: start z kolejki nie powiódł się – ${firstLine(safeError)}`;
+  const check = /^.+ CLI version check failed/.test(safeError) ? safeError : firstLine(safeError);
+  const text = retry ? `${entry.task}: start z kolejki – ${check}; ponowienie ${attempts.length}/3 o ${failed.retryAt}` : `${entry.task}: start z kolejki nie powiódł się – ${check}`;
   await opts.log?.(`queue: ${text}`);
   await recordJournal(ctx, { kind: retry ? 'queue-retry' : 'queue-failed', task: entry.task, owner: entry.owner, text, ...(entry.cohort ? { cohort: entry.cohort } : {}) });
   if (notify) await notifyPlain(ctx, notifier, entry.task, retry ? text : `${text} (agentctl queue retry ${entry.task})`, opts.self);
@@ -1431,6 +1687,7 @@ async function notifyPlain(ctx: Context, notifier: Notifier, task: string, text:
 
 /** Explicit OS/network failures only; spec/path/branch failures are permanent by default. */
 export function transientStartError(error: string): boolean {
+  if (/^(?:codex not found or not working|.+ CLI version check failed)/i.test(error)) return true;
   if (/ENOENT|not (?:exist|found)|invalid spec|branch.*(?:exists|conflict)|already checked out/i.test(error)) return false;
   return /\b(?:ETIMEDOUT|EAGAIN|ECONNRESET|ECONNREFUSED|ENETUNREACH|EAI_AGAIN)\b|lock.*(?:busy|temporar)|timed out waiting for .*lock|network.*(?:timeout|temporar)/i.test(error);
 }

@@ -12,7 +12,8 @@ import { splitSpecs } from './spec.ts';
 import type { RawSpec } from './spec.ts';
 import { collectStatus } from './status.ts';
 import type { StatusRow } from './status.ts';
-import { listArchivedRecords, listTaskRecords, setHeaderField, taskFile } from './taskstore.ts';
+import { accountTasks } from './task-accounting.ts';
+import { listArchivedRecords, listTaskRecords, setHeaderField, taskFile, type TaskRecord } from './taskstore.ts';
 import type { GlobalConfig } from './config.ts';
 import { AgentctlError, cohortKey, cohortNameProblem, isObject } from './util.ts';
 
@@ -117,12 +118,12 @@ export async function touchCohort(ctx: Context, name: string): Promise<CohortMet
  * The cohort a person means by a name (any case): an error naming the known ones when there is none. A name that is used by a task but has no
  * file (the file was deleted) still counts, spelled the way the task has it.
  */
-export function findCohort(config: GlobalConfig, input: string): CohortMeta {
+export function findCohort(config: GlobalConfig, input: string, records?: readonly TaskRecord[]): CohortMeta {
   const problem = cohortNameProblem(input);
   if (problem) throw new AgentctlError(problem);
   const known = readCohort(config, input);
   if (known) return known;
-  const used = [...listTaskRecords(config), ...listArchivedRecords(config)].find((r) => r.cohort && cohortKey(r.cohort) === cohortKey(input));
+  const used = (records ?? [...listTaskRecords(config), ...listArchivedRecords(config)]).find((r) => r.cohort && cohortKey(r.cohort) === cohortKey(input));
   if (used?.cohort) return { name: used.cohort, created: '' };
   const names = listCohorts(config).map((c) => c.name);
   throw new AgentctlError(`no cohort "${input}"`, names.length > 0 ? `Cohorts: ${names.join(', ')}. "agentctl cohort list" shows them.` : 'There are no cohorts yet: a task joins one with "cohort: <name>" in its spec or --cohort <name>.');
@@ -162,12 +163,13 @@ export interface CohortCounts {
 }
 
 export function countCohort(rows: readonly StatusRow[], entries: readonly QueueEntry[]): CohortCounts {
+  const facts = accountTasks(rows);
   const c: CohortCounts = { active: 0, queued: entries.length, reports: 0, closed: 0, cancelled: 0, total: rows.length + entries.length };
+  c.active = facts.active.length;
+  c.reports = facts.reports.length;
   for (const r of rows) {
     if (r.cancelled) c.cancelled++;
     else if (r.closed) c.closed++;
-    else if (r.state === 'report-ready') c.reports++;
-    else c.active++;
   }
   return c;
 }
@@ -255,10 +257,11 @@ export async function setCohortOf(ctx: Context, inputs: string[], cohort: Cohort
   for (const input of inputs) {
     const wanted = input.trim().toLowerCase();
     const exact = known.filter((t) => t.toLowerCase() === wanted);
-    const hits = exact.length > 0 ? exact : known.filter((t) => wanted !== '' && t.toLowerCase().startsWith(wanted));
+    const archived = exact.length === 0 && listArchivedRecords(config).some((r) => r.task.toLowerCase() === wanted);
+    const hits = exact.length > 0 || archived ? exact : known.filter((t) => wanted !== '' && t.toLowerCase().startsWith(wanted));
     if (hits.length === 1) found.push(hits[0] as string);
     else if (hits.length > 1) problems.push(`"${input}" fits more than one task: ${hits.join(', ')}`);
-    else if (listArchivedRecords(config).some((r) => r.task.toLowerCase() === wanted)) problems.push(`${input} is archived: its state is out of reach of agentctl`);
+    else if (archived) problems.push(`${input} is archived: its state is out of reach of agentctl`);
     else problems.push(`no task "${input}"`);
   }
   if (problems.length > 0) throw new AgentctlError(`Cannot change the cohort:\n${problems.map((p) => `  - ${p}`).join('\n')}`, 'See "agentctl status --all" and "agentctl queue list".');
@@ -326,7 +329,7 @@ export const cohortDoneText = (name: string, n: number): string => `kohorta ${na
  * Once per cohort: when every task of the cohort that was not cancelled has a report, "kohorta <nazwa>: wszystkie raporty gotowe (N)".
  * The cohort file remembers which tasks that covered; it speaks again only when a task joined since. Returns the texts announced.
  */
-export async function cohortTick(ctx: Context, notifier: Notifier, rows: readonly StatusRow[], log?: (line: string) => Promise<void> | void): Promise<string[]> {
+export async function cohortTick(ctx: Context, notifier: Notifier, rows: readonly StatusRow[], log?: (line: string) => Promise<void> | void, current?: readonly TaskRecord[]): Promise<string[]> {
   const entries = readQueue(ctx.config);
   const said: string[] = [];
   for (const meta of listCohorts(ctx.config)) {
@@ -354,7 +357,7 @@ export async function cohortTick(ctx: Context, notifier: Notifier, rows: readonl
     if (meta.observed !== observed) {
       if (meta.observed === undefined && meta.changedAt === undefined) {
         const times = [Date.parse(meta.created), ...cohortEntries(entries, meta.name).map(e => Date.parse(e.queuedAt))];
-        for (const record of listTaskRecords(ctx.config).filter(r => r.cohort && cohortKey(r.cohort) === cohortKey(meta.name))) {
+        for (const record of (current ??= listTaskRecords(ctx.config)).filter(r => r.cohort && cohortKey(r.cohort) === cohortKey(meta.name))) {
           times.push(...[record.started, record.attemptStarted, record.turnEndedAt, record.closedAt, record.cancelledAt, record.reportCopied].filter((t): t is string => Boolean(t)).map(t => Date.parse(t)));
           for (const file of [record.report, taskFile(ctx.config, record.window)]) { try { times.push(fs.statSync(file).mtimeMs); } catch { /* absent */ } }
         }

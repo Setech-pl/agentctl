@@ -16,6 +16,7 @@ The owner decides what may run, answers folder trust, reviews evidence and publi
 | [Token economics](token-economics.md) | Plan windows, capacity, caching and accepted-task cost |
 | [Troubleshooting](troubleshooting.md) | Doctor, startup, reports, queue and recovery |
 | [Agent insert](agent-insert.md) | Short Project instruction block |
+| [AGENTS.md efficiency template](agents-md-efficiency.md) | Execution-efficiency rules for the repositories agents work in |
 | [Ordering agent guide](agent-guide.md) | Full operational contract for a dispatching chat |
 | [Architecture](architecture.md) | C4 and sequence diagrams |
 | [Screen gallery](screenshots.md) | Real TUI captures with synthetic demo data |

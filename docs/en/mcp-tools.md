@@ -8,7 +8,7 @@ Reads need no allow entry. Every write is disabled until its exact name or expli
 
 `new`/`queue` confirms require watch. They persist the spec as `accepted` under a short accept lock and return `Accepted` without re-planning, taking start.lock or creating a worktree. Preview performs cheap syntax/model/duplicate checks only: base resolution, worktree overlap and disk guards are deferred to watch. Watch next validates current facts; valid entries queue/start, invalid ones become failed with a reason/event/notification. `queue_retry` validates again. Accepted is registration, never proof of start, delivery, or completion.
 
-With watch alive these confirmed tools also become durable requests: consult, unblock, queue_up/rm/retry, close, cancel, send (including withdraw/confirmed enter_only), mark, hide/unhide, archive, cohort_add/remove/archive/note. Watch rechecks permission/scope, applies and records `mcp-applied` (“MCP WYKONANE”), or `mcp-failed` (“MCP BŁĄD”). Without watch most of this group executes inline; CONSULT requires watch. `set_limits` and WALL writes remain synchronous. `wall_post`, `wall_reply` and `wall_set_status` validate rights/refs/secrets and append before returning the ID/status, even with watch alive; notifications do not delay confirmation. Follow outcomes with events_since; do not resubmit a new order on a timeout. Retry confirm only with the same token, then read durable state.
+With watch alive these confirmed tools also become durable requests: consult, unblock, queue_up/rm/retry, close, cancel, send (including withdraw/confirmed enter_only), mark, hide/unhide, archive, cohort_add/remove/archive/note. Watch rechecks permission/scope, applies and records `mcp-applied` (“MCP WYKONANE”), or `mcp-failed` (“MCP BŁĄD”). Without watch most of this group executes inline; CONSULT requires watch. By default `set_limits` creates a pending owner request. Timed provider holds and WALL writes are synchronous. `wall_post`, `wall_reply` and `wall_set_status` validate rights/refs/secrets and append before returning the ID/status, even with watch alive; notifications do not delay confirmation. Follow outcomes with events_since; do not resubmit a new order on a timeout. Retry confirm only with the same token, then read durable state.
 
 `answer` has an additional menu-specific `token` bound to the normalized question and option labels, independent of scrolling; the chosen option must be visible and unchanged. Command approvals still bind the command. `send enter_only` has a separate exact-field token and `send_enter` permission; it submits only the unchanged text left by an earlier send. Neither mechanism grants automatic folder trust.
 
@@ -24,7 +24,7 @@ WALL `as` distinguishes Projects sharing a client name. Configured chat/task ide
 
 ## Bounded responses and reports
 
-`status`, `queue_list`, `capacity`, `limits`, `config_show` and `doctor` read the atomically published tick snapshot when its age is less than two watch intervals and config matches. Text reports snapshot age; JSON exposes `snapshot_age_s`. Missing/stale snapshots use a labeled bounded fallback. Snapshot doctor deliberately defers provider/version probes; use CLI doctor for those diagnostics.
+`status`, `queue_list`, `capacity`, `limits`, `config_show` and `doctor` read the atomically published tick snapshot when config matches and it is younger than 60 s (`status`, `queue_list`, `limits`; a loaded watch cycle can exceed two intervals) or two watch intervals (`config_show`, `doctor`). A provider hold or reservation set after the tick is applied to the snapshot's limits and queue. Text reports snapshot age; JSON exposes `snapshot_age_s`. Missing/stale snapshots use a labeled bounded fallback. Snapshot doctor deliberately defers provider/version probes; use CLI doctor for those diagnostics.
 
 Default `mcp.max_response_kb` is 8 KiB with an 8 s response budget. Truncated results are JSON envelopes with response_id, fragment, next_response_offset and has_more. Call `response_page` with only the response_id and response_offset=next_response_offset, concatenate fragments, and do not repeat the original write/event read. Cached continuations belong to their server session and may expire.
 
@@ -43,11 +43,11 @@ Arguments marked ? are optional. Provider fields below include enabled optional 
 | Tool | Kind | Arguments | Purpose |
 |---|---|---|---|
 | `status` | read | `as?`, `all?`, `cohort?`, `format?`, `detail?`, `offset?`, `limit?`, `capacity?` | Status of all agent tasks |
-| `events_since` | read | `as?`, `cursor?`, `limit?`, `client?`, `since?`, `cohort?`, `peek?`, `format?`, `detail?` | What changed since the last look |
-| `gc_preview` | read | `as?`, `include_cache?`, `keep_cache?`, `keep?`, `force_dirty?`, `request_id?`, `detail?`, `offset?`, `limit?`, `older_than?`, `merged?`, `cohort?` | Preview of the clean-up |
+| `events_since` | read | `as?`, `all?`, `cursor?`, `limit?`, `client?`, `since?`, `cohort?`, `peek?`, `format?`, `detail?` | What changed since the last look |
+| `gc_preview` | read | `as?`, `purge_trash?`, `include_cache?`, `keep_cache?`, `keep?`, `force_dirty?`, `request_id?`, `detail?`, `offset?`, `limit?`, `older_than?`, `merged?`, `cohort?` | Preview of the clean-up |
 | `limits` | read | `as?`, `format?`, `detail?` | Limits of simultaneous agents |
-| `set_limits` | write | `as?`, `quota?`, `overprovision?`, `claude?`, `codex?`, `queue_hold?`, `hold?`, `confirm?`, `preview_token?`, `kimi?`, `glm?` | Change the limits |
-| `reserve` | write | `as?`, `claude?`, `codex?`, `note?`, `release?`, `confirm?`, `preview_token?`, `kimi?`, `glm?` | Reserve places for agents started by hand |
+| `set_limits` | write | `as?`, `quota?`, `overprovision?`, `profile?`, `reason?`, `claude?`, `codex?`, `queue_hold?`, `hold?`, `confirm?`, `preview_token?`, `kimi?`, `glm?` | Request or change limits |
+| `reserve` | write | `as?`, `claude?`, `codex?`, `note?`, `until?`, `release?`, `confirm?`, `preview_token?`, `kimi?`, `glm?` | Reserve places for agents started by hand |
 | `version` | read | `as?` | Version of this server |
 | `peek` | read | `as?`, `task`, `lines?` | Look into a task window |
 | `list_reports` | read | `as?`, `all?` | List the reports |
@@ -58,6 +58,7 @@ Arguments marked ? are optional. Provider fields below include enabled optional 
 | `cohort_list` | read | `as?`, `all?` | The cohorts |
 | `cohort_show` | read | `as?`, `cohort`, `format?`, `detail?` | The tasks of a cohort |
 | `guide` | read | `as?`, `project?`, `lang?` | Dispatcher guide |
+| `ctx_audit` | read | `as?`, `repo?`, `task?` | Context budget of a repository or task |
 | `capacity` | read | `as?`, `format?`, `detail?`, `offset?`, `limit?` | Current capacity |
 | `usage` | read | `as?`, `cohort?`, `since?` | Token usage and plan limits |
 | `log` | read | `as?`, `cohort?`, `since?` | History of the tasks |
@@ -81,8 +82,10 @@ Arguments marked ? are optional. Provider fields below include enabled optional 
 | `spec_example` | read | `as?` | Read an example spec before writing a new order |
 | `doctor` | read | `as?`, `project?` | Diagnose the installation, permissions and disk |
 | `equivalents` | read | `as?` | Read the equivalents table for active providers. Kimi effort medium is mapped to high with a warning (low/high/max supported) |
-| `config_show` | read | `as?` | Read effective configuration with secrets masked; queue_hold (first) is usage.queue_hold per active provider |
-| `hosts` | read | `as?`, `refresh?` | Read remote host health over SSH: per host the state (reachable / unreachable / auth-failed / host-key-*), latency, GPU (nvidia-smi, null when absent), free disk in work_dir, tmux, each provider CLI (present, version, best-effort logged in/out) and repo clones (HEAD, origin). Cached ~60s by "agentctl hosts"; refresh: true probes now. A spec with "host: <name>" starts the task remotely, with a local report mirror |
+| `config_show` | read | `as?` | Read effective configuration, queue holds and chat ceilings with secrets masked |
+| `hosts` | read | `as?`, `refresh?` | Read host health, placement slots, availability and perf reservations. Prefer host: auto for routine tasks. Pin pc for GPU or Windows and local for Mac-only tools such as Keychain |
+| `hosts_pause` | write | `as?`, `host?`, `until?`, `confirm?`, `preview_token?` | Reserve a host for the owner |
+| `hosts_resume` | write | `as?`, `host?`, `confirm?`, `preview_token?` | Clear the manual host reservation |
 | `manager_status` | read | `as?` | Inspect the manager session |
 | `away_status` | read | `as?` | Inspect away mode |
 | `report` | read | `as?`, `task` | Inspect report location and candidates |
@@ -106,7 +109,7 @@ Arguments marked ? are optional. Provider fields below include enabled optional 
 | `manager_start` | write | `as?`, `project?`, `name?`, `model?`, `effort?`, `confirm?`, `preview_token?` | Start the supervising manager session |
 | `manager_stop` | write | `as?`, `confirm?`, `preview_token?` | Stop the manager session |
 | `notify_test` | write | `as?`, `phone?`, `confirm?`, `preview_token?` | Test desktop notifications; phone true explicitly sends to ntfy |
-| `gc` | write | `as?`, `request_id?`, `include_cache?`, `keep_cache?`, `keep?`, `force_dirty?`, `detail?`, `offset?`, `limit?`, `cohort?`, `older_than?`, `branches?`, `confirm?`, `preview_token?` | Reclaim disk space from finished tasks using the same protected plan as gc_preview. When watch accepts a plan request, poll gc with request_id to obtain the confirmation token |
+| `gc` | write | `as?`, `request_id?`, `purge_trash?`, `include_cache?`, `keep_cache?`, `keep?`, `force_dirty?`, `detail?`, `offset?`, `limit?`, `cohort?`, `older_than?`, `branches?`, `confirm?`, `preview_token?` | Reclaim disk space from finished tasks using the same protected plan as gc_preview. When watch accepts a plan request, poll gc with request_id to obtain the confirmation token |
 | `wall_read` | read | `as?`, `channel?`, `id?`, `since?`, `archive?`, `status?`, `kind?`, `limit?`, `before?` | Read the WALL |
 | `wall_post` | write | `as?`, `channel?`, `kind?`, `subject?`, `body?`, `refs?`, `to?`, `confirm?`, `preview_token?` | Post on the WALL |
 | `wall_reply` | write | `as?`, `reply_to?`, `body?`, `subject?`, `kind?`, `refs?`, `to?`, `confirm?`, `preview_token?` | Reply on the WALL |
@@ -125,3 +128,7 @@ Arguments marked ? are optional. Provider fields below include enabled optional 
 send_enter: additional permission for send enter_only; it does not grant ordinary send.
 
 <!-- END GENERATED TOOL INVENTORY -->
+
+`get_report` (summary, full, sections and pages), `pull_ready` and `list_reports` read report files directly from task state, without status collection or a watch snapshot. Reads are limited to 4 MiB per file; larger files return a path-specific error. Outputs keep their existing settle rule. Local publication stays immediate when it is fast; busy publication and Git reference validation are recorded for watch, without holding the report. Contended delivery acknowledgements are recorded for watch, with a content signature so a changed report remains unread. `events_since` counts ready reports from task files, including in a deadline fallback, and names each of them within the response budget. Set `mcp: {response_budget_s: 25}` on heavily loaded hosts (default 8, maximum 50).
+
+Exact-ID `close` and `cancel` previews resolve named task state directly, without status collection, snapshots or a capacity footer. Only explicit move links are followed for cancellation. Window observation is bounded to 250 ms; a timeout is shown as unknown and deferred to watch. The confirmation token comes first, including on a paged response. Confirm records the request when watch is running; watch rechecks task identity, the full move chain, queue dependencies and observed windows before applying. A changed target scope is refused. A preview deadline error names the task state path and never returns a queue snapshot. Cohort and prefix selection keep their existing behavior.

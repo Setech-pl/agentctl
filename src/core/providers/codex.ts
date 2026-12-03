@@ -64,9 +64,11 @@ export const codex: ProviderAdapter = {
     kinds: [], payloadFrom: 'argv',
     plan: planCodexEvents,
     parse: e => parseCodexEvent(e.payload),
-    session(e) { const data = isObject(e.payload) ? e.payload : {}; return typeof data['thread-id'] === 'string' && data['thread-id'] !== '' ? { id: data['thread-id'] } : undefined; },
+    session(e) { const data = isObject(e.payload) ? e.payload : {}; const id = typeof data['thread-id'] === 'string' ? data['thread-id'] : typeof data.session_id === 'string' ? data.session_id : ''; return id !== '' ? { id } : undefined; },
     acknowledgesPrompt(e) {
       const data = isObject(e.payload) ? e.payload : {};
+      // A trusted UserPromptSubmit hook (providers_config.codex.hooks) carries the prompt itself.
+      if (typeof data.hook_event_name === 'string') return data.hook_event_name === 'UserPromptSubmit' && typeof data.prompt === 'string' && sameMessage(data.prompt, e.prompt ?? '', 'codex');
       return Array.isArray(data['input-messages']) && data['input-messages'].some(text => typeof text === 'string' && sameMessage(text, e.prompt ?? '', 'codex'));
     },
 
@@ -91,10 +93,8 @@ export const codex: ProviderAdapter = {
   models: { get equivalents() { return deriveTierModels('codex'); }, label: modelLabel },
   safety: {
     ...legacySafety,
-    validate(order) {
-      if (order.effort === 'low') return 'effort "low" is refused (it silently degrades to an unreviewed quick pass); use medium, high or xhigh';
-      return undefined;
-    },
+    // MODEL-MATRIX v1.9 (owner decision 2026-11-29) runs report and gate at effort low: low is no longer refused.
+    validate: () => undefined,
   },
   isExternalSession(tokens) { const first = path.basename(tokens[0] ?? ''); return (first === 'codex' || (/^node(js)?$/.test(first) && /@openai\/codex\/\S*\.js$/.test(tokens[1] ?? ''))) && interactiveTokens(tokens); },
 };

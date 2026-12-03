@@ -56,7 +56,8 @@ describe('new: generated commands', () => {
   const repoB = scratch.sub('new/api');
   const pkgs = scratch.sub('new/backend/packages');
   for (const name of ['protocol', 'sim']) scratch.sub(`new/backend/packages/${name}`);
-  const config = makeConfig(root, 'agents:\n  claude:\n    flags: [--verbose]\n');
+  // The launch fixtures name codex models outside MODEL-MATRIX v1.9; the matrix is covered by matrix0275.test.ts.
+  const config = makeConfig(root, 'agents:\n  claude:\n    flags: [--verbose]\nproviders_config:\n  codex: {enforce_matrix: false}\n');
   const wt = (n: string): string => `${repoA}-wt${n}`;
 
   it('creates worktree, links, TASK.md, a new session, starts the agent and pastes the prompt', async () => {

@@ -8,7 +8,7 @@ import { readTaskRecord } from '../src/core/taskstore.ts';
 import { tryFileLock } from '../src/core/file-lock.ts';
 import { readMcpRequests } from '../src/core/mcp-requests.ts';
 import { saveEntry } from '../src/core/queue.ts';
-import { DiskRunner, FakeTmux, makeConfig, seedTask, useScratch, fakeWatcher } from './helpers.ts';
+import { directLimitPolicy, DiskRunner, FakeTmux, makeConfig, seedTask, useScratch, fakeWatcher } from './helpers.ts';
 const scratch = useScratch();
 it('A3: an async queue failure becomes visible on the next snapshot with its error and retry hint', async () => {
   const config = makeConfig(scratch.sub('snapshot-failure'), 'watch: {interval: 2}\n');
@@ -35,7 +35,7 @@ it('A3: an async queue failure becomes visible on the next snapshot with its err
   assert.equal(after[0].snapshot_age_s, 0);
 });
 it('A3: atomic watch snapshot serves bounded reads with stalled processes; only cheap statfs is refreshed', async () => {
-  const config = makeConfig(scratch.sub('snapshot'), 'mcp: {allow: [set_limits]}\nwatch: {interval: 2}\n');
+  const config = makeConfig(scratch.sub('snapshot'), `mcp: {allow: [set_limits]}\nlimits: {${directLimitPolicy}}\nwatch: {interval: 2}\n`);
   seedTask(config, 'SNAP', {cohort: '62'});
   const tmux = new FakeTmux(); tmux.add('snap', 'Working (esc to interrupt)');
   let stalled = false, probes = 0; const commands: string[] = [];
@@ -61,12 +61,17 @@ it('A3: atomic watch snapshot serves bounded reads with stalled processes; only 
   const lock = tryFileLock(path.join(config.stateDir, 'start.lock'))!;
   try { const result = await MCP_TOOLS.find(t => t.name === 'set_limits')!.run(deps, {claude: 3, confirm: true}); assert.ok(!result.isError, result.text); } finally { lock(); }
   stalled = false; await runner.sleep(4001);
-  const result = await MCP_TOOLS.find(t => t.name === 'status')!.run(deps, {});
-  assert.match(result.text, /snapshot unavailable\/stale/i);
+  // REL0272-STATUS-AGE: a complete snapshot past two intervals still serves status (a loaded cycle), with its age.
+  const recent = await MCP_TOOLS.find(t => t.name === 'status')!.run(deps, {});
+  assert.doesNotMatch(recent.text, /snapshot unavailable\/stale/i);
+  assert.match(recent.text, /Watch snapshot age: 4\.0 s/);
   const doctor = await MCP_TOOLS.find(t => t.name === 'doctor')!.run(deps, {});
   assert.match(doctor.text, /snapshot unavailable\/stale/i);
   assert.match(doctor.text, /per-task report\/link checks skipped/);
   assert.equal((doctor.text.match(/snapshot_note/g) ?? []).length, 1, 'one note preserves bounded diagnostics');
+  await runner.sleep(56_000);
+  const result = await MCP_TOOLS.find(t => t.name === 'status')!.run(deps, {});
+  assert.match(result.text, /snapshot unavailable\/stale/i);
 });
 it('A3: GC preview is Accepted without slow checks and read back after watch', async () => {
   const config = makeConfig(scratch.sub('gc'), 'mcp: {allow: [gc]}\n'); fakeWatcher(config);

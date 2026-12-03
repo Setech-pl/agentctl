@@ -7,15 +7,18 @@ import { provider, PROVIDER_IDS, isActive } from './providers/registry.ts';
 import { collectStatus } from './status.ts';
 import { inspectReport } from './report-state.ts';
 import { linkBaseWarnings, missingLinkTargets, projectLinks } from './links.ts';
-import { listTaskRecords, listArchivedRecords } from './taskstore.ts';
+import { listTaskRecords, listArchivedRecords, snapshotRecords } from './taskstore.ts';
 import { collectDisk, diskLine } from './disk.ts';
 import { projectGuide } from './guide.ts';
 import { developmentEnvironment, installation } from './installation.ts';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
+import { codexHookArgs, codexHookWiring } from './providers/codex-events.ts';
+import { agentHomes } from './usage-sources.ts';
 import os from 'node:os';
 import path from 'node:path';
 import { INSTALL_HINTS } from './agents.ts';
-import { configStatePath, readConfigState } from './config-store.ts';
+import { configStatePath, configStateWarning, readConfigState } from './config-store.ts';
 import { PROJECT_CONFIG_NAME, configDir, loadGlobalConfig, loadProjectConfig } from './config.ts';
 import type { GlobalConfig } from './config.ts';
 import type { Runner } from './runner.ts';
@@ -90,6 +93,34 @@ async function managerChecks(runner: Runner, config: GlobalConfig, tmuxOk: boole
 }
 
 /** Probe the machine: required tools fail the check, optional ones only warn. */
+/**
+ * ACTL-0275 A: Codex hooks (providers_config.codex.hooks). They are per-task `-c hooks.*` session flags with one stable command;
+ * Codex runs them only after the owner trusts that command (its hash), and agentctl never passes --dangerously-bypass-hook-trust.
+ * The CLI doctor asks a short-lived `codex app-server` for `hooks/list` (read-only: no thread, no turn) and reports trustStatus.
+ */
+export async function codexHookCheck(runner: Runner, config: GlobalConfig, self: string[] | undefined, cwd: string | undefined, cachedOnly: boolean): Promise<{ status: Check['status']; detail: string }> {
+  if (config.providersConfig?.codex?.hooks !== true) return { status: 'ok', detail: 'off (providers_config.codex.hooks: false); notify reports agent-turn-complete; approvals and questions come from the rollout and the screen' };
+  if (!self) return { status: 'ok', detail: 'on: SessionStart, UserPromptSubmit, PermissionRequest, Stop with one stable command; trustStatus is checked by the CLI doctor' };
+  const wiring = codexHookWiring(self);
+  const hash = `sha256:${createHash('sha256').update(wiring.command).digest('hex')}`;
+  if (cachedOnly) return { status: 'ok', detail: `on: command ${wiring.command} (${hash.slice(0, 19)}…); trustStatus is checked by the CLI doctor` };
+  const args = ['-c', 'check_for_update_on_startup=false', ...codexHookArgs(self), 'app-server'];
+  const result = await runner.exec('codex', args, { readOnly: true, timeoutMs: 8000, rpc: { method: 'hooks/list', params: { cwds: [cwd ?? os.homedir()] } }, env: { ...process.env, CODEX_HOME: agentHomes(config).codex } });
+  let statuses: string[] = [];
+  try {
+    const data = JSON.parse(result.stdout) as { data?: { hooks?: { command?: string; source?: string; trustStatus?: string }[] }[] };
+    statuses = (data.data ?? []).flatMap((entry) => entry.hooks ?? []).filter((h) => h.command === wiring.command).map((h) => String(h.trustStatus ?? 'unknown'));
+  } catch { /* no answer: reported below */ }
+  if (result.code !== 0 || statuses.length === 0) return { status: 'warn', detail: `on, trustStatus unknown (codex app-server hooks/list: ${result.code !== 0 ? result.stderr.trim() || `exit ${result.code}` : 'our command not listed'}); command ${wiring.command}` };
+  const trusted = statuses.every((s) => s === 'trusted');
+  return trusted
+    ? { status: 'ok', detail: `on, trustStatus trusted (${statuses.length} events); command ${wiring.command}` }
+    : { status: 'warn', detail: `on, trustStatus ${[...new Set(statuses)].join('/')}: Codex does not run them until you trust this command once in Codex (/hooks); agentctl never bypasses hook trust (${hash.slice(0, 19)}…). Command: ${wiring.command}` };
+}
+
+/** UPDATE0278-LINKS: checks of a project (not of agentctl itself) that `doctor --required-only` reports as warnings. */
+export const OPTIONAL_DOCTOR_CHECKS: ReadonlySet<string> = new Set(['project links', 'project config']);
+
 export async function runDoctor(
   runner: Runner,
   loadConfig: () => GlobalConfig = loadGlobalConfig,
@@ -98,7 +129,7 @@ export async function runDoctor(
   platform: string = os.platform(),
   home: string = os.homedir(),
   env: NodeJS.ProcessEnv = process.env,
-  options: { cachedOnly?: boolean; onTiming?: (name: string, ms: number) => void } = {},
+  options: { cachedOnly?: boolean; onTiming?: (name: string, ms: number) => void; self?: string[]; /** DOCTOR0278-COLLAPSE: one line per task without a report. */ verbose?: boolean } = {},
 ): Promise<Check[]> {
   cwd = cwd === undefined ? safeCwd() : cwd;
   const cachedOnly = options.cachedOnly ?? cachedRequest();
@@ -127,14 +158,21 @@ export async function runDoctor(
   let currentRecords: ReturnType<typeof listTaskRecords> = [], archivedRecords: ReturnType<typeof listArchivedRecords> = [];
   try {
     config = loadConfig();
-    currentRecords = listTaskRecords(config); archivedRecords = listArchivedRecords(config);
+    if (cachedOnly) {
+      const inventory = await snapshotRecords(config, true);
+      currentRecords = inventory.current;
+      archivedRecords = inventory.archived;
+    } else {
+      currentRecords = listTaskRecords(config);
+      archivedRecords = listArchivedRecords(config);
+    }
     const disk = await collectDisk(new Context(runner, config, () => {}), undefined, { records: [...currentRecords, ...archivedRecords] });
     add('disk', disk.level === 'critical' ? 'fail' : disk.level === 'ok' ? 'ok' : 'warn', diskLine(disk));
     add('MCP permissions', 'ok', 'Existing queue permission still permits only queue insertion; queue:* explicitly enables the queue group. close/interrupt/queue_rm now require preview then confirm.');
   } catch (e) {
     // A running watch or MCP server keeps the last good settings meanwhile: say so.
-    const state = readConfigState(path.join(configDir(env), 'config-state.json'));
-    add('config', 'fail', `${errorMessage(e).split('\n').join(' ')}${state && !state.ok ? ` – the ${state.by} keeps the previous settings (since ${state.at})` : ''}`);
+    const warning = configStateWarning(readConfigState(path.join(configDir(env), 'config-state.json')));
+    add('config', 'fail', warning ?? errorMessage(e).split('\n').join(' '));
   }
 
   section('disk/config (cached sizes)');
@@ -154,6 +192,11 @@ export async function runDoctor(
     const detection = await adapter.detect(runner, config);
     if (config && !isActive(config, id) && !detection.found) continue;
     for (const check of adapter.doctor(detection, env, config)) add(check.name, check.level, check.text);
+  }
+
+  if (config && isActive(config, 'codex')) {
+    const hooks = await codexHookCheck(runner, config, options.self, cwd ?? undefined, cachedOnly);
+    add('codex hooks', hooks.status, hooks.detail);
   }
 
   if (config) for (const warning of quotaWarnings(config)) add('quotas', 'warn', warning);
@@ -278,8 +321,8 @@ export async function runDoctor(
       }
     }
     add('config', 'ok', config.loaded ? `${config.path}` : `${config.path} not found, using defaults`);
-    const reload = readConfigState(configStatePath(config));
-    if (reload && !reload.ok) add('config reload', 'warn', `the ${reload.by} keeps the previous settings since ${reload.at}: ${reload.error ?? 'the file did not load'}`);
+    const warning = configStateWarning(readConfigState(configStatePath(config)));
+    if (warning) add('config reload', 'warn', warning);
     if (config.mirrorDir) {
       const dir = config.mirrorDir;
       try {
@@ -293,27 +336,42 @@ export async function runDoctor(
     try {
       const commands = (await runner.exec('ps', ['-axo', 'command='], { readOnly: true })).stdout.split('\n');
       const legacyTokens = new Set(commands.filter(command => /\/Cellar\/node(?:@[^/]+)?\//.test(command) && command.includes('--task')).flatMap(command => command.replaceAll(/[^a-zA-Z0-9_-]+/g, ' ').split(' ')));
-      for (const record of currentRecords.filter(record => !record.closed && !record.cancelled)) {
-        if (legacyTokens.has(record.task)) add(`task node ${record.task}`, 'warn', 'versioned Node path in active callback argv; works until Node is upgraded; regenerate task wiring when convenient');
+      const stateDir = config.stateDir;
+      const active = currentRecords.filter(record => !record.closed && !record.cancelled);
+      const checkWiring = async (record: typeof active[number]): Promise<string[]> => {
+        const warnings = legacyTokens.has(record.task) ? ['versioned Node path in active callback argv'] : [];
         for (const wiringFile of ['claude-settings.json', 'glm-settings.json']) {
-          const file = path.join(config.stateDir, record.window, wiringFile);
-          if (fs.existsSync(file)) try {
-            if (/\/Cellar\/node(?:@[^/]+)?\//.test(fs.readFileSync(file, 'utf8'))) add(`task node ${record.task}`, 'warn', `versioned Node path in ${wiringFile}; works until Node is upgraded; regenerate task wiring when convenient`);
+          const file = path.join(stateDir, record.window, wiringFile);
+          try {
+            const content = cachedOnly ? await fs.promises.readFile(file, 'utf8') : fs.readFileSync(file, 'utf8');
+            if (/\/Cellar\/node(?:@[^/]+)?\//.test(content)) warnings.push('versioned Node path in ' + wiringFile);
           } catch { /* missing/unreadable managed wiring */ }
+        }
+        return warnings;
+      };
+      for (let i = 0; i < active.length; i += 48) {
+        const batch = active.slice(i, i + 48);
+        const warnings = await Promise.all(batch.map(checkWiring));
+        for (const [index, record] of batch.entries()) for (const warning of warnings[index]!) {
+          add('task node ' + record.task, 'warn', warning + '; works until Node is upgraded; regenerate task wiring when convenient');
         }
       }
     } catch (e) { add('task wiring', 'warn', errorMessage(e)); }
     if (cachedOnly) add('task inventory', 'ok', `${currentRecords.length} current, ${archivedRecords.length} archived; per-task report/link checks skipped in cached mode; active callback wiring checked (CLI doctor runs detailed checks)`);
     else try {
       const reportRows = new Map((await collectStatus(new Context(runner, config, () => {}), { progress: false, archived: true, cachedOnly: true, shallowClosed: true, records: { current: currentRecords, archived: archivedRecords } })).map(r => [r.task, r]));
+      // DOCTOR0278-COLLAPSE: plain "no report" tasks fold into one count line (a long history printed hundreds); --verbose lists them.
+      const noReport: string[] = [];
       for (const record of [...currentRecords, ...archivedRecords]) {
         const report = inspectReport(config, record, runner.now(), !record.attemptId);
-        if (reportRows.get(record.task)?.report !== 'yes') add(`report ${record.task}`, 'warn', `${report.ready ? 'incomplete for current turn' : report.reason}: ${record.report}${record.reportSource ? ` (previous copy: ${record.reportSource})` : ''}`);
+        if (reportRows.get(record.task)?.report !== 'yes' && !options.verbose && !report.ready && report.reason === 'no report' && !record.reportSource) noReport.push(record.task);
+        else if (reportRows.get(record.task)?.report !== 'yes') add(`report ${record.task}`, 'warn', `${report.ready ? 'incomplete for current turn' : report.reason}: ${record.report}${record.reportSource ? ` (previous copy: ${record.reportSource})` : ''}`);
         else if (!record.reportConfirmed && record.reportSource && path.normalize(record.reportSource) !== path.normalize(record.report)) add(`report ${record.task}`, 'warn', `raport pochodzi z kopii ${record.reportSource} – sprawdź`);
         if (record.closed || record.cancelled) continue;
-        for (const warning of [...missingLinkTargets(record.links), ...(cachedOnly ? [] : linkBaseWarnings(record.links, record.repos))]) add(`task links ${record.task}`, 'warn', warning);
+        for (const warning of [...missingLinkTargets(record.links), ...(cachedOnly ? [] : await linkBaseWarnings(runner, record.links, record.repos))]) add(`task links ${record.task}`, 'warn', warning);
 
       }
+      if (noReport.length) add('reports', 'warn', `${noReport.length} task${noReport.length === 1 ? '' : 's'} without a report (${noReport.slice(0, 5).join(', ')}${noReport.length > 5 ? ', …' : ''}); agentctl doctor --verbose lists them`);
     } catch (e) { add('task diagnostics', 'warn', errorMessage(e)); }
     if (cachedOnly) add('link bases', 'ok', 'cached read: live git ancestry checks skipped; CLI doctor performs them');
     section('task diagnostics (cached reads)');

@@ -33,8 +33,8 @@ Per-chat ceilings and floor-first admission are configured in `quotas:`. See the
 | `setup` | list of strings | `[]` | g p s | Shell commands run after `git worktree add` and before the links; a failing command stops `new`. Every repository runs its own setup in its own worktree: `repos[].setup` in the spec, else the `setup` of that repository's `.agentctl.yaml`. The top-level spec `setup` and the global one belong to the first repository only (compatible with single-repo specs). The preview lists them per repository (`backend 1/1, client 1/1`). MCP specs can name a clone source. Shell commands come from project or global config. |
 | `setup.commands` | list of strings | inherited | g p s | Mapping form of the setup list. Set `[]` to disable commands, including an implicit `npm ci`. For specs, submit commands through the CLI. |
 | `setup.node_modules` | `clone` or `off` | `off` | g p | Reuse compatible npm installs from `<AGENTCTL_HOME>/nm-store` on the same filesystem. |
-| `close` | mapping | `{}` | g p | Optional Trash cleanup after a task closes. |
-| `close.cleanup` | list of relative paths or globs | `[]` | g p | Move matching Git-ignored worktree paths to the OS Trash. The project list overrides the global list. |
+| `close` | mapping | `{}` | g p | Optional cleanup after a task closes. |
+| `close.cleanup` | list of relative paths or globs | `[]` | g p | Remove matching Git-ignored worktree paths using `gc.delete_mode`. The project list overrides the global list. |
 | `defaults` | mapping | `{}` | g p | Values for a spec that leaves them out: `agent`, `model`, `effort`. |
 | `defaults.agent` | active `claude`, `codex` or `kimi` | none | g p | Agent when the spec has no `agent`. |
 | `defaults.model` | string | `default` | g p | Model when the spec has none. `default` passes no model flag. |
@@ -47,10 +47,18 @@ Per-chat ceilings and floor-first admission are configured in `quotas:`. See the
 |---|---|---|---|---|
 | `providers` | global | `[claude, codex]` | Active providers in order; both claude and codex are required, without duplicates. |
 | `providers_config` | mapping | `{}` | g | Per-provider launch overrides: `providers_config.glm.command` and `providers_config.glm.env` (see [GLM](#glm-zai-glm-coding-plan)). |
+| `providers_config.<p>.enforce_matrix` | boolean | `true` for codex, `false` for the others | g | Rewrite a spec whose model/effort is outside the [model matrix](#model-matrix-enforcement) cell of its class to that cell (unless the spec says `model_pin: true`). |
+| `providers_config.<p>.banned_models` | list of globs | `[]` (no model is banned since 0.27.7) | g | Model IDs that never run; a banned model is replaced by the matrix cell of its class even with `model_pin: true` (see [Banned models](#banned-models)). |
+| `providers_config.<p>.allowed_speeds` | list | `[standard]` for codex, unguarded for the others | g | Speeds a task may run at (`standard`, `fast`, `ultrafast`, `flex`). Codex starts with the Standard overrides unless the list allows fast/ultrafast; another reading makes the task needs-attention and holds Codex starts on its host (see [Speed guard](#speed-guard-codex)). |
+| `providers_config.<p>.prompt_preamble` | string | codex: the Standard-speed gate; none for the others | g | The paragraph agentctl puts before every task prompt of the provider (new, queue, auto-review, resume with the original prompt), above the `Model: …` header. Codex default: ``Run on the default Codex service tier only. If the Codex footer shows another tier, stop and report `Werdykt: BLOCKED – speed <tier>`.``; `""` switches it off; at most 2000 characters. |
+| `providers_config.codex.hooks` | boolean | `false` | g | Also wire Codex hooks (SessionStart, UserPromptSubmit, PermissionRequest, Stop) as per-task `-c hooks.*` with one stable command (`agentctl event --from-env --agent codex`; the task travels in `AGENTCTL_TASK`). Codex runs them only after you trust that command once in Codex (`/hooks`); agentctl never bypasses hook trust. `agentctl doctor` shows the `trustStatus`. `notify` stays on either way. |
+| `model_matrix` | mapping | MODEL-MATRIX v1.9 | g | Cells over the built-in dispatch matrix: `{<class>: {<provider>: {model, effort}}}` (see [Model matrix enforcement](#model-matrix-enforcement)). |
 | `providers_config.glm.command` | string | `claude-glm` | g | The executable that starts GLM tasks (one name or path, no arguments). |
 | `providers_config.glm.env` | mapping | `{CLAUDE_CODE_AUTO_MODE_SERVER: "0"}` | g | Environment of every GLM task, added to the built-in default; a key you set wins over the default. The Z.ai endpoint and token (`ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`) are refused: they come only from the wrapper. |
 | `start_failure` | mapping | `{keep_window: true}` | g | What a start that did not reach the agent's input leaves behind. |
 | `start_failure.keep_window` | boolean | `true` | g | `true`: the window of a failed start (the agent never showed its input) stays open for diagnosis, and its last screen is saved in `<state_dir>/<task>/start-failure-screen.txt` either way. `queue_retry` closes the leftover window first. `false`: the window is closed at once (the capture stays), so it cannot hold a provider slot. A window that waits for you (folder trust, first-run onboarding) is never closed. |
+| `launch` | mapping | `{grace_s: 120}` | g | Automatic recovery of an exited agent window. |
+| `launch.grace_s` | nonnegative seconds | `120` | g | Watch retries one exited process in its existing worktree when the original prompt was unconfirmed or the process exited within this window. It records the exit code, up to 20 captured lines and their log path. |
 | `cache` | path | `~/Projects/cache` | g | Directory with one folder per task, `<cache>/<task>/`: the only place the agents write to (reports). |
 | `state_dir` | path | `<config dir>/tasks` | g | agentctl's own state per task (`TASK.md`, `setup.log`, `event.json`, `notified.json`), out of the agents' reach. Closed tasks are archived next to it, in `archive/`. |
 | `tmux` | mapping | socket unset | g | Optional dedicated tmux server. |
@@ -80,6 +88,8 @@ Per-chat ceilings and floor-first admission are configured in `quotas:`. See the
 | `manager` | mapping | see below | g | The dispatcher session you talk to from the Claude app on the phone (`agentctl manager`). |
 | `usage` | mapping | see below | g | Token usage and plan limits: thresholds, queue hold, tmux status line, where the agents keep their logs. |
 | `hosts` | mapping | `{}` | g | Remote task hosts over SSH (0.23): worktree, setup, agent operations and report mirrors. No secrets are stored here. See [Hosts](en/hosts.md). |
+| `perf` | mapping | `{wait_max: 30m, max_artifact_mb: 2048}` | g | Exclusive perf wait and artifact transfer limits. |
+| `placement` | mapping | `{default: local, prefer: [local], failover_after: 10m}` | g | Host placement strategy. Chat and cohort overrides select auto or local. |
 | `hosts.<name>` | mapping | required per host | g | `<name>`: lowercase letters, digits, `_`, `-` (at most 32). Keys: `ssh` (`user@host`, required — a name or an IP, handed to ssh verbatim every call, never cached resolved), `port` (integer 1–65535, default 22), `identity_file` (local private-key path, optional), `work_dir` (remote directory for task work; disk health reports on it), `repos` (repository name → remote clone path; separate clones synced via GitHub, agentctl fetches and never pushes), `providers` (provider CLIs installed on the host: `claude`, `codex`, `kimi`, `glm`; at least one, no duplicates), `limits` (optional per-provider positive integer, an additional cap alongside the account limit), `env` (optional remote environment for host commands). Fixed security posture: one ControlMaster connection per host (socket in `~/.agentctl/ssh/`), `BatchMode` (never prompts), `StrictHostKeyChecking=yes` (a changed key fails as `host-key-changed`, never auto-accepted; a first-time key fails as `host-key-unknown` until you run the exact command `agentctl doctor` prints). |
 | `hosts.<name>.ssh` | `user@host` | required | g | The SSH target. Passed to ssh verbatim on every call: no IP is cached, so a changed address only needs this value updated once. |
 | `hosts.<name>.port` | integer | `22` | g | SSH port (the owner's WSL box: a Windows portproxy listens on 2222). |
@@ -99,6 +109,7 @@ Per-chat ceilings and floor-first admission are configured in `quotas:`. See the
 | `watch.waiting_after` | seconds | `120` | g | How long an idle task may wait before it is worth a notification. |
 | `watch.window_icons` | `true`, `false` or mapping | `true` | g | State icon in front of tmux window names. A mapping replaces single icons by state name (`{working: "▶", needs-input: "❓"}`); `false` leaves the names alone. |
 | `watch.status_line` | boolean | `true` | g | `watch --tmux` shows the task counts in the status bar of the agentctl session. |
+| `watch.native_state` | boolean | `true` | g | Settle working and idle task windows from the agents' own files (Claude session registry + transcript, Codex rollout) and reuse their last screen instead of `tmux capture-pane` on every collection; the screen is read again when the files change or disagree, a hook event arrives, a Codex turn stays silent 30 s, or the capture is a minute old (see [details](details.md#native-signals-0275)). `false`: capture every live window, as before 0.27.5. |
 
 Default icons: `working` ⚙, `background` ⏳, `waiting` ⏸, `needs-input` ?, `needs-trust` 🔒, `limited` ⛔, `report-ready` ✓, `superseded` ↪, `orphan` and `dead` ✗, `closed` ⊘.
 
@@ -162,6 +173,7 @@ The session started by `agentctl manager`: Claude Code with [Remote Control](htt
 | Key | Type | Default | Layers | Meaning |
 |---|---|---|---|---|
 | `mcp.allow` | list | `[]` | g | Write tools the chat may call: any of `send`, `new`, `interrupt`, `close`, `move`, `queue`, `queue_rm`, `cancel`, `mark`, `set_limits`, `reserve`, `resume` (full list below); `wall` allows the three WALL writes (`wall_post`, `wall_reply`, `wall_set_status`). Read again on every call. |
+| `mcp.gc_scope` | enum | `all` | g | `owner` reserves GC writes for the owner CLI. `own-cohort` limits each chat to the cohorts it exclusively owns. |
 | `mcp.allow_rm_worktree` | boolean | `false` | g | `close` and `cancel` from the chat may also remove the git worktree (never forced). |
 
 ### `wall`
@@ -192,6 +204,7 @@ wall:
 | `wall.chats` | mapping | `nc` (`nc`, `agentctl`, `shared:*`), `hems` (`hems`, `agentctl`, `shared:*`), `agentctl` (`agentctl`, `shared:*`) | g | The chats that may name themselves with `as: "chat:<name>"`. Any other name is unknown: it reads only `agentctl` and posts nothing. |
 | `wall.chats.<name>.channels` | list | `[agentctl]` | g | Channels (patterns like `shared:*`) the chat reads and may post in (posting also needs the chat among the channel's authors). `agentctl` is always readable. |
 | `wall.chats.<name>.clients` | list | `[]` | g | MCP client names (the client's initialize name) that are this chat without an explicit `as`. |
+| `wall.chats.<name>.preamble` | string | none | g | Paragraph above the `Model: …` header of every task this chat orders (owner `chat:<name>`), after the provider preamble; at most 4000 characters. |
 | `wall.subscriptions` | mapping | own channel + `agentctl` + `shared:*` | g | Per chat (or MCP client) name: the channels whose `WALL` events `events_since` returns. Limited to what the chat reads. The owner (CLI, board) sees everything. |
 | `wall.ref_roots` | list | `[~/Projects/cache]` | g | A path in `refs` must be under one of these; nothing is read from it (refs only, no attachments). |
 | `wall.archive_after_days` | positive number | `14` | g | Watch archives closed messages after this many days since their latest status; full posts/status history and IDs remain readable. |
@@ -206,6 +219,7 @@ Queued tasks live in `<config dir>/queue/` (one JSON file each, with the spec te
 |---|---|---|---|---|
 | `queue.enabled` | boolean | `true` | g | `false`: `watch` never starts a queued task (entries can still be added and listed). |
 | `queue.parallel_starts` | positive integer | `2` | g | Most queued tasks that `watch` is in the middle of starting (worktree, setup, waiting for the agent or for the folder-trust dialog) at the same time. |
+| `queue.hold_on_load` | boolean | `false` | g | When true, the queue holds above the explicit load threshold and reports the reason. |
 
 ### `cancel`
 
@@ -250,7 +264,7 @@ Queued tasks live in `<config dir>/queue/` (one JSON file each, with the spec te
 | `agents.<agent>.flags` | list of strings | `[]` | g | Extra flags appended to the agent command line. |
 | `agents.<agent>.effort_args` | list of strings | claude `['--effort', '{effort}']`, codex `['-c', 'model_reasoning_effort={effort}']` | g | Flags that carry the effort; `{effort}` is replaced. `[]` passes nothing. |
 | `agents.<agent>.ready_pattern` | regex | see below | g | The agent shows its input box. |
-| `agents.<agent>.ready_timeout` | seconds | `60` | g | How long `new` waits for `ready_pattern`. |
+| `agents.<agent>.ready_timeout` | seconds | `60` | g | How long `new` waits for `ready_pattern` (base value; `providers_config.<p>.ready_timeout_s` overrides it, and both scale with load1/cores up to 180 s). |
 | `agents.<agent>.trust_pattern` | regex | see below | g | The agent shows its folder-trust dialog. agentctl never answers it. |
 | `agents.<agent>.dialog_pattern` | regex | claude and glm: the first-run onboarding screens (see below), codex `'Update available\|Skip until next version'` | g | Another startup dialog a human must answer (the Codex "Update available" modal, Claude Code's first-run onboarding: theme picker, "Security notes … Press Enter to continue", login choice): `new` stops at it at once as needs-input (with a clear line and a notification, the window stays) instead of failing after `ready_timeout`; once you have answered it, watch carries on with folder trust, the input and the prompt. agentctl never answers it. Codex task windows also start with `-c check_for_update_on_startup=false`, so a current Codex does not show the modal at all. |
 | `agents.<agent>.trust_timeout` | seconds | `600` | g | How long `new` waits for you to answer the trust dialog. |
@@ -306,7 +320,7 @@ codex:
     - '\? for shortcuts'
     - '⚠ \d+ warnings?'
     - 'f2 to view'
-    - '^\s*[\w.-]+ (low|medium|high|xhigh|minimal|none) · '
+    - '^\s*[\w.-]+ (low|medium|high|xhigh|minimal|none)(?: [\w.+-]+){0,2} · '
     - '^\s*›\s*(Ask Codex to do anything)?\s*$'
     - 'Queued follow-up inputs|⇧.? (edit last queued message|to answer)'
   limit_patterns:
@@ -329,6 +343,9 @@ The header of a spec file, between `---` lines, followed by the prompt. Several 
 | `task` | string | required | s | Task ID: uppercase letters, digits, `-`, `_`, starting with a letter, up to 40 characters (`NC-42`). The window is the lowercase ID. |
 | `agent` | `claude` or `codex` | `defaults.agent` | s | Agent that runs the task. Required unless a `defaults.agent` is set. |
 | `class` | one of the matrix classes | none | s | Task class from [data/model-matrix.yaml](../data/model-matrix.yaml) (`report`, `simple`, `gate`, `smoke`, `feature`, `bugfix`, `review`, `merge`, `hard`, `sim`, `visual`, `visual-compare`, `design`, `creative`, `escalate`): with `agent`, the model and effort come from the matrix, before configured defaults. An explicit `model`/`effort` wins, with a preview warning when it contradicts the matrix. An unknown class is an error listing the classes; a class whose cell is `none` refuses that agent. |
+| `model_pin` | boolean | `false` | s | `true`: keep `model`/`effort` even when they are outside the model matrix of an enforcing provider (see [Model matrix enforcement](#model-matrix-enforcement)). The preview says `model_pin: … kept outside the matrix`. |
+| `effort_pin` | boolean | `false` | s | `true` (with `effort_pin_reason`): keep a Codex effort above high (`xhigh`, `max`); without it `xhigh`, `max` and `ultra` run as `high` and the preview says `rewritten: codex effort xhigh → high (no effort_pin)`. `ultra` cannot be pinned (Codex accepts up to `xhigh`). |
+| `effort_pin_reason` | string | — | s | One line (≤ 200 characters): why the task needs more than high. Required with `effort_pin: true`; the preview shows `effort_pin: codex effort xhigh kept: <reason>`. |
 | `model` | string | `defaults.model`, else `default` | s | Model name passed to the agent. `default`: no model flag. |
 | `effort` | `low` `medium` `high` `xhigh` `max` | `defaults.effort`, else `high` | s | Effort level. Codex has no `max`. |
 | `repos` | list | required | s | At least one repository. The agent starts in the worktree of the first one. |
@@ -336,6 +353,7 @@ The header of a spec file, between `---` lines, followed by the prompt. Several 
 | `repos[].worktree` | path | `<worktree_root>/<repo>-<task>` | s | Where the new worktree goes. Must differ from `path`. |
 | `repos[].setup` | list of strings | none | s | Shell commands for this repository's own worktree (see `setup`). The chat cannot send it. |
 | `repos[].base` | git ref | none | s | Start point of the worktree. |
+| `repos[].base_task` | task ID | unset | s | Use a task’s output or branch for this repository. |
 | `repos[].branch` | string | none | s | Branch to create (or reuse). Without it the worktree is detached. |
 | `links` | list | `[]` | s | Same as in the other layers; added to theirs. |
 | `setup` | list or mapping | project, else global | s | A list replaces inherited commands for the first repository. A mapping can name a dependency source. |
@@ -358,6 +376,13 @@ The header of a spec file, between `---` lines, followed by the prompt. Several 
 | `weight` | `normal` or `heavy` | `normal` | s | Heavy tasks share the queue cap across providers; starting tasks and live task windows count, including report-ready. Immediate new is outside queue admission. |
 | `priority` | `high` or `normal` | `normal` | s | Queue order: `high` tasks start before every `normal` one (first come, first served inside each class). `new` ignores it. |
 | `host` | host name | none | s | A configured host: run worktree, setup and agent remotely; report is mirrored to the local `report:` path. Unknown hosts/providers fail validation. Watch reconnects with backoff after `host-unreachable`. See [Hosts](en/hosts.md). |
+| `on_pass` | cohort or pattern | unset | s | Require a PASS from a matching integration task. |
+| `at` | HH:MM | unset | s | Next daily local-time boundary for the order. |
+| `start_after` | ISO timestamp | unset | s | Earliest eligible perf start time. |
+| `results` | relative directory | unset | s | Perf result directory to copy back to the Mac. |
+| `artifacts` | list | `[]` | s | Perf inputs from Mac build directories. |
+| `reuse_worktree` | task ID | unset | s | Use a closed task’s registered worktree and host. |
+| `base_task` | task ID | unset | s | Use the named task’s output or branch as the base. |
 
 ## Environment variables
 
@@ -376,7 +401,7 @@ In 0.15.0, installed runtime commands use `dist/bin/agentctl.js`. Status `questi
 | `guide` | mapping (global), path (project) | `{lang: en}` globally | g, p | Global guide settings; project `.agentctl.yaml` uses `guide: docs/agent-dispatch.md` (repository-relative or `~/…`) as a trusted project overlay. A missing file warns in guide and doctor, and does not fail an order. |
 | `guide.lang` | en or pl | en | g | Default language for CLI, MCP and manager shared guide. |
 | `capacity` | mapping | see below | g | Dispatcher capacity settings. |
-| `capacity.load_threshold` | positive number | 3 × logical CPUs | g | Watch emits machine-load-high and machine-load-recovered on 1-minute load crossings. Capacity JSON/text and status --detail include load (1/5/15 min) and free memory bytes. |
+| `capacity.load_threshold` | positive number | 3 × logical CPUs for alerts | g | Watch emits machine-load-high and machine-load-recovered on 1-minute load crossings. Queue admission uses the explicit threshold when `queue.hold_on_load: true` is set. Capacity JSON/text and status --detail include load (1/5/15 min) and free memory bytes. |
 | `capacity.snapshot` | boolean | true | g | Add both providers' capacity to new and queue responses. |
 | `capacity.stale_minutes` | integer 1–10080 | 30 | g | Reading age that sets stale; emits one event per reading while that provider has active task windows. |
 | `capacity.sample_limit` | integer 2–10000 | 2048 | g | Maximum combined provider samples in `usage-samples.jsonl` (under 10 MB even at maximum). Each distinct usage reading is sampled; repeated timestamps do not create samples. |
@@ -405,14 +430,17 @@ The guide ships in npm `docs/dispatcher*.md`, with no dependency on a developmen
 | `disk.critical_gb` | `20` | Critical below this space; must not exceed warn_gb. |
 | `disk.workers` | `2` | Process-wide tree-measurement worker cap shared by disk facts, capacity, previews and GC; integer 1–8. A lower reloaded cap admits no new work until existing workers drain below it. |
 | `disk.measurement_timeout_s` | `600` | Maximum execution time of a tree measurement. A timed-out worker is terminated and frees its slot; reads retain the last known value and report a measurement error. |
-| `git` | mapping | Worktree checkout and setup limits. |
+| `git` | mapping | Worktree checkout limits. |
 | `gc` | mapping | Integration cleanup settings. |
 | `gc.after_integration` | `off` or `propose` | `propose` | When watch sees local `main` or `master` advance, prepare a confirmation-bound plan of eligible worktrees and route one WALL info message to each affected chat owner. |
-| `git.timeout_s` | `600` | Positive timeout in seconds for worktree add (including checkout) and each setup command. |
+| `start_lock_stale_s` | `180` | Seconds before reclaiming a lock without an owner. A lock with an exited PID can be reclaimed immediately. |
+| `setup.timeout_s` | `900` | Total per-task budget for setup, in seconds. |
+| `gc.delete_mode` | `delete` | `trash` records and purges the exact item it moved. Use `agentctl gc --purge-trash` to preview older agentctl items. |
+| `git.timeout_s` | `600` | Positive timeout in seconds for the Git checkout stage. |
 
 `capacity` (including JSON/MCP), MCP `status`, CLI `status`, `doctor`, and the board show disk facts. Unknown readings are `null` / `n/d`. Filesystems holding the global worktree root, known projects' `.agentctl.yaml` roots, recorded worktrees, cache and state are deduplicated by device. `statfs` falls back to `df -kP`. Worktree sizes are cached for five minutes; symlinks are not followed. The watcher checks every five minutes, persists the previous level, and records `disk-warn`, `disk-critical`, `disk-ok` once per transition. These events can be selected in `notify.ntfy.events`.
 
-A critical reading warns before `new` or queue insertion. The terminal asks y/N (`--yes` acknowledges the warning); MCP shows it before confirmation. It does not impose a capacity limit or switch providers.
+The start gate holds starts below `disk.min_free_start_gb` (30 GiB by default). See [disk management](en/configuration.md#disk-management) for automatic GC, Trash purge and MCP scope.
 
 MCP write permissions accept exact tool names and explicit groups: `queue:*`, `cohort`, `manager:*`. Existing `queue` still permits only insertion. All previous names keep their permission scope. Group membership is generated in docs/mcp.md; reads remain available without allow.
 
@@ -549,7 +577,9 @@ PL: `ui.instance_name` nadpisuje automatyczną etykietę `agentctl` / `agentctl-
 | Key | Default | Meaning |
 |---|---|---|
 | `mcp.max_response_kb` | `8` | Limit of each serialized MCP tool result in KiB (1–1024). Larger results return fragments through `response_page`; continuation never repeats the operation. |
+| `mcp.response_budget_s` | `8` | MCP deadline in seconds (>0–50); default 8. Use 25 on heavily loaded hosts. Direct report reads bypass this shared deadline. |
 | `cohort` | `{done_grace_s: 300}` | Global cohort completion settings. |
+| `cohorts` | mapping | none | g | Per cohort name: `preamble` (paragraph above the `Model: …` header, after the provider and chat preambles) and `report_template` (text before the report protocol) of every task prompt in that cohort; at most 4000 characters each. The `new`/`queue` preview shows the spec's own prompt size and what these add. |
 | `cohort.done_grace_s` | `300` | Wait after the last observed membership or task-state change before announcing all reports ready. Adding work cancels the pending completion; persisted across watcher restarts. `0` restores immediate notices. |
 
 ## NC workflow (0.17.4)
@@ -726,8 +756,122 @@ Usage accounting is separate (benchmark/statistics rows show `glm`). Z.ai docume
 | Key | Default | Meaning |
 |---|---|---|
 | `disk.min_free_start_gb` | `30` | Minimum fresh free GiB before a queued start. |
+| `disk.min_free_state_gb` | `5` | Minimum fresh free GiB on each state and cache volume. |
 | `queue.max_parallel_setups` | `2` | Maximum concurrent worktree/setup phases. |
 | `notify.attention_after_min` | `15` | Minutes before one desktop/phone/WALL escalation. |
 | `providers_config.<p>.peak` | `glm: Singapore 14:00–18:00 mon-fri` | Windows {days, from, to, tz}; IANA time zone; peak: [] disables. |
 | `providers_config.<p>.peak_policy` | `hold` | hold or short_only; applies to new starts. |
+| `providers_config.<p>.ready_timeout_s` | `agents.<p>.ready_timeout` (60) | Base seconds a start waits for the agent's input prompt. It scales with load1/cores (factor 1–3) up to 180 s; a larger value is kept. One more capture is taken after the deadline, and a queued start waits a second time in the same window before it fails. |
 | `peak_ok` | `false` | Spec flag permitting a short_only peak start. |
+
+## Model matrix enforcement
+
+Since 0.27.5 the `class:` of a spec resolves through the dispatch matrix (MODEL-MATRIX v1.9 since 0.27.7, owner decision of 29.11 07:46
+adopting the OpenAI recommendations): the class table of [data/model-matrix.yaml](../data/model-matrix.yaml) with the v1.9 Codex column on
+top, and then your `model_matrix:` cells.
+
+| Codex class | v1.9 cell |
+| --- | --- |
+| report | `gpt-6-luna/low` |
+| simple, smoke | `gpt-6-luna/medium` |
+| gate | `gpt-6.2-sol/low` |
+| visual-compare | `gpt-6.1-terra/medium` |
+| feature, bugfix (`-FIX-n`), merge, creative, review | `gpt-6.2-sol/medium` |
+| hard, sim, visual, design | `gpt-6.2-sol/high` |
+| escalate | `gpt-6.2-astra/high` |
+
+Claude, Kimi and GLM keep the class table. The default equivalents table used by `move` and `--agent` stays the shipped class table.
+
+A provider with `providers_config.<p>.enforce_matrix: true` (default for codex only) runs the matrix cell when the spec's model/effort is
+outside it; `model_pin: true` keeps the order. A spec without `class:` gets one from its task name: `review_of` or `-REVIEW`/`-REV` → review,
+`-FIX`/`-HOTFIX` (`-FIX-2`) → bugfix, `MERGE-TRAIN`, `INTEGRATION` or `-MERGE` → merge, `PERF` or `-GATE` → gate, `-REPORT` → report,
+`-SMOKE` → smoke, `-SIM` → sim, `-DESIGN` → design, otherwise feature. The preview shows `class: feature (inferred from the task name)` and
+`rewritten: codex gpt-6.1-sol/high → gpt-6.2-sol/medium (matrix)`. TASK.md keeps the order as written (`requested`) and records `model_class`
+and `matrix_rewritten`; `log` shows both orders and `stats` counts `matrix_rewritten` per agent/model/effort group.
+
+```yaml
+model_matrix:            # optional: only the cells you want to change
+  feature:
+    codex: {model: gpt-6.2-sol, effort: medium}
+  hard:
+    codex: {model: gpt-6.2-sol, effort: high}
+providers_config:
+  codex: {enforce_matrix: true}    # default
+  claude: {enforce_matrix: false}  # default
+```
+
+### Effort pin
+
+Since 0.27.7 (owner decision of 29.11) a Codex order with effort `xhigh`, `max` or `ultra` runs as `high` unless the spec says
+`effort_pin: true` with a one-line `effort_pin_reason:`. This holds for the effort of a spec, a default and a `model_matrix` cell alike.
+The preview shows `rewritten: codex effort xhigh → high (no effort_pin)` or `effort_pin: codex effort xhigh kept: <reason>`. `effort_pin`
+without a reason is an error, and so is a pinned `ultra` (Codex accepts up to `xhigh`). Effort `low` is accepted (v1.9 runs report and gate
+at low). Claude, Kimi and GLM keep their efforts.
+
+```yaml
+---
+task: ACTL-PROOF
+agent: codex
+class: hard
+effort: xhigh
+effort_pin: true
+effort_pin_reason: proof search across the whole scheduler
+---
+```
+
+### Speed guard (Codex)
+
+Since 0.27.7 (owner decision of 29.11 07:46: speed must be Standard) every Codex task starts at Standard speed. Codex 0.167–0.172 has
+three speeds: Standard (the default service tier), Fast (`service_tier = "fast"`, request value `priority`; the model catalog makes it
+the default of some models, e.g. gpt-6.2-astra and gpt-6.1-terra) and Ultrafast. agentctl appends the CLI's own overrides to every Codex
+launch and resume, after `agents.codex.flags`, so a user flag cannot switch Fast back on:
+
+```sh
+codex … -c service_tier="default" -c features.fast_mode=false -c features.ultrafast_mode=false
+```
+
+(`-c features.<name>=false` is what `codex --disable <name>` does; on Codex 0.172 `codex features list` then shows `fast_mode` and
+`ultrafast_mode` as `false`.) The speed of each live Codex task is read from its footer (status line: `gpt-6.2-astra high · fast`,
+`Fast mode`, `Ultrafast`) and from its session log (`service_tier` of the last turn: `priority`/`fast` → fast, null/`default` → standard).
+A speed outside `providers_config.codex.allowed_speeds` (default `[standard]`):
+
+- makes the task `needs-attention` with the hint `speed fast, expected standard`;
+- holds every further Codex start on that host (new, resume, queue: `wstrzymane: codex speed fast w <task> na <host>, …`) until a Codex
+  task there reads Standard again; `agentctl speed` lists the holds and `agentctl speed --clear <host>` lifts one by hand.
+
+`status` shows the speed next to the model (`codex/gpt-6.2-sol/medium [standard]`), TASK.md and the history keep the last reading
+(`speed`), and `stats` gets a SPEED column (`standard 4, fast 1`). Every Codex task prompt also starts with the prompt gate
+(`providers_config.codex.prompt_preamble`): ``Run on the default Codex service tier only. If the Codex footer shows another tier, stop and report `Werdykt: BLOCKED – speed <tier>`.`` To make your interactive Codex sessions Standard too, put this in `~/.codex/config.toml` (macOS, Linux, WSL) or
+`%USERPROFILE%\.codex\config.toml` (Windows); `service_tier` belongs above the first `[table]`, and the two keys go into an existing
+`[features]` table if you have one:
+
+```toml
+service_tier = "default"
+
+[features]
+fast_mode = false
+ultrafast_mode = false
+```
+
+```yaml
+providers_config:
+  codex:
+    allowed_speeds: [standard]   # default; [standard, fast] stops forcing and flagging Fast
+```
+
+### Banned models
+
+Since 0.27.6 `providers_config.<p>.banned_models` lists model-ID globs that never run (`*` any run of characters, `?` one character,
+case-insensitive). The 0.27.6 default banned the gpt-6.2 line for Codex; the owner revoked that on 29.11 07:46, so since 0.27.7 no
+provider bans anything by default. A spec, a configured default, `resume` of an older task or a `move` translation that lands on a
+banned model runs the matrix cell of its class instead (feature when the class has no cell for the provider), even with `model_pin: true` or
+`enforce_matrix: false`. The preview shows `rewritten: codex X → Y (banned)`; TASK.md keeps the order as written (`requested`) and records
+`banned_rewritten: <glob>`, and `stats --json` counts `banned_rewritten` per group. Every launch checks the ban again and refuses a banned
+model. A `model_matrix` cell that names a banned model is a config error; `banned_models: []` (the default) bans nothing.
+
+```yaml
+providers_config:
+  codex:
+    banned_models: ["gpt-5.6-*"]   # example: never run the old gpt-5.6 line
+```
+

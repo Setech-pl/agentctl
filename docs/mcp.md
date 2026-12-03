@@ -19,11 +19,11 @@ claude.ai chats share one MCP client name: `as: "chat:<name>"` is mandatory on `
 
 Czaty claude.ai mają wspólną nazwę klienta MCP: w `events_since` i WALL trzeba podawać `as: "chat:<name>"`. Nieznany czat widzi tylko `agentctl` z ostrzeżeniem. Własne wpisy mają `(yours)`, a znane czaty zawsze widzą otwartą skrzynkę niezależnie od kursora i kohorty.
 
-For every `new` or `queue` preview and confirm, pass `as: "chat:<name>"` so the order uses the correct chat quota. `limits` and `capacity` expose provider and chat counts. With quotas enabled, `set_limits` accepts `quota: {chat: nc, claude: 4}` and `overprovision: 1.5`. Owner changes use `as: "chat:agentctl"`. Self-service is configurable per instance. See the [quota configuration](en/configuration.md#chat-quotas).
+For every `new` or `queue` preview and confirm, pass `as: "chat:<name>"` so the order uses the correct chat quota. `limits` and `capacity` expose provider and chat counts. Request changes through `set_limits` with your chat identity and a reason. By default, the owner decides in board `L` or the owner CLI. See the [quota configuration](en/configuration.md#chat-quotas).
 
 ## Read tools
 
-These always work. `status` (also capacity/cohort), `queue_list`, `capacity`, `limits`, `config_show` and non-deep `doctor` use an atomic watch snapshot younger than two ticks, with its age; an unavailable/stale snapshot uses the bounded fallback and says so. `new`/`queue` previews run cheap checks only: base, overlap, worktrees, capacity and disk are checked by watch at accept, with errors in events. `gc`/`gc_preview` can return Accepted while watch prepares the protected plan; poll `gc` with the returned `request_id` to review the plan and obtain its confirmation token. Confirm with `confirm: true` and that `preview_token`. Use `gc_preview` with the same `request_id` for a read-only view. Snapshot doctor observes config, permissions, disk and task state; provider/version probes stay with CLI doctor. WALL confirms append directly and return their id without waiting for watch.
+These always work. `status` (also capacity/cohort), `queue_list`, `capacity`, `limits`, `config_show` and non-deep `doctor` use an atomic watch snapshot, with its age, while it is younger than 60 s (`status`, `queue_list`, `limits`) or two ticks (`config_show`, `doctor`); holds and reservations set after the tick are applied to its limits and queue; an unavailable/stale snapshot uses the bounded fallback and says so. `new`/`queue` previews run cheap checks only: base, overlap, worktrees, capacity and disk are checked by watch at accept, with errors in events. `gc`/`gc_preview` can return Accepted while watch prepares the protected plan; poll `gc` with the returned `request_id` to review the plan and obtain its confirmation token. Confirm with `confirm: true` and that `preview_token`. Use `gc_preview` with the same `request_id` for a read-only view. Snapshot doctor observes config, permissions, disk and task state; provider/version probes stay with CLI doctor. WALL confirms append directly and return their id without waiting for watch.
 
 Odczyty korzystają z atomowego snapshotu watch młodszego niż dwa ticki i podają jego wiek; starszy snapshot uruchamia oznaczony odczyt z budżetem. Podglądy `new`/`queue` robią tanie kontrole, a watch sprawdza bazę, konflikty, worktree, limity i dysk po przyjęciu. GC może zwrócić Accepted: wywołaj `gc` z otrzymanym `request_id`, aby zobaczyć plan i uzyskać token. Potwierdź przez `confirm: true` i ten `preview_token`. Sam odczyt planu umożliwia `gc_preview` z tym samym `request_id`. Diagnostyka snapshotu obejmuje stan, konfigurację, uprawnienia i dysk; sprawdzanie binariów wykonuje CLI doctor. WALL zapisuje potwierdzenie od razu, bez czekania na watch.
 
@@ -73,7 +73,7 @@ mcp:
 | `cancel` | `task` or `cohort`, `reason?`, `remove_worktree?`, `confirm?` | Abandons a task, or all open tasks of a cohort: a task at work is interrupted and its window closed after `cancel.grace` seconds, a queued task leaves the queue. The task becomes cancelled; the worktree, the branch and a written report stay. A move is cancelled with its other half. The first call only describes what would be cancelled; `confirm: true` does it. `remove_worktree` needs `mcp.allow_rm_worktree`, as in `close`. The desktop notice names the reason. |
 | `mark` | `task?`, `tasks?`, `cohort?`, `result` (`ok`, `partial` or `fail`), `note?` | Records the result the user judged for a task in the history (`log`, `stats`); the last mark wins. All selections require preview and confirmation; a chat should record only what the user said. |
 | `away` | `on` | Turns away mode on or off: while it is on, agentctl sends its notifications to the user's phone (ntfy) as well; the Mac is not affected. It requires preview and confirmation and is recorded in the audit log. `status` and `events_since` say whether away is on. |
-| `set_limits` | `claude?`, `codex?` (0 removes a limit, `"off"` disables the provider), `queue_hold?`, `confirm?` | Sets the most simultaneous agents per provider in `config.yaml` (comments stay, a `.bak` copy is kept), and since 0.19.6 the queue hold `usage.queue_hold`: `queue_hold: 90` (a whole percentage 1–100 for every active provider), `"off"` (no hold), or per provider `{claude: 90, codex: "off"}` (only the named providers change). Takes effect at once, also in a running `watch` (it reloads `config.yaml` when the file changes, a hand edit included). `limits`, `capacity` and `config_show` show the hold in force, `queue_list` the held tasks. The first call only describes the change; `confirm: true` writes it. One tool rather than a new `set_queue_hold`: the hold and the limits are both admission settings of the queue in the same file, written by the same comment-preserving editor with one preview, and an installation that allowed `set_limits` needs no new `mcp.allow` entry. |
+| `set_limits` | `as?`, provider caps, `queue_hold?`, `quota?`, `overprovision?`, `profile?`, `reason?`, `hold?`, `confirm?` | Requests owner approval by default. Use a cap of `0` for unlimited or `"off"` to disable a provider. For a timed provider pause, preview `hold: {glm: "3h"}`, then confirm to apply directly. |
 | `reserve` | `claude?`, `codex?`, `note?`, `release?`, `confirm?` | Holds places of a provider for agents you start by hand (they count against the limit), or gives them back with `release: true`. The first call only describes it; `confirm: true` does it. |
 | `resume` | `tasks?`, `all?`, `confirm?` | After a restart of the Mac or of tmux: gives the window back to active tasks that have a worktree and no window and starts the agent in resume mode (Claude `--resume <session>` or `--continue`, Codex `resume <session>` or `resume --last`), same model and effort, no prompt pasted again. Tasks with a ready report are left alone unless `all: true`. The first call only lists the tasks; `confirm: true` does it. |
 | `move` | `task`, `agent?`, `confirm?` | Hands a task that hit its usage limit to the other provider. The first call only describes the move; `confirm: true` does it. |
@@ -110,7 +110,7 @@ CLI: `agentctl wall [channels] | read | post | reply | status` (the CLI is the o
 - Every write is refused unless `mcp.allow` lists it. Refused calls are recorded too.
 - **Audit log:** `~/.agentctl/mcp-audit.log` (next to the config), one JSON line per step: time, tool, task, outcome `requested`, then `done`, `error`, `denied` or `preview`. The `requested` line is written before the action, and a write that cannot be recorded is not done.
 - **Notification:** `notify.mcp_writes` selects all, summary (default, at most once per 60 seconds), or off; each done write remains in the audit and journal.
-- **Two-step tools:** `new`, `queue`, `move`, `set_limits`, `reserve` and `resume` change nothing on the first call; the chat has to show the summary and call again with `confirm: true`.
+- **Two-step tools:** `new`, `queue`, `move`, `reserve` and `resume` change nothing on the first call; the chat has to show the summary and call again with `confirm: true`. For `set_limits`, only `direct` policy changes and timed provider holds use this flow. Other calls submit owner requests.
 - The server runs as you and sees what you see. This is a trust decision about the chat, not a sandbox. Start with `allow: []`.
 
 ## Install
@@ -195,6 +195,10 @@ Both are always readable without mcp.allow. MCP new/queue responses omit capacit
 | `guide` | `guide` |  |
 | `capacity` | `capacity` |  |
 | `hosts` | `hosts` |  |
+| `hosts add` | — | Owner terminal writes the SSH endpoint to the dispatcher configuration. |
+| `hosts doctor` | — | Owner terminal diagnoses SSH and prints machine setup commands. |
+| `hosts pause` | `hosts_pause` |  |
+| `hosts resume` | `hosts_resume` |  |
 | `consult` | `consult` |  |
 | `new` | `new` |  |
 | `queue` | `queue` |  |
@@ -220,6 +224,10 @@ Both are always readable without mcp.allow. MCP new/queue responses omit capacit
 | `limits` | `limits` |  |
 | `limits show` | `limits` |  |
 | `limits set` | `set_limits` |  |
+| `limits profile` | — | Activates a profile from the owner terminal. MCP set_limits requests approval by default. |
+| `limits requests` | — | Owner limit requests are also visible on WALL. |
+| `limits approve` | — | Owner-only approval from the terminal or board. |
+| `limits reject` | — | Owner-only rejection from the terminal or board. |
 | `limits reserve` | `reserve` |  |
 | `limits release` | `limits_release` |  |
 | `events` | `events_since` |  |
@@ -237,6 +245,9 @@ Both are always readable without mcp.allow. MCP new/queue responses omit capacit
 | `dataset export` | — | Owner-only local benchmark export; CLI only, no MCP tool. |
 | `log` | `log` |  |
 | `stats` | `stats` |  |
+| `speed` | — | Owner terminal: shows the per-host Codex speed holds and lifts one after checking the host runs Standard. |
+| `ctx` | `ctx_audit` |  |
+| `ctx audit` | `ctx_audit` |  |
 | `gc` | `gc_preview`, `gc` |  |
 | `archive` | `archive` |  |
 | `pin` | `pin` |  |
@@ -246,6 +257,10 @@ Both are always readable without mcp.allow. MCP new/queue responses omit capacit
 | `pull` | `get_report`, `pull_ready` |  |
 | `close` | `close` |  |
 | `cancel` | `cancel` |  |
+| `config` | — | Local configuration compatibility commands for the owner. |
+| `config downgrade-check` | — | Owner prepares the installed configuration for a manual rollback. |
+| `upgrade-health` | — | Internal health check invoked by the stable updater after restarting watch. |
+| `canary` | — | Owner runs a local shadow replay over an explicitly named state directory. |
 | `watch` | — | Long-running terminal watcher, started and supervised locally. |
 | `board` | — | Interactive terminal UI. |
 | `report` | `report`, `report_from` |  |
@@ -264,6 +279,8 @@ Both are always readable without mcp.allow. MCP new/queue responses omit capacit
 | `usage-tap` | — | Internal agent statusLine callback; may forward a local shell command. |
 | `move` | `move` |  |
 | `peek` | `peek` |  |
+| `gate` | — | Agent-side helper for the release gate of its own task cache; a chat has no gate to wait for. |
+| `gate wait` | — | Blocks the calling agent for up to 10 minutes on the gate in its own $AGENTCTL_LIVE_CACHE; not a chat tool. |
 | `mcp` | — | MCP server transport itself; cannot start a nested server over a tool call. |
 | `mcp serve` | — | MCP server transport itself. |
 | `mcp check` | `mcp_check` |  |
@@ -278,11 +295,11 @@ CLI arguments and options are generated in [commands.md](commands.md). MCP argum
 | Tool | Kind | Arguments |
 |---|---|---|
 | `status` | read | `as?`, `all?`, `cohort?`, `format?`, `detail?`, `offset?`, `limit?`, `capacity?` |
-| `events_since` | read | `as?`, `cursor?`, `limit?`, `client?`, `since?`, `cohort?`, `peek?`, `format?`, `detail?` |
-| `gc_preview` | read | `as?`, `include_cache?`, `keep_cache?`, `keep?`, `force_dirty?`, `request_id?`, `detail?`, `offset?`, `limit?`, `older_than?`, `merged?`, `cohort?` |
+| `events_since` | read | `as?`, `all?`, `cursor?`, `limit?`, `client?`, `since?`, `cohort?`, `peek?`, `format?`, `detail?` |
+| `gc_preview` | read | `as?`, `purge_trash?`, `include_cache?`, `keep_cache?`, `keep?`, `force_dirty?`, `request_id?`, `detail?`, `offset?`, `limit?`, `older_than?`, `merged?`, `cohort?` |
 | `limits` | read | `as?`, `format?`, `detail?` |
-| `set_limits` | write | `as?`, `quota?`, `overprovision?`, `claude?`, `codex?`, `queue_hold?`, `hold?`, `confirm?`, `preview_token?` |
-| `reserve` | write | `as?`, `claude?`, `codex?`, `note?`, `release?`, `confirm?`, `preview_token?` |
+| `set_limits` | write | `as?`, `quota?`, `overprovision?`, `profile?`, `reason?`, `claude?`, `codex?`, `queue_hold?`, `hold?`, `confirm?`, `preview_token?` |
+| `reserve` | write | `as?`, `claude?`, `codex?`, `note?`, `until?`, `release?`, `confirm?`, `preview_token?` |
 | `version` | read | `as?` |
 | `peek` | read | `as?`, `task`, `lines?` |
 | `list_reports` | read | `as?`, `all?` |
@@ -293,6 +310,7 @@ CLI arguments and options are generated in [commands.md](commands.md). MCP argum
 | `cohort_list` | read | `as?`, `all?` |
 | `cohort_show` | read | `as?`, `cohort`, `format?`, `detail?` |
 | `guide` | read | `as?`, `project?`, `lang?` |
+| `ctx_audit` | read | `as?`, `repo?`, `task?` |
 | `capacity` | read | `as?`, `format?`, `detail?`, `offset?`, `limit?` |
 | `usage` | read | `as?`, `cohort?`, `since?` |
 | `log` | read | `as?`, `cohort?`, `since?` |
@@ -318,6 +336,8 @@ CLI arguments and options are generated in [commands.md](commands.md). MCP argum
 | `equivalents` | read | `as?` |
 | `config_show` | read | `as?` |
 | `hosts` | read | `as?`, `refresh?` |
+| `hosts_pause` | write | `as?`, `host?`, `until?`, `confirm?`, `preview_token?` |
+| `hosts_resume` | write | `as?`, `host?`, `confirm?`, `preview_token?` |
 | `manager_status` | read | `as?` |
 | `away_status` | read | `as?` |
 | `report` | read | `as?`, `task` |
@@ -341,7 +361,7 @@ CLI arguments and options are generated in [commands.md](commands.md). MCP argum
 | `manager_start` | write | `as?`, `project?`, `name?`, `model?`, `effort?`, `confirm?`, `preview_token?` |
 | `manager_stop` | write | `as?`, `confirm?`, `preview_token?` |
 | `notify_test` | write | `as?`, `phone?`, `confirm?`, `preview_token?` |
-| `gc` | write | `as?`, `request_id?`, `include_cache?`, `keep_cache?`, `keep?`, `force_dirty?`, `detail?`, `offset?`, `limit?`, `cohort?`, `older_than?`, `branches?`, `confirm?`, `preview_token?` |
+| `gc` | write | `as?`, `request_id?`, `purge_trash?`, `include_cache?`, `keep_cache?`, `keep?`, `force_dirty?`, `detail?`, `offset?`, `limit?`, `cohort?`, `older_than?`, `branches?`, `confirm?`, `preview_token?` |
 | `wall_read` | read | `as?`, `channel?`, `id?`, `since?`, `archive?`, `status?`, `kind?`, `limit?`, `before?` |
 | `wall_post` | write | `as?`, `channel?`, `kind?`, `subject?`, `body?`, `refs?`, `to?`, `confirm?`, `preview_token?` |
 | `wall_reply` | write | `as?`, `reply_to?`, `body?`, `subject?`, `kind?`, `refs?`, `to?`, `confirm?`, `preview_token?` |
@@ -351,6 +371,8 @@ CLI arguments and options are generated in [commands.md](commands.md). MCP argum
 - `guide`: `--project &lt;repo&gt;`, `--lang &lt;lang&gt;`, `--clip`, `--json`
 - `capacity`: `--json`, `--clip`
 - `hosts`: `--json`, `--refresh`, `--clip`
+- `hosts add`: `--ssh &lt;user@host&gt;`, `--port &lt;port&gt;`
+- `hosts pause`: `--until &lt;time&gt;`
 - `consult`: `--confirm`
 - `new`: `--dry-run`, `--json`, `--reuse`, `--agent &lt;agent&gt;`, `--no-switch`, `--no-agent`, `--no-wait-trust`, `--clip`, `-y, --yes`, `--cohort &lt;name&gt;`
 - `queue`: `--clip`, `--agent &lt;agent&gt;`, `-y, --yes`, `--json`, `--cohort &lt;name&gt;`
@@ -364,27 +386,32 @@ CLI arguments and options are generated in [commands.md](commands.md). MCP argum
 - `answer`: `--confirm &lt;token&gt;`, `--dry-run`
 - `status`: `--detail`, `--json`, `--clip`, `--tmux-line`, `--all`, `--cohort &lt;name&gt;`
 - `limits show`: `--json`
-- `limits set`: `-y, --yes`, `--dry-run`
-- `limits reserve`: `--note &lt;text&gt;`
+- `limits set`: `--until &lt;time&gt;`, `-y, --yes`, `--dry-run`
+- `limits reserve`: `--note &lt;text&gt;`, `--until &lt;time&gt;`
 - `events`: `--since &lt;time&gt;`, `--cohort &lt;name&gt;`, `--keep`, `--json`, `--clip`
 - `wall channels`: `--as &lt;who&gt;`, `--json`
 - `wall read`: `--id &lt;id&gt;`, `--since &lt;time&gt;`, `--archive`, `--status &lt;status&gt;`, `--kind &lt;kind&gt;`, `--limit &lt;n&gt;`, `--before &lt;id&gt;`, `--as &lt;who&gt;`, `--json`
 - `wall post`: `--kind &lt;kind&gt;`, `--subject &lt;text&gt;`, `--body &lt;text&gt;`, `--body-file &lt;file&gt;`, `--ref &lt;ref&gt;`, `--to &lt;who&gt;`, `--as &lt;who&gt;`
 - `wall reply`: `--body &lt;text&gt;`, `--body-file &lt;file&gt;`, `--subject &lt;text&gt;`, `--kind &lt;kind&gt;`, `--ref &lt;ref&gt;`, `--to &lt;who&gt;`, `--as &lt;who&gt;`
 - `wall status`: `--note &lt;text&gt;`, `--as &lt;who&gt;`, `--owner-confirmed`
-- `usage`: `--cohort &lt;name&gt;`, `--since &lt;age&gt;`, `--json`, `--clip`
+- `usage`: `--cohort &lt;name&gt;`, `--since &lt;age&gt;`, `--json`, `--clip`, `--fresh`
 - `resume`: `--all`, `-y, --yes`, `--dry-run`
 - `up`: `--no-attach`
 - `mark`: `--cohort &lt;name&gt;`, `--note &lt;text&gt;`, `-y, --yes`
 - `dataset export`: `--since &lt;time&gt;`, `--until &lt;time&gt;`, `--cohort &lt;name&gt;`, `--agent &lt;provider&gt;`, `--out &lt;file&gt;`, `--format &lt;format&gt;`, `--include-prompts`, `--include-reports`
 - `log`: `--since &lt;age&gt;`, `--cohort &lt;name&gt;`, `--json`, `--clip`
 - `stats`: `--since &lt;age&gt;`, `--cohort &lt;name&gt;`, `--json`, `--clip`
-- `gc`: `--preview`, `--dry-run`, `--verbose`, `--offset &lt;n&gt;`, `--limit &lt;n&gt;`, `--include-cache`, `--keep &lt;tasks...&gt;`, `--keep-cache &lt;tasks...&gt;`, `--force-dirty &lt;tasks...&gt;`, `--force-dirty-all`, `--force-links`, `--apply`, `--older-than &lt;age&gt;`, `--branches`, `--cohort &lt;name&gt;`, `-y, --yes`, `--json`
+- `speed`: `--clear &lt;host&gt;`, `--json`
+- `ctx audit`: `--repo &lt;path&gt;`, `--task &lt;task&gt;`, `--json`
+- `gc`: `--preview`, `--dry-run`, `--verbose`, `--offset &lt;n&gt;`, `--limit &lt;n&gt;`, `--purge-trash`, `--include-cache`, `--keep &lt;tasks...&gt;`, `--keep-cache &lt;tasks...&gt;`, `--force-dirty &lt;tasks...&gt;`, `--force-dirty-all`, `--force-links`, `--apply`, `--older-than &lt;age&gt;`, `--branches`, `--cohort &lt;name&gt;`, `-y, --yes`, `--json`
 - `archive`: `--older-than &lt;age&gt;`, `--dry-run`
 - `pull`: `--ready`, `--all`, `--cohort &lt;name&gt;`
 - `close`: `--pulled`, `--cohort &lt;name&gt;`, `--rm-worktree`, `-y, --yes`, `--dry-run`
 - `cancel`: `--cohort &lt;name&gt;`, `--reason &lt;text&gt;`, `--rm-worktree`, `-y, --yes`, `--dry-run`
-- `watch`: `--tmux`, `--restart`, `--no-status-line`
+- `config downgrade-check`: `--to &lt;version&gt;`
+- `upgrade-health`: `--expect &lt;version&gt;`, `--since &lt;ms&gt;`
+- `canary`: `--from &lt;home&gt;`, `--minutes &lt;minutes&gt;`
+- `watch`: `--tmux`, `--restart`, `--no-status-line`, `--supervise`
 - `board`: `--restart`, `--tmux`
 - `report`: `--from &lt;path&gt;`, `--force`, `--json`, `--dry-run`
 - `away status`: `--json`
@@ -394,13 +421,14 @@ CLI arguments and options are generated in [commands.md](commands.md). MCP argum
 - `adopt`: `--report &lt;path&gt;`, `--host &lt;host&gt;`, `--remote-report &lt;path&gt;`, `--window &lt;name&gt;`, `--worktree &lt;path&gt;`, `--agent &lt;agent&gt;`, `--model &lt;model&gt;`, `--effort &lt;effort&gt;`, `--dry-run`
 - `interrupt`: `--dry-run`
 - `attach`: `--switch-client`
-- `event`: `--task &lt;task&gt;`, `--attempt &lt;id&gt;`, `--agent &lt;agent&gt;`, `--kind &lt;kind&gt;`, `--forward-file &lt;path&gt;`, `--forward &lt;json&gt;`
+- `event`: `--task &lt;task&gt;`, `--attempt &lt;id&gt;`, `--from-env`, `--agent &lt;agent&gt;`, `--kind &lt;kind&gt;`, `--forward-file &lt;path&gt;`, `--forward &lt;json&gt;`
 - `usage-tap`: `--task &lt;task&gt;`, `--agent &lt;provider&gt;`, `--attempt &lt;id&gt;`, `--forward &lt;command&gt;`
 - `move`: `--agent &lt;agent&gt;`, `--host &lt;host&gt;`, `-y, --yes`
 - `peek`: `-n, --lines &lt;n&gt;`
+- `gate wait`: `--timeout &lt;s&gt;`, `--cache &lt;dir&gt;`
 - `mcp install`: `--desktop`, `--claude-code`, `--config &lt;file&gt;`, `--dry-run`, `-y, --yes`
 - `mcp uninstall`: `--desktop`, `--claude-code`, `--config &lt;file&gt;`, `--dry-run`, `-y, --yes`
-- `doctor`: `--timings`
+- `doctor`: `--timings`, `--verbose`, `--required-only`
 
 <!-- END GENERATED MCP PARITY -->
 
@@ -418,7 +446,7 @@ Existing entries `new`, `queue`, `send`, `close`, `cancel`, `set_limits`, `reser
 
 Every write request is recorded in `mcp-audit.log`; successful executions also write `mcp-write` to the journal and notify the desktop. Permission revocation takes effect on the next call. `pull_ready` and `events_since` retain their documented read-tool exception for report-read markers and per-client cursors; they never start or remove work.
 
-`queue_list` includes the complete failed reason and a `queue_retry` hint. Read that reason first. Retry validates remaining directories against Git worktree registrations; an unregistered partial directory is refused. `gc_preview` uses `merged` for its legacy branch option; `gc` uses `branches` (default false). Both call the CLI's `planGc`; confirmation executes that validated plan through `applyGc`. The tool never merges or pushes. Dirty/unpushed worktrees stay unless the owner explicitly lists tasks in force_dirty. Foreign work, protected/current branches and unmerged branches are skipped. Cache stays unless include_cache: true; keep_cache tasks and report-referenced artifacts stay even then. Previews list cache paths/sizes and per-repo dirty counts. A changed plan requires a new preview.
+`queue_list` includes the complete failed reason and a `queue_retry` hint. Read that reason first. Retry validates remaining directories against Git worktree registrations; an unregistered partial directory is refused. `gc_preview` uses `merged` for its legacy branch option; `gc` uses `branches` (default false). Both call the CLI's `planGc`; confirmation executes that validated plan through `applyGc`. The tool never merges or pushes. Git protects uncommitted files. To include clean worktrees with unpushed commits, list their tasks in force_dirty. Foreign work, protected/current branches and unmerged branches are skipped. Cache stays unless include_cache: true; keep_cache tasks and report-referenced artifacts stay even then. Previews list cache paths/sizes and per-repo dirty counts. A changed plan requires a new preview.
 
 `status` returns a text summary followed by JSON `{disk, tasks}`. `capacity.disk` contains device-deduplicated filesystem readings and the cached size of recorded worktrees. `config_show` masks environment values and ntfy token, topic and credential-bearing URL parts. `report_from` accepts only a regular source inside task worktrees or config.cache; symlink components and outside paths are refused even with force. `force` only permits replacing the canonical report. new/queue enforce the same area for report paths during preview, and report reads recheck the path and opened file. `adopt` accepts explicit metadata paths. `notify_test` is local by default; `phone: true` explicitly sends a phone test.
 

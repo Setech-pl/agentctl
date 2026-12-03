@@ -359,3 +359,7 @@ describe('board hosts', () => {
     assert.deepEqual(kept.hosts, snap.hosts);
   });
 });
+it('HOSTCLI0278-VERSION: the CLI version probe never reports a tag line as the version', () => {
+  const parsed = parseHealthOutput('pc', '==cli== claude claude\n2.1.332 (Claude Code)\n==auth== claude\nin\n==cli== codex codex\n/usr/bin/codex\ncodex-cli 0.172.0\n==auth== codex\nout\n', 5, '2026-12-01T00:00:00Z');
+  assert.deepEqual(parsed.clis!.map(c => [c.id, c.present, c.version, c.loggedIn]), [['claude', true, '2.1.332 (Claude Code)', 'in'], ['codex', true, 'codex-cli 0.172.0', 'out']]);
+});

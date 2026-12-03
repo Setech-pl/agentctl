@@ -1,12 +1,15 @@
+import { addHost, doctorHost, hostPlacementStats } from './core/host-commands.ts';
+import { setHostPause } from './core/host-availability.ts';
+import { linkBaseWarnings } from './core/links.ts';
 import { peakLines } from './core/peak.ts';
-import { providerHoldLines } from './core/provider-hold.ts';
+import { holdUntil, providerHoldLines } from './core/provider-hold.ts';
 import { pulledCohortTasks, checkPulledClose } from './core/pulled.ts';
 import { acceptConsult, planConsult } from './core/consult.ts';
 import { dryCloseTimingPreview, dryQueueTimingPreview, measureReadTimings, renderReadTimings } from './core/doctor-timings.ts';
 import { queueViews } from './core/queue.ts';
 import { attachHint, tmuxCommand } from './core/tmux-socket.ts';
 import { collectMachine, machineLine } from './core/machine.ts';
-import { probeHosts, renderHostsHealth } from './core/host-health.ts';
+import { probeHosts, probeLocalHost, renderHostsHealth } from './core/host-health.ts';
 import { readHostsCache, writeHostsCache } from './core/hosts.ts';
 import { exportDataset, validateDatasetOptions } from './core/dataset.ts';
 import type { DatasetOptions } from './core/dataset.ts';
@@ -32,7 +35,7 @@ import { applyCohortArchive, planCohortArchive } from './core/cohort.ts';
 import { cohortEntries, cohortRows, findCohort, listCohorts, openCohortTasks, renderCohortList, setCohortOf, setNote, summarizeCohorts } from './core/cohort.ts';
 import { closeTasks, planClose, resolveCloseTasks } from './core/close.ts';
 import { confirmAction, readClipboard, specFromClipboard, writeClipboard } from './core/clipboard.ts';
-import { runDoctor } from './core/doctor.ts';
+import { runDoctor, OPTIONAL_DOCTOR_CHECKS } from './core/doctor.ts';
 import { renderChecks, renderStatusHints, renderStatusTable } from './render.ts';
 import { adoptTask } from './core/adopt.ts';
 import { attachTask, showWindow, switchAttachedClient } from './core/attach.ts';
@@ -50,9 +53,9 @@ import { CLAUDE_KINDS, parseJson } from './core/events.ts';
 import type { ClaudeKind, SelfArgv } from './core/events.ts';
 import { moveTask } from './core/move.ts';
 import { peekTask, PEEK_LINES } from './core/peek.ts';
-import { listTargets, matchTask } from './core/resolve.ts';
+import { listTargets, matchKnownTask, matchTask } from './core/resolve.ts';
 import type { TaskTarget } from './core/resolve.ts';
-import { migrateLegacyState } from './core/taskstore.ts';
+import { migrateLegacyState, readTaskRecord } from './core/taskstore.ts';
 import { newTasks } from './core/new.ts';
 import { blockEntryReview, blockEntryVolume, commitQueueAdd, describeQueue, isPaused, moveToFront, planQueueAdd, readQueue, queueStatusLines, registerDirectStart, removeFromQueue, renderQueueList, retryEntry, setPaused, unblockEntry, waiting } from './core/queue.ts';
 import { ReviewBlocked } from './core/review-freshness.ts';
@@ -67,7 +70,8 @@ import type { FetchLike } from './core/phone.ts';
 import { awayReport, phoneActive, renderAway, setAway } from './core/away.ts';
 import { channelSummaries, cliWallIdentity, findMessage, postMessage, readOwnerState, readThread, readWall, renderRead, renderThread, setStatus, taskShell, WALL_KINDS, WALL_STATUSES } from './core/wall.ts';
 import type { WallIdentity, WallKind, WallStatus } from './core/wall.ts';
-import { applySetLimits, collectLimits, parseAssignments, parseCounts, parseHoldArgs, planSetLimits, releasePlaces, renderLimits, reservePlaces } from './core/limits.ts';
+import { applySetLimits, collectLimits, parseAssignments, parseCounts, parseHoldArgs, planSetLimits, releasePlaces, renderLimits, reservePlaces, reservationLines } from './core/limits.ts';
+import { decideLimitRequest, pendingLimitRequests } from './core/limit-requests.ts';
 import { collectOverlaps, renderOverlaps, touchWarnings } from './core/collisions.ts';
 import type { NewOptions, NewResult } from './core/new.ts';
 import { pullReady, pullTask } from './core/pull.ts';
@@ -77,10 +81,12 @@ import { resolveRunningTask } from './core/resolve.ts';
 import { answerMenu } from './core/answer.ts';
 import { promptQueueView, withdrawPrompt } from './core/prompt-queue.ts';
 import { collectStatus, reportStatus, shownRows, statusMarkdown } from './core/status.ts';
+import { accountTasks, taskNames } from './core/task-accounting.ts';
 import { summarizeSpecs } from './core/summary.ts';
 import { DesktopNotifier, NOTIFIER_MEMORY_MS, notifierOptionsFor } from './core/notify.ts';
 import type { Notifier, NotifyResult } from './core/notify.ts';
-import { ensureWatchWindow, runWatch, WATCH_WINDOW } from './core/watch.ts';
+import { ensureWatchWindow, runWatch, WatchRestart, WATCH_RESTART_CODE, WATCH_WINDOW } from './core/watch.ts';
+import { runWatchWorker, superviseWatch, watchWorkerHeartbeat } from './core/watch-supervisor.ts';
 import { applyStatusLine, statusTmuxLine } from './core/statusline.ts';
 import { MANAGER_STATE_TEXT, MANAGER_WINDOW, managerAddress, managerAdvice, startManager, stopManager } from './core/manager.ts';
 import { BOARD_WINDOW, ensureWindow } from './core/windows.ts';
@@ -88,10 +94,15 @@ import { interruptTask } from './core/interrupt.ts';
 import { handleTap } from './core/usage-tap.ts';
 import { computeStats, logMarkdown, markTask, parseResult, RESULTS, renderLog, renderStats, selectHistory, statsMarkdown } from './core/history.ts';
 import type { Result } from './core/history.ts';
+import { clearSpeedHold, readSpeedHolds } from './core/speed.ts';
+import { ctxAuditTargets, renderCtxAudit } from './core/ctx-audit.ts';
+import { contextBudgetLines } from './core/prompt-extras.ts';
+import { metricsLine, taskMetrics } from './core/task-metrics.ts';
 import { usageSummaryLines } from './core/usage-limits.ts';
+import { usageFromSnapshot, snapshotUsageNote } from './core/usage-snapshot.ts';
 import { collectUsage, renderUsage, usageMarkdown } from './core/usage-report.ts';
 import { configDir, EFFORTS, loadGlobalConfig } from './core/config.ts';
-import { ConfigStore, configStatePath, noteConfigState, readConfigState } from './core/config-store.ts';
+import { ConfigStore, configStatePath, configStateWarning, noteConfigState, readConfigState } from './core/config-store.ts';
 import { applyExamples } from './examples.ts';
 import type { Effort, GlobalConfig } from './core/config.ts';
 import { Context } from './core/context.ts';
@@ -100,6 +111,7 @@ import { RealRunner, RecordingRunner } from './core/runner.ts';
 import type { Runner } from './core/runner.ts';
 import { resolveSendSpec, resolveSpec, splitSpecs } from './core/spec.ts';
 import type { RawSpec } from './core/spec.ts';
+import { GATE_WAIT_MAX_S, renderGateWait, waitForGates } from './core/gate-wait.ts';
 import { AgentctlError, cohortKey, cohortNameProblem, errorMessage, formatLocalTime, resolvePath, safeCwd, shellQuote, windowName } from './core/util.ts';
 
 export interface CliDeps {
@@ -154,7 +166,7 @@ export function defaultDeps(): CliDeps {
     loadConfig: () => loadGlobalConfig(),
     confirm: process.stdin.isTTY ? askOnTerminal : undefined,
     readClipboard: () => readClipboard(new RealRunner()),
-    watchCommand: () => selfCommand('watch'),
+    watchCommand: () => selfCommand('watch --supervise'),
     statusLineCommand: () => selfCommand('status --tmux-line'),
     boardCommand: () => selfCommand('board'),
     selfArgv,
@@ -289,15 +301,21 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
     }
   };
 
+  const configWarnings = new Set<string>();
   const contextFor = (dryRun: boolean, { migrate = true, silent = false } = {}): Context => {
     let config: GlobalConfig;
     try {
       config = deps.loadConfig();
     } catch (e) {
       // A running watch or MCP server keeps working with the last good settings: say so, so that the broken file is not mistaken for an outage.
-      const state = readConfigState(path.join(configDir(), 'config-state.json'));
-      if (e instanceof AgentctlError && state && !state.ok) throw new AgentctlError(e.message, `${e.hint ? `${e.hint} ` : ''}The ${state.by} keeps the previous settings meanwhile (since ${state.at}).`);
+      const warning = configStateWarning(readConfigState(path.join(configDir(), 'config-state.json')));
+      if (warning) throw new AgentctlError(warning, e instanceof AgentctlError ? e.hint : undefined);
       throw e;
+    }
+    for (const warning of config.warnings ?? []) {
+      if (configWarnings.has(warning)) continue;
+      configWarnings.add(warning);
+      deps.stderr(`warning: ${warning}\n`);
     }
     // TASK.md and setup.log used to live in the cache folder, where agents could delete them: move them to state_dir.
     const output = silent ? () => {} : line;
@@ -310,7 +328,7 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
 
   /** A task ID from what the user typed: any task agentctl knows (a unique prefix is enough). */
   const resolveAnyTask = async (ctx: Context, input: string): Promise<string> => {
-    const match = matchTask(input, await listTargets(ctx));
+    const match = matchKnownTask(ctx.config, input, await listTargets(ctx));
     if (match.kind === 'one') return match.target.task;
     throw new AgentctlError(match.kind === 'many' ? `"${input}" fits more than one task: ${match.matches.map((m) => m.task).join(', ')}` : `no task "${input}"`, 'See "agentctl status".');
   };
@@ -338,9 +356,11 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
       if (open.length === 0) throw new AgentctlError(`cohort ${meta.name} has no open tasks`, 'See "agentctl cohort show ' + meta.name + '".');
       return open;
     }
-    const outside = typed.filter((t) => !open.some((o) => o.toLowerCase() === t.toLowerCase() || o.toLowerCase().startsWith(t.toLowerCase())));
+    const targets = open.map(task => ({ task, window: task.toLowerCase(), alive: false }));
+    const selected = typed.map(t => matchKnownTask(ctx.config, t, targets));
+    const outside = typed.filter((_, i) => selected[i]?.kind !== 'one');
     if (outside.length > 0) throw new AgentctlError(`not an open task of cohort ${meta.name}: ${outside.join(', ')}`, `Its open tasks: ${open.join(', ') || 'none'}.`);
-    return typed;
+    return selected.flatMap(m => m.kind === 'one' ? [m.target.task] : []);
   };
 
   /** Window "watch" exists in the agentctl session: something is there to start the queued tasks. */
@@ -441,22 +461,23 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
       deps.stdout(text);
     }));
 
-  program.command('hosts').description('Remote hosts over SSH (config section "hosts"): reachability, latency, GPU, disk in work_dir, tmux, provider CLIs (+ version, best-effort logged-in) and repo clones. Probes in parallel with a per-host timeout and caches the result for the board; a spec with "host: <name>" starts its worktree, setup and agent there.')
+  const hostsCommand = program.command('hosts').description('Remote hosts over SSH (config section "hosts"): reachability, latency, GPU, disk in work_dir, tmux, provider CLIs (+ version, best-effort logged-in) and repo clones. Probes in parallel with a per-host timeout and caches the result for the board; a spec with "host: <name>" starts its worktree, setup and agent there.')
     .option('--json', 'machine-readable health records')
     .option('--refresh', 'probe every host now, even when the cache is fresh')
     .option('--clip', 'copy the summary to the clipboard')
     .action(guarded(async (opts: { json?: boolean; refresh?: boolean; clip?: boolean }) => {
       if (opts.clip && opts.json) throw new AgentctlError('--json and --clip exclude each other');
       const ctx = contextFor(false, { migrate: false });
-      if (Object.keys(ctx.config.hosts).length === 0) {
+      if (Object.keys(ctx.config.hosts).length === 0 && !ctx.config.localHost) {
         if (opts.json) return line(JSON.stringify({ hosts: [] }, null, 2));
         return line(`No hosts configured: add a hosts: section to ${ctx.config.path} (the README "Hosts" section shows the setup).`);
       }
       const fresh = opts.refresh ? undefined : readHostsCache(deps.env ?? process.env, Date.now(), 60_000);
-      const health = fresh?.hosts ?? await probeHosts(ctx.runner, ctx.config.hosts, ctx.config, { env: deps.env ?? process.env });
+      const health = fresh?.hosts ?? (await Promise.all([probeLocalHost(ctx.runner, ctx.config), probeHosts(ctx.runner, ctx.config.hosts, ctx.config, { env: deps.env ?? process.env })])).flat();
       if (!fresh) await writeHostsCache(ctx.runner, health, deps.env ?? process.env);
-      if (opts.json) return line(JSON.stringify({ cached: Boolean(fresh), hosts: health }, null, 2));
-      const text = renderHostsHealth(health).join('\n') + '\n';
+      const placement = await hostPlacementStats(ctx, health);
+      if (opts.json) return line(JSON.stringify({ cached: Boolean(fresh), hosts: health, placement }, null, 2));
+      const text = [...renderHostsHealth(health), ...placement.map(h => `[${h.name}] ${h.availability} · active ${h.running}/${h.max_total ?? '∞'}${h.perf ? ` · perf ${h.perf}` : ''}`)].join('\n') + '\n';
       if (opts.clip) {
         const copy = await writeClipboard(ctx.runner, text);
         if (copy.ok) return line(`Copied hosts to the clipboard (${copy.tool}).`);
@@ -464,6 +485,18 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
       }
       deps.stdout(text);
     }));
+
+  hostsCommand.command('add').description('Register a remote worker in config.yaml').argument('<host>', 'name for the worker').requiredOption('--ssh <user@host>', 'SSH user and host').option('--port <port>', 'SSH port', '22')
+    .action(guarded(async (host: string, opts: {ssh: string; port: string}) => line(await addHost(contextFor(false, { migrate: false }), host, opts.ssh, Number(opts.port)))));
+  hostsCommand.command('doctor').description('Check tools, disks and logins on a worker and print setup commands').argument('<host>', 'name of the worker')
+    .action(guarded(async (host: string) => line((await doctorHost(contextFor(false, { migrate: false }), host)).join('\n'))));
+  for (const action of ['pause', 'resume'] as const) {
+    const command = hostsCommand.command(action)
+      .description(action === 'pause' ? 'Reserve a host for the owner' : 'Clear a manual owner reservation')
+      .argument('<host>', 'configured host or local');
+    if (action === 'pause') command.option('--until <time>', 'HH:MM, ISO date or duration (e.g. 3h)');
+    command.action(guarded(async (host: string, opts: {until?: string}) => line(await setHostPause(contextFor(false, { migrate: false }), host, action === 'pause', opts.until))));
+  }
 
   program
     .command('consult')
@@ -495,19 +528,25 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
     .action(
       guarded(async (file: string | undefined, opts: { clip?: boolean; yes?: boolean; dryRun?: boolean; reuse?: boolean; agent?: AgentName | false; switch?: boolean; waitTrust?: boolean; cohort?: string; json?: boolean }) => {
         const ctx = contextFor(Boolean(opts.dryRun), { silent: Boolean(opts.json) });
-        if (!opts.dryRun && !(await confirmDiskStart(ctx, Boolean(opts.yes)))) return;
         const source = opts.clip ? 'clipboard' : (file ?? 'stdin');
         const raws = splitSpecs(await readSpecSource(file, opts.clip), source);
         applyCohortFlag(raws, opts.cohort);
         const specs = raws.map((raw) => resolveSpec(raw, { config: ctx.config }));
+        if (!opts.dryRun && specs.some(spec => !spec.host && !spec.placement) && !(await confirmDiskStart(ctx, Boolean(opts.yes)))) return;
+        for (const spec of specs) if (!spec.host) {
+          const baseWarnings = await linkBaseWarnings(ctx.runner, spec.links, spec.repos);
+          if (opts.clip) spec.linkWarnings = [...(spec.linkWarnings ?? []), ...baseWarnings];
+          else if (!opts.json) for (const warning of baseWarnings) line(`WARNING ${spec.task}: ${warning}`);
+        }
         // The state of the plan of each provider the tasks run on, and the hint when the other one has room (it only says so: nothing is switched).
         const pathWarnings = specs.flatMap(spec => reportPathWarnings(ctx.config, spec).map(warning => `WARNING ${spec.task}: ${warning}`));
         const classWarnings = specs.flatMap(spec => (spec.warnings ?? []).map(warning => `WARNING ${spec.task}: ${warning}`));
         if (!opts.json) for (const warning of [...pathWarnings, ...classWarnings]) line(warning);
         const planLines = opts.dryRun || opts.agent === false ? [] : usageSummaryLines(ctx.config, specs.map((s) => (opts.agent && !s.pin ? { ...s, agent: opts.agent } : s)), ctx.runner.now());
-        if (opts.clip && !(await confirmAction(ctx, summarizeSpecs(specs, planLines), 'Start?', Boolean(opts.yes) || Boolean(opts.dryRun)))) return;
+        if (opts.clip && !(await confirmAction(ctx, summarizeSpecs(specs, planLines, ctx.config), 'Start?', Boolean(opts.yes) || Boolean(opts.dryRun)))) return;
         // Without the summary of --clip: only what there is to say (a plan that is n/d is not worth a line before every start).
         if (!opts.clip && !opts.json) for (const l of planLines.filter((x) => !/ n\/d/.test(x))) line(l);
+        if (!opts.clip && !opts.json) for (const spec of specs) for (const l of contextBudgetLines(spec)) line(`${spec.task}:${l.trimEnd().replace(/^ +/, ' ')}`);
         // `touches`: an active task already changes files the new one says it will touch. Printed always; asked y/N with a terminal.
         if (!opts.dryRun && opts.agent !== false) {
           const warnings = await touchWarnings(ctx, specs);
@@ -527,7 +566,15 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
         let results: NewResult[] = [];
         const deferred: string[] = [];
         try {
-          results = await newTasks(ctx, specs, options);
+          const dispatched = opts.dryRun ? [] : specs.filter(s => s.placement || s.perf);
+          if (dispatched.length) {
+            const plan = await planQueueAdd(ctx, dispatched.map(spec => raws[spec.index - 1]!), { agent: options.agent });
+            const added = await commitQueueAdd(ctx, plan.items, { agent: options.agent, reuse: options.reuse, noAgent: options.noAgent });
+            deferred.push(...added.map(e => e.task));
+            if (!opts.json) for (const task of added) line(`${task.task}: queued for watch placement`);
+          }
+          const immediate = specs.filter(spec => !dispatched.includes(spec));
+          if (immediate.length) results = await newTasks(ctx, immediate, options);
         } catch (error) {
           if (error instanceof ReviewBlocked) {
             const spec = specs.find(candidate => candidate.task === error.task);
@@ -876,7 +923,7 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
         const disk = await collectDisk(ctx);
         if (opts.json) return line(JSON.stringify(rows, null, 2));
         for (const m of listCohorts(ctx.config).filter(m => m.note?.startsWith('CONSULT ') && (cohort === undefined || m.name === cohort))) line(`${m.name}: ${m.note}`);
-        for (const hold of [...providerHoldLines(ctx.config, ctx.runner.now()), ...peakLines(ctx.config, ctx.runner.now())]) line(hold);
+        for (const hold of [...providerHoldLines(ctx.config, ctx.runner.now()), ...reservationLines(ctx.config, ctx.runner.now()), ...peakLines(ctx.config, ctx.runner.now())]) line(hold);
         if (opts.detail) line(machineLine(collectMachine(ctx.config)));
         line(diskLine(disk));
         if (rows.length === 0) {
@@ -885,6 +932,10 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
           return;
         }
         for (const l of renderStatusTable(rows)) line(l);
+        // METRICS0278: per-task context metrics from the session files of the visible local tasks.
+        if (opts.detail) for (const r of rows) { const rec = readTaskRecord(ctx.config, r.windowName); const m = rec ? taskMetrics(ctx.config, rec, ctx.runner.now()) : undefined; if (m?.turns) line(`${r.task}: ${metricsLine(m)}`); }
+        const counts = accountTasks(rows);
+        line(`${counts.active.length} aktywne${taskNames(counts.active.map(r => r.task))} · ${counts.working.length} pracuje${taskNames(counts.working.map(r => r.task))} · ${counts.reports.length} do pobrania${taskNames(counts.reports.map(r => r.task))}`);
         for (const l of renderStatusHints(rows)) line(`hint: ${l}`);
         for (const l of await queueStatusLines(ctx, cohort)) line(l);
         if (hiddenCount > 0) line(`${hiddenCount} hidden task${hiddenCount === 1 ? '' : 's'} not shown: agentctl status --all`);
@@ -902,7 +953,8 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
     .action(
       guarded(async (opts: { json?: boolean }) => {
         const ctx = contextFor(false, { migrate: false });
-        const report = collectLimits(ctx.config, await liveWindows(ctx));
+        const rows = await collectStatus(ctx, {progress: false, cachedOnly: true, shallowClosed: true});
+        const report = collectLimits(ctx.config, await liveWindows(ctx, rows), ctx.runner.now(), true, rows);
         if (opts.json) return line(JSON.stringify(report, null, 2));
         for (const l of renderLimits(report)) line(l);
       }),
@@ -911,12 +963,14 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
   limits
     .command('set')
     .description('Change the limits in config.yaml (comments and the order of the keys stay; the old file is kept as config.yaml.bak). A running watch and the MCP server pick it up at once; waiting tasks of the queue start at the next tick.')
-    .argument('<limits...>', 'claude=3 codex=5; off disables a provider (codex=off: no windows of it start), 0 or none removes a limit (codex=0); queue_hold=90 | queue_hold=off | queue_hold.codex=85 sets usage.queue_hold; hold.glm=21:50 | hold.glm=3h | hold.glm=off sets a timed provider hold; quota.nc.claude=4 sets a chat share; overprovision=1.5 sets the share budget multiplier')
+    .argument('<limits...>', 'claude=3 codex=5; off disables a provider, 0 removes its limit; queue_hold.codex=85 sets a queue hold; hold.glm=3h sets a timed provider pause; quota.nc.share=40 sets a percent, quota.nc.claude=4 an absolute override')
+    .option('--until <time>', 'temporarily override the named provider limits until local HH:MM, ISO timestamp, or duration (3h)')
     .option('-y, --yes', 'do not ask')
     .option('--dry-run', 'print what would be written, change nothing')
     .action(
-      guarded(async (assignments: string[], opts: { yes?: boolean; dryRun?: boolean }) => {
+      guarded(async (assignments: string[], opts: { yes?: boolean; dryRun?: boolean; until?: string }) => {
         const ctx = contextFor(Boolean(opts.dryRun), { migrate: false });
+        ctx.setConfig(loadGlobalConfig(path.dirname(ctx.config.path), ctx.runner.now()));
         const ids = activeProviders(ctx.config);
         const timed: Record<string, string> = {};
         const remaining = assignments.filter(a => { const m = /^hold\.([a-z]+)=(.+)$/.exec(a); if (!m) return true; timed[m[1]!] = m[2]!; return false; });
@@ -927,7 +981,7 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
             overprovision = Number(arg.slice('overprovision='.length));
             return false;
           }
-          const match = /^quota\.([a-z0-9_:-]+)\.([a-z]+)=(\d+)$/.exec(arg);
+          const match = /^quota\.([a-z0-9_:-]+)\.([a-z]+)=(\d+(?:\.\d+)?)$/.exec(arg);
           if (!match) return true;
           const [, chat, provider, share] = match;
           if (quota && chat !== quota.chat) throw new AgentctlError('Specify one chat per limits set command');
@@ -936,24 +990,62 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
           return false;
         });
         const quotaEdit = quota || overprovision !== undefined ? {quota, overprovision} : undefined;
-        if ((ctx.config.quotas || quotaEdit) && taskShell(ctx.config, process.env, process.cwd())) throw new AgentctlError('Quota and limit changes require the owner CLI');
         const { hold, rest } = parseHoldArgs(providerArgs, ids);
-        const plan = planSetLimits(ctx.config, rest.length > 0 || (hold === undefined && !Object.keys(timed).length && !quotaEdit) ? parseAssignments(rest, ids) : {}, hold, Object.keys(timed).length ? timed : undefined, ctx.runner.now(), quotaEdit);
+        if ((rest.length || hold !== undefined || quotaEdit || opts.until) && taskShell(ctx.config, process.env, process.cwd())) throw new AgentctlError('Quota and limit changes require the owner CLI');
+        const plan = planSetLimits(ctx.config, rest.length > 0 || (hold === undefined && !Object.keys(timed).length && !quotaEdit) ? parseAssignments(rest, ids) : {}, hold, Object.keys(timed).length ? timed : undefined, ctx.runner.now(), quotaEdit, { until: opts.until });
         if (!(await confirmAction(ctx, plan.summary, 'Write it?', Boolean(opts.yes) || Boolean(opts.dryRun)))) return;
-        await applySetLimits(ctx, plan);
+        await applySetLimits(ctx, plan, 'CLI właściciela');
         if (!opts.dryRun) line('Done. The limits are in force now.');
       }),
     );
+
+  limits
+    .command('profile')
+    .description('List limits profiles or activate one as the owner. A scheduled switch ends a manual selection.')
+    .argument('[name]', 'profile defined in limits.profiles')
+    .action(guarded(async (name?: string) => {
+      const ctx = contextFor(false, { migrate: false });
+      ctx.setConfig(loadGlobalConfig(path.dirname(ctx.config.path), ctx.runner.now()));
+      if (!name) {
+        const { profile, nextSwitch } = ctx.config.limitRuntime;
+        line(`Active profile: ${profile ?? 'base'}`);
+        if (nextSwitch) line(`Next switch: ${nextSwitch.profile} at ${new Date(nextSwitch.at).toISOString()}`);
+        for (const name of Object.keys(ctx.config.limitSettings.profiles)) line(`  ${name}`);
+        return;
+      }
+      if (taskShell(ctx.config, process.env, process.cwd())) throw new AgentctlError('Changing limits profiles requires the owner CLI');
+      await applySetLimits(ctx, planSetLimits(ctx.config, {}, undefined, undefined, ctx.runner.now(), undefined, { profile: name }), 'CLI właściciela');
+      line(`Limits profile: ${name}`);
+    }));
+
+  limits.command('requests').description('List pending limit requests.').action(guarded(async () => {
+    const ctx = contextFor(false, { migrate: false });
+    const requests = pendingLimitRequests(ctx.config, ctx.runner.now());
+    if (!requests.length) line('No pending limit requests.');
+    for (const request of requests) line(`${request.id} · ${request.by} · ${request.reason}\n${request.difference}\nExpires: ${new Date(request.expires).toISOString()}`);
+  }));
+
+  for (const [verb, decision] of [['approve', 'approved'], ['reject', 'rejected']] as const) limits.command(verb)
+    .description(`${verb === 'approve' ? 'Approve' : 'Reject'} a pending limit request as the owner.`)
+    .argument('<id>', 'request ID or WALL decision-request ID')
+    .action(guarded(async (id: string) => {
+      const ctx = contextFor(false, { migrate: false });
+      if (taskShell(ctx.config, process.env, process.cwd())) throw new AgentctlError('Limit decisions require the owner CLI');
+      const request = await decideLimitRequest(ctx, id, decision, 'CLI właściciela');
+      if (request.status !== decision) throw new AgentctlError(`${request.id}: ${request.status}`);
+      line(`${request.id}: ${request.status}`);
+    }));
 
   limits
     .command('reserve')
     .description('Hold places for agents you start by hand (they count against the limit, so the queue leaves room for them). Several reservations add up; "limits release" gives them back.')
     .argument('<places...>', 'claude=1 codex=2 (a bare provider name means 1)')
     .option('--note <text>', 'what the place is for (shown by "limits")')
+    .option('--until <time>', 'expire this provider’s reservation at HH:MM, an ISO time, or after a duration (e.g. 3h)')
     .action(
-      guarded(async (places: string[], opts: { note?: string }) => {
+      guarded(async (places: string[], opts: { note?: string; until?: string }) => {
         const ctx = contextFor(false, { migrate: false });
-        const reservations = await reservePlaces(ctx, parseCounts(places, 1, activeProviders(ctx.config)), opts.note);
+        const reservations = await reservePlaces(ctx, parseCounts(places, 1, activeProviders(ctx.config)), opts.note, opts.until ? holdUntil(opts.until, ctx.runner.now()) : undefined);
         line(`Reserved: ${Object.entries(reservations).map(([a, r]) => `${a} ${r.count}${r.note ? ` (${r.note})` : ''}`).join(', ')}`);
       }),
     );
@@ -1124,13 +1216,17 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
     .option('--since <age>', 'period of the token columns, whole days back: 12h, 7d, 2w (default 7d)')
     .option('--json', 'machine-readable output')
     .option('--clip', 'copy a compact Markdown table to the clipboard (to paste at the start of a chat session)')
+    .option('--fresh', 'read the session logs and plans now instead of the watch usage snapshot (slower)')
     .action(
-      guarded(async (opts: { cohort?: string; since?: string; json?: boolean; clip?: boolean }) => {
+      guarded(async (opts: { cohort?: string; since?: string; json?: boolean; clip?: boolean; fresh?: boolean }) => {
         if (opts.json && opts.clip) throw new AgentctlError('--json and --clip exclude each other');
         const ctx = contextFor(false, { migrate: false });
         const cohort = opts.cohort === undefined ? undefined : findCohort(ctx.config, opts.cohort).name;
-        const report = await collectUsage(ctx, { cohort, since: opts.since });
-        if (opts.json) return line(JSON.stringify(report, null, 2));
+        // ACTL-0275 B: a running watch keeps a usage snapshot (at most a few minutes old); --fresh reads everything now.
+        const fast = opts.fresh ? undefined : usageFromSnapshot(ctx, { cohort, since: opts.since });
+        const report = fast?.report ?? await collectUsage(ctx, { cohort, since: opts.since });
+        if (opts.json) return line(JSON.stringify(fast ? { ...report, snapshot_age_s: Math.round(fast.ageMs / 1000) } : report, null, 2));
+        if (fast && !opts.clip) line(`${snapshotUsageNote(fast)} --fresh reads the logs now.`);
         if (opts.clip) {
           const md = usageMarkdown(report);
           const copy = await writeClipboard(ctx.runner, md);
@@ -1144,7 +1240,7 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
 
   program
     .command('resume')
-    .description('After a restart (the Mac, the tmux server): make the window again for active tasks that have a worktree and no window, and start the agent in resume mode - Claude with --resume <session> or --continue, Codex with "resume <session>" or "resume --last" - with the same model, effort, flags, event hooks and usage tap, without pasting the prompt again. Tasks whose report is ready are left alone unless --all. Shows the list and asks y/N first.')
+    .description('Reopen a task with its saved worktrees under the same ID. Takes up the saved conversation when one exists, and resends the original prompt if a dead launch established no session. Keeps the provider, model and effort. Tasks whose report is ready are left alone unless --all. Shows the list and asks y/N first.')
     .argument('[tasks...]', 'task IDs; a unique prefix is enough. Default: every task that can be resumed')
     .option('--all', 'also tasks that already have a report')
     .option('-y, --yes', 'do not ask')
@@ -1272,6 +1368,38 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
     );
 
   program
+    .command('speed')
+    .description('SPEED0277-GUARD: the hosts where a Codex task ran outside providers_config.codex.allowed_speeds (default: standard). A held host starts no Codex task until a Standard reading; --clear <host> lifts the hold once you checked that Codex runs Standard there.')
+    .option('--clear <host>', 'lift the hold of this host (local or a hosts: name)')
+    .option('--json', 'machine-readable output')
+    .action(
+      guarded(async (opts: { clear?: string; json?: boolean }) => {
+        const ctx = contextFor(false, { migrate: false });
+        if (opts.clear) return line(clearSpeedHold(ctx.config, opts.clear) ? `${opts.clear}: speed hold lifted; Codex starts there again.` : `${opts.clear}: no speed hold.`);
+        const holds = readSpeedHolds(ctx.config);
+        if (opts.json) return line(JSON.stringify(holds, null, 2));
+        const hosts = Object.entries(holds);
+        if (!hosts.length) return line('No speed hold: every host may start Codex tasks (forced speed: standard).');
+        for (const [host, h] of hosts) line(`${host}: held since ${h.at} – ${h.task} ran at speed ${h.speed}; no Codex start until a Standard reading (agentctl speed --clear ${host})`);
+      }),
+    );
+
+  const ctxCommand = program.command('ctx').description('CTX0278: what an agent reads before it works (always-loaded instructions and must-read docs).');
+  ctxCommand
+    .command('audit')
+    .description('Always-loaded files (CLAUDE.md with its @ imports, CLAUDE.md of the parent folders, AGENTS.md) and the docs a "read … before" / "przeczytaj … przed" rule names, with KB and estimated tokens. Warns above 12 KB always-loaded, 20 KB must-read and 30 KB for a single doc.')
+    .option('--repo <path>', 'repository folder (default: the current folder)')
+    .option('--task <task>', 'the worktree(s) of this task')
+    .option('--json', 'machine-readable output')
+    .action(
+      guarded(async (opts: { repo?: string; task?: string; json?: boolean }) => {
+        const audits = ctxAuditTargets(contextFor(false, { migrate: false }).config, opts);
+        if (opts.json) return line(JSON.stringify(audits, null, 2));
+        for (const a of audits) for (const l of renderCtxAudit(a)) line(l);
+      }),
+    );
+
+  program
     .command('gc')
     .description('Bez flag = podgląd, --apply wykonuje. Take back disk space from finished tasks: the git worktrees of closed, cancelled and archived tasks without uncommitted changes, with --include-cache, unreferenced cache entries older than --older-than (the *.md reports stay), their state folders (moved to the archive), and with --branches their branches merged into the base (git branch -d, never -D, never main/master or the current branch). A dry run with sizes unless --apply. History, reports and cache stay by default; uncommitted work, foreign worktrees and unmerged branches are only listed as skipped.')
     .option('--preview', 'alias of the default preview; changes nothing')
@@ -1279,11 +1407,12 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
     .option('--verbose', 'full details, paginated with --offset/--limit')
     .option('--offset <n>', 'page offset', '0')
     .option('--limit <n>', 'page size (1–100)', '10')
+    .option('--purge-trash', 'preview previously trashed agentctl items; --apply confirms their removal')
     .option('--include-cache', 'owner-confirmed: also delete old, unreferenced task cache entries')
     .option('--keep <tasks...>', 'keep worktrees and cache for these task IDs in this GC run')
     .option('--keep-cache <tasks...>', 'keep all cache entries for these task IDs')
-    .addOption(new Option('--force-dirty <tasks...>', 'allow deleting dirty/unpushed worktrees for these task IDs').conflicts('forceDirtyAll'))
-    .option('--force-dirty-all', 'allow deleting dirty/unpushed worktrees in the selection; --apply always asks y/N')
+    .addOption(new Option('--force-dirty <tasks...>', 'include worktrees with uncommitted changes or unpushed commits in these task IDs').conflicts('forceDirtyAll'))
+    .option('--force-dirty-all', 'include worktrees with uncommitted changes or unpushed commits in the selection (apply requires y/N)')
     .option('--force-links', 'CLI only: allow removing a worktree referenced by links (other protections stay)')
     .option('--apply', 'do it (after showing the list and asking y/N); without it nothing is changed')
     .option('--older-than <age>', 'age of the files next to the reports before they go: 12h, 7d, 2w (default 7d)')
@@ -1292,12 +1421,13 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
     .option('-y, --yes', 'with --apply: do not ask')
     .option('--json', 'machine-readable output (the plan, or the result with --apply)')
     .action(
-      guarded(async (opts: { preview?: boolean; dryRun?: boolean; verbose?: boolean; offset: string; limit: string; forceLinks?: boolean; forceDirty?: string[]; forceDirtyAll?: boolean; includeCache?: boolean; keepCache?: string[]; keep?: string[]; apply?: boolean; olderThan?: string; branches?: boolean; cohort?: string; yes?: boolean; json?: boolean }) => {
+      guarded(async (opts: { preview?: boolean; dryRun?: boolean; verbose?: boolean; offset: string; limit: string; forceLinks?: boolean; purgeTrash?: boolean; forceDirty?: string[]; forceDirtyAll?: boolean; includeCache?: boolean; keepCache?: string[]; keep?: string[]; apply?: boolean; olderThan?: string; branches?: boolean; cohort?: string; yes?: boolean; json?: boolean }) => {
         const ctx = contextFor(false, { migrate: false });
         if (opts.apply && (opts.preview || opts.dryRun)) throw new AgentctlError("--apply cannot be combined with --preview or --dry-run");
         const view = { detail: Boolean(opts.verbose), offset: Number(opts.offset), limit: Number(opts.limit) };
         if (!Number.isInteger(view.offset) || view.offset < 0 || !Number.isInteger(view.limit) || view.limit < 1 || view.limit > 100) throw new AgentctlError("offset must be >=0 and limit must be 1–100");
-        const plan = await planGc(ctx, { olderThan: opts.olderThan, branches: opts.branches, cohort: opts.cohort, forceLinks: opts.forceLinks, forceDirty: opts.forceDirtyAll || opts.forceDirty, includeCache: opts.includeCache, keepCache: opts.keepCache, keep: opts.keep });
+        const taskIds = (values?: string[]) => values?.flatMap(value => value.split(',').map(id => id.trim()).filter(Boolean));
+        const plan = await planGc(ctx, { purgeTrash: opts.purgeTrash, olderThan: opts.olderThan, branches: opts.branches, cohort: opts.cohort, forceLinks: opts.forceLinks, forceDirty: opts.forceDirtyAll || taskIds(opts.forceDirty), includeCache: opts.includeCache, keepCache: taskIds(opts.keepCache), keep: taskIds(opts.keep) });
         if (!opts.apply) {
           if (opts.json) return line(JSON.stringify(gcView(plan, view), null, 2));
           for (const l of renderGc(plan, view)) line(l);
@@ -1305,6 +1435,7 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
         }
         if (plan.items.length === 0) return opts.json ? line(JSON.stringify({ plan, done: [], failed: [], freedBytes: 0 }, null, 2)) : void renderGc(plan).forEach(line);
         const summary = renderGc(plan);
+        if (opts.purgeTrash) for (const item of plan.items) summary.push(`  ${item.target} (${item.detail})`);
         if (opts.forceDirtyAll) {
           summary.push('Worktree risk counts for the full selection:');
           for (const item of plan.items.filter(i => i.kind === 'worktree' && i.dirtyFiles !== undefined)) {
@@ -1432,13 +1563,64 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
     );
 
   program
+    .command('config')
+    .description('Inspect configuration compatibility.')
+    .command('downgrade-check')
+    .description('List configuration incompatible with 0.26 and remove expired timed limit overrides.')
+    .requiredOption('--to <version>', '0.26.x, 0.26.0 or 0.26.1')
+    .action(guarded(async (opts: {to: string}) => {
+      const {downgradeCheck} = await import('./core/config-compat.ts');
+      const result = await downgradeCheck(contextFor(false, {migrate: false}), opts.to);
+      line(result.incompatible.length ? `Config keys rejected by ${opts.to}: ${result.incompatible.join(', ')}` : `Config keys are compatible with ${opts.to}.`);
+      if (result.pruned.length) line(`Removed expired overrides: ${result.pruned.join(', ')}`);
+      if (result.reservations.length) line(`0.26 ignores expiry for ${result.reservations.join(', ')}. Release timed reservations before switching.`);
+    }));
+
+  program
+    .command('upgrade-health', {hidden: true})
+    .description('Check a newly restarted stable watcher from agentctl-update.')
+    .requiredOption('--expect <version>', 'expected candidate version')
+    .requiredOption('--since <ms>', 'earliest valid watch launch time in Unix milliseconds')
+    .action(guarded(async (opts: { expect: string; since: string }) => {
+      const since = Number(opts.since);
+      if (!Number.isSafeInteger(since) || since <= 0) throw new AgentctlError('Invalid watch launch timestamp');
+      const { verifyUpgrade } = await import('./core/upgrade-health.ts');
+      // A blocked watch or read cannot keep the stable updater waiting indefinitely.
+      const timeout = setTimeout(() => {
+        deps.stderr('Upgrade health check exceeded 3 minutes.\n');
+        process.exit(1);
+      }, Math.max(0, since + 180_000 - Date.now()));
+      try {
+        const diagnosis = await verifyUpgrade(contextFor(false, {migrate: false, silent: true}), opts.expect, since);
+        line(JSON.stringify(diagnosis));
+      } finally { clearTimeout(timeout); }
+    }));
+
+  program
+    .command('canary')
+    .description('Run the candidate watch against a sanitized, read-only snapshot with fake providers and tmux.')
+    .requiredOption('--from <home>', 'source AGENTCTL_HOME')
+    .option('--minutes <minutes>', 'minimum number of minutes to observe', '30')
+    .action(guarded(async (opts: { from: string; minutes: string }) => {
+      const minutes = Number(opts.minutes);
+      if (!Number.isFinite(minutes) || minutes <= 0) throw new AgentctlError('--minutes must be positive');
+      const interrupt = deps.interruptSignal?.();
+      try {
+        const { shadowCanary } = await import('./core/canary-mirror.ts');
+        const result = await shadowCanary(opts.from, minutes, line, interrupt?.signal);
+        line(JSON.stringify(result, null, 2));
+      } finally { interrupt?.dispose(); }
+    }));
+
+  program
     .command('watch')
     .description('Foreground loop: notifies (macOS notification / notify-send) when a task has a report ready, asks something, hit its usage limit, waits too long, needs folder trust or died.')
     .option('--tmux', `run it in window "${WATCH_WINDOW}" of the agentctl session (created if missing) instead of here; also shows the task counts in the status bar of that session`)
     .option('--restart', 'with --tmux: restart the window identified by its stable role')
     .option('--no-status-line', 'with --tmux: leave the status bar of the session alone')
+    .addOption(new Option('--supervise', 'run the tmux watch supervisor').hideHelp())
     .action(
-      guarded(async (opts: { tmux?: boolean; statusLine?: boolean; restart?: boolean }) => {
+      guarded(async (opts: { tmux?: boolean; statusLine?: boolean; restart?: boolean; supervise?: boolean }) => {
         const ctx = contextFor(false);
         if (opts.tmux) {
           if (opts.restart) await ctx.tmux.killRole('watch');
@@ -1446,17 +1628,30 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
           return;
         }
         const interrupt = deps.interruptSignal?.();
+        const endHeartbeat = opts.supervise ? () => {} : watchWorkerHeartbeat();
         try {
+          if (opts.supervise) {
+            await superviseWatch(ctx, () => runWatchWorker(deps.selfArgv?.() ?? selfArgv(), interrupt?.signal), interrupt?.signal);
+            return;
+          }
           const note = await loggedRun(startLogPath(ctx.config, 'watch'), 'watch', async () => {
             const notifier = await makeNotifier(ctx);
             const self = deps.selfArgv?.();
-            await runWatch(ctx, notifier, { insideTmux: deps.insideTmux, ...(interrupt ? { signal: interrupt.signal } : {}), ...(self ? { self } : {}), configStore: new ConfigStore(deps.loadConfig, ctx.config), remakeNotifier: () => makeNotifier(ctx) });
+            await runWatch(ctx, notifier, { insideTmux: deps.insideTmux, ...(interrupt ? { signal: interrupt.signal } : {}), ...(self ? { self } : {}), configStore: new ConfigStore(deps.loadConfig, ctx.config), remakeNotifier: () => makeNotifier(ctx),
+              ...(process.env.AGENTCTL_WATCH_WORKER === '1' || process.env.AGENTCTL_WATCH_SUPERVISED === '1' ? {onStall: () => { throw new WatchRestart(); }} : {}) });
           });
           if (note && !interrupt?.signal.aborted) throw new AgentctlError(note);
         } catch (e) {
+          if (e instanceof WatchRestart) {
+            endHeartbeat();
+            if (ctx.runner instanceof RealRunner) process.exit(WATCH_RESTART_CODE);
+            exitCode = WATCH_RESTART_CODE;
+            return;
+          }
           await (await makeNotifier(ctx)).notify('agentctl', `watch failed: ${errorMessage(e).split('\n')[0]}; restart: agentctl watch --tmux --restart`).catch(() => undefined);
           throw e;
         } finally {
+          endHeartbeat();
           interrupt?.dispose();
         }
       }),
@@ -1703,24 +1898,31 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
   program
     .command('event')
     .description('Called by the agents themselves (hooks that "new" sets up): records the event, updates the task state and notifies at once. Always exits 0.')
-    .requiredOption('--task <task>', 'task ID')
+    .option('--task <task>', 'task ID (required unless --from-env)')
     .option('--attempt <id>', 'attempt that owns this hook/session')
+    .option('--from-env', 'take the task and attempt from AGENTCTL_TASK and AGENTCTL_ATTEMPT (the one stable Codex hook command) and the payload from stdin when none is given')
     .addOption(new Option('--agent <agent>', 'the agent that reports').choices([...cliProviders]).makeOptionMandatory())
     .addOption(new Option('--kind <kind>', 'claude/glm: which hook called').choices([...new Set(PROVIDER_IDS.flatMap(id => [...provider(id).events.kinds]))]))
     .option('--forward-file <path>', 'codex: private JSON file containing the original notify command')
     .option('--forward <json>', 'codex: JSON list, the notify command the user had; run with the same JSON after this one')
     .argument('[payload]', 'the event as JSON (codex puts it here; claude sends it on stdin)')
-    .action(async (payload: string | undefined, opts: { task: string; attempt?: string; agent: AgentName; kind?: ClaudeKind; forward?: string; forwardFile?: string }) => {
+    .action(async (payload: string | undefined, opts: { task?: string; attempt?: string; fromEnv?: boolean; agent: AgentName; kind?: ClaudeKind; forward?: string; forwardFile?: string }) => {
       // A hook must never break the agent: whatever happens, the exit code stays 0.
       try {
+        if (opts.fromEnv) {
+          opts.task ??= process.env.AGENTCTL_TASK;
+          opts.attempt ??= process.env.AGENTCTL_ATTEMPT || undefined;
+        }
+        if (!opts.task) throw new AgentctlError('--task is required (or --from-env with AGENTCTL_TASK set)');
         const config = deps.loadConfig();
         const ctx = new Context(deps.makeRunner(false, line), config, () => {}, deps.confirm);
-        const raw = payload ?? (provider(opts.agent).events.payloadFrom === 'stdin' && !deps.stdinIsTTY ? deps.readStdin() : '');
+        const fromStdin = provider(opts.agent).events.payloadFrom === 'stdin' || (opts.fromEnv && payload === undefined);
+        const raw = payload ?? (fromStdin && !deps.stdinIsTTY ? deps.readStdin() : '');
         const forward = opts.forwardFile ? parseJson(fs.readFileSync(opts.forwardFile, 'utf8')) : opts.forward ? parseJson(opts.forward) : undefined;
         const notifier = await makeNotifier(ctx);
         const self = deps.selfArgv?.();
         await handleEvent(ctx, new Alerts(ctx, notifier, { self }), {
-          task: opts.task,
+          task: opts.task!,
           attempt: opts.attempt,
           agent: opts.agent,
           kind: opts.kind,
@@ -1786,6 +1988,25 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
         const result = await peekTask(contextFor(false), task, count);
         for (const l of result.lines) line(l);
         if (result.startFailureScreen) line(`start failure screen: ${result.startFailureScreen}`);
+      }),
+    );
+
+  program
+    .command('gate')
+    .description('Release gates of the repository an agent works in (npm run gate) as seen from $AGENTCTL_LIVE_CACHE.')
+    .command('wait')
+    .description('Block until the gate running in $AGENTCTL_LIVE_CACHE ends, or the timeout passes, then print its result, the last lines of its newest step log and the exit code: one call (at most 10 minutes) instead of polling every few seconds. Exit code 0 PASS, 1 FAIL, 124 still running, 2 no gate result. With no gate running, the newest result in the cache answers.')
+    .option('--timeout <s>', `seconds to wait, 1-${GATE_WAIT_MAX_S}`, String(GATE_WAIT_MAX_S))
+    .option('--cache <dir>', 'the task cache instead of $AGENTCTL_LIVE_CACHE')
+    .action(
+      guarded(async (opts: { timeout: string; cache?: string }) => {
+        const timeout = /^\d+$/.test(opts.timeout) ? Number(opts.timeout) : Number.NaN;
+        if (!Number.isInteger(timeout) || timeout < 1 || timeout > GATE_WAIT_MAX_S) throw new AgentctlError(`--timeout must be a whole number of seconds from 1 to ${GATE_WAIT_MAX_S} (got "${opts.timeout}")`, 'Call it again after the timeout: one wait per call keeps each call under 10 minutes.');
+        const cache = opts.cache ?? (deps.env ?? process.env).AGENTCTL_LIVE_CACHE;
+        if (!cache) throw new AgentctlError('AGENTCTL_LIVE_CACHE is not set', 'Export the task cache directory first, or pass --cache <dir>.');
+        const result = await waitForGates(resolvePath(cache), timeout);
+        for (const l of renderGateWait(result, resolvePath(cache), timeout)) line(l);
+        exitCode = result.exitCode;
       }),
     );
 
@@ -1887,8 +2108,10 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
     .command('doctor')
     .description('Check tmux, node, claude, codex, gh, the cache directory and the configs.')
     .option('--timings', 'Time status, queue list, events and dry queue and close previews; PASS/WARN against read budgets (command wall time, excluding Node startup).')
+    .option('--verbose', 'one line per task without a report (default: one count line)')
+    .option('--required-only', 'exit non-zero only for required checks; a failing optional check (project links, project config) is a warning (agentctl-update uses it)')
     .action(
-      guarded(async (opts: { timings?: boolean }) => {
+      guarded(async (opts: { timings?: boolean; verbose?: boolean; requiredOnly?: boolean }) => {
         if (opts.timings) {
           const ctx = contextFor(false, { migrate: false });
           const timings = await measureReadTimings(async name => {
@@ -1904,9 +2127,11 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
           return;
         }
         const runner = deps.makeRunner(false, line);
-        const checks = await runDoctor(runner, deps.loadConfig);
+        const checks = await runDoctor(runner, deps.loadConfig, undefined, undefined, undefined, undefined, undefined, { self: deps.selfArgv?.(), verbose: Boolean(opts.verbose) });
         for (const l of renderChecks(checks)) line(l);
-        if (checks.some((c) => c.status === 'fail')) {
+        const optional = opts.requiredOnly ? checks.filter((c) => c.status === 'fail' && OPTIONAL_DOCTOR_CHECKS.has(c.name)) : [];
+        if (optional.length) line(`\nWARNING: optional checks failed (${[...new Set(optional.map((c) => c.name))].join(', ')}); not counted with --required-only.`);
+        if (checks.some((c) => c.status === 'fail' && !optional.includes(c))) {
           line('\nSome required checks failed.');
           exitCode = 1;
         }

@@ -25,6 +25,8 @@ function setup(name: string, extraYaml = '') {
   const deps: McpDeps = {
     context: (out) => new Context(runner, { ...loadGlobalConfig(path.dirname(config.path)), notify: { ...loadGlobalConfig(path.dirname(config.path)).notify, mcpWrites: 'all' } }, out),
     notify: async (m) => void notified.push(m),
+    // A frozen request clock: these scenarios assert cancellation semantics, not this host's speed under a parallel suite.
+    budgetClock: { now: () => 0, schedule: () => () => {} },
   };
   const call = (n: string, args: Record<string, unknown> = {}): Promise<ToolResult> => tool(n).run(deps, z.object(tool(n).input).parse(args) as never);
   const audit = (): { tool: string; task?: string; outcome: string; detail?: string }[] =>
@@ -97,7 +99,7 @@ describe('mcp: cancel', () => {
     assert.deepEqual(readQueue(t.config).map((e) => e.task), ['Q-2']);
     assert.equal(readTaskRecord(t.config, 'q-1')?.cancelSource, 'mcp');
     const list = json<{ task: string; blocked: boolean; startCondition: string }[]>(await t.call('queue_list', { format: 'json' }));
-    assert.deepEqual(list.map((l) => [l.task, l.blocked, l.startCondition]), [['Q-2', true, '⛓ zablokowane – Q-1 anulowane']]);
+    assert.deepEqual(list.map((l) => [l.task, l.blocked, l.startCondition]), [['Q-2', true, '⛓ zablokowane – Q-1 anulowane; Q-2 czeka na martwe zadanie Q-1']]);
   });
 
   it('cohort cancels every open task of a cohort, the queued ones too; task and cohort together, or neither, is an error', async () => {

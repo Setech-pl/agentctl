@@ -1,6 +1,6 @@
 {
   "name": "@setech-pl/agentctl",
-  "version": "0.26.0",
+  "version": "0.27.8",
   "description": "Dispatcher of work orders for CLI coding agents (Claude Code, Codex, Kimi Code): a spec file becomes a git worktree, symlinks, env and a tmux window with the agent running, watched for you.",
   "type": "module",
   "license": "MIT",
@@ -51,7 +51,8 @@
     "prepack": "npm run build",
     "prepublishOnly": "npm test && npm run typecheck",
     "docs:mermaid": "node scripts/check-mermaid.mjs",
-    "docs:screenshot": "node --experimental-strip-types --no-warnings scripts/docs-screenshot.ts"
+    "docs:screenshot": "node --experimental-strip-types --no-warnings scripts/docs-screenshot.ts",
+    "bench:status": "node --experimental-strip-types --no-warnings scripts/bench-status.ts"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.32.2",

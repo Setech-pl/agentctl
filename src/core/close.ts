@@ -1,3 +1,5 @@
+import { listTaskRecords } from './taskstore.ts';
+import { expectWindowClosure } from './start-failure.ts';
 import { syncRemoteFiles } from './host-runtime.ts';
 import { readPromptQueue, reportMessageWarning, queueFile as promptQueueFile } from './prompt-queue.ts';
 import { recordJournal } from './journal.ts';
@@ -14,11 +16,13 @@ import { readTaskRecord, readTaskRecordById, setHeaderFields, taskFile } from '.
 import type { TaskRecord } from './taskstore.ts';
 import { AgentctlError, Problems, windowName } from './util.ts';
 import { cleanupClosedWorktrees } from './close-cleanup.ts';
-import { listTargets, matchTask } from './resolve.ts';
+import { listTargets, matchKnownTask } from './resolve.ts';
 import { assertCheckoutNotBorrowed } from './readonly-review.ts';
 
 export interface CloseOptions {
   rmWorktree?: boolean;
+  /** MCP preview supplies one bounded observation; null means watch must check. */
+  previewWindows?: string[] | null;
 }
 
 const PROTECTED_BRANCHES = new Set(['main', 'master']);
@@ -31,6 +35,8 @@ export async function closeTask(ctx: Context, taskArg: string, opts: CloseOption
   const { runner, tmux, config } = ctx;
   const window = windowName(taskArg);
   const record = readTaskRecord(config, window);
+  if (opts.rmWorktree && record?.reuseWorktree) throw new AgentctlError(`${taskArg}: worktree belongs to ${record.reuseWorktree}`);
+  if (opts.rmWorktree && record && listTaskRecords(config).some(task => task.reuseWorktree === record.task && !task.closed && !task.cancelled)) throw new AgentctlError(`${taskArg}: its worktree is used by another task`);
   if (opts.rmWorktree && !record) {
     throw new AgentctlError(
       `cannot remove worktrees of ${taskArg}: no TASK.md in ${config.stateDir}/${window} lists them`,
@@ -45,9 +51,10 @@ export async function closeTask(ctx: Context, taskArg: string, opts: CloseOption
   }
   const windows = runner.dryRun ? [window] : await tmux.listWindows();
   if (windows.includes(window)) {
+    if (record?.launchAt) await expectWindowClosure(ctx, record);
     const killed = await tmux.killWindow(window);
     if (killed.code !== 0 && (await tmux.listWindows()).includes(window)) throw new AgentctlError(`cannot close ${taskArg}: ${killed.stderr}`);
-    if (killed.code === 0 && record?.host) await syncRemoteFiles(ctx, record);
+    if (killed.code === 0 && record?.host) await syncRemoteFiles(ctx, record, true);
     if (killed.code === 0) ctx.info(`${taskArg}: window ${config.session}:${window} closed`);
     else ctx.info(`${taskArg}: window disappeared while closing; marking the task closed`);
   } else if (record?.closed || !record && readTaskRecordById(config, taskArg)) {
@@ -55,6 +62,8 @@ export async function closeTask(ctx: Context, taskArg: string, opts: CloseOption
   } else {
     ctx.info(`${taskArg}: no tmux window in session "${config.session}"${record ? '; marking the task closed' : ''}`);
   }
+
+  if (record?.host && !windows.includes(window)) await syncRemoteFiles(ctx, record, true);
 
   // The window is gone: the task is closed, whether or not the worktree can be removed below. The state and the report stay.
   if (record && !record.closed) {
@@ -130,7 +139,7 @@ export interface ClosePlanItem {
   task: string;
   /** TASK.md exists for it. */
   known: boolean;
-  windowAlive: boolean;
+  windowAlive: boolean | null;
   /** The report file is there and was written after the task started. */
   hasReport: boolean;
   /** Printable line for the confirmation list. */
@@ -141,19 +150,20 @@ export interface ClosePlanItem {
 export async function planClose(ctx: Context, tasks: string[], opts: CloseOptions = {}): Promise<ClosePlanItem[]> {
   const { tmux, config, runner } = ctx;
   const unique = [...new Set(tasks.map((t) => t.toUpperCase()))];
-  const live = new Set(runner.dryRun ? [] : await tmux.listWindows());
+  const live = opts.previewWindows === null ? null : new Set(opts.previewWindows ?? (runner.dryRun ? [] : await tmux.listWindows()));
   const p = new Problems();
   const items = unique.map((task): ClosePlanItem => {
     const window = windowName(task);
     const record = readTaskRecord(config, window);
     const known = record !== undefined;
-    const hasReport = record ? inspectReport(config, record, runner.now(), !record.attemptId && !live.has(window)).ready : false;
+    const hasReport = record ? inspectReport(config, record, runner.now(), !record.attemptId && !live?.has(window)).ready : false;
     if (opts.rmWorktree && !known) p.add(`${task}: no TASK.md in ${config.stateDir}/${window} lists its worktrees`);
     const notes: string[] = [];
     if (!known) notes.push('unknown task (no TASK.md)');
     else if (!hasReport) notes.push('WARNING: no report yet');
-    if (known && !live.has(window) && !runner.dryRun) notes.push('window already gone');
-    return { task, known, windowAlive: live.has(window), hasReport, line: `${task}${notes.length ? `  (${notes.join('; ')})` : ''}` };
+    if (!live) notes.push('window check deferred to watch');
+    else if (known && !live.has(window) && !runner.dryRun) notes.push('window already gone');
+    return { task, known, windowAlive: live?.has(window) ?? null, hasReport, line: `${task}${notes.length ? `  (${notes.join('; ')})` : ''}` };
   });
   p.throwIfAny('Cannot close:', 'Remove those tasks from the list, or remove their worktrees yourself with "git worktree remove <path>".');
   return items;
@@ -161,15 +171,18 @@ export async function planClose(ctx: Context, tasks: string[], opts: CloseOption
 
 /** Closed tasks remain addressable by exact ID without making open-task prefixes ambiguous. */
 export async function resolveCloseTasks(ctx: Context, inputs: string[]): Promise<string[]> {
-  const targets = await listTargets(ctx);
-  return inputs.map(input => {
+  let targets: Awaited<ReturnType<typeof listTargets>> | undefined;
+  const result: string[] = [];
+  for (const input of inputs) {
     const exact = readTaskRecordById(ctx.config, input.trim());
-    if (exact) return exact.task;
-    const match = matchTask(input, targets);
-    if (match.kind === 'one') return match.target.task;
+    if (exact) { result.push(exact.task); continue; }
+    targets ??= await listTargets(ctx);
+    const match = matchKnownTask(ctx.config, input, targets);
+    if (match.kind === 'one') { result.push(match.target.task); continue; }
     if (match.kind === 'many') throw new AgentctlError(`"${input}" fits more than one task: ${match.matches.map(m => m.task).join(', ')}`);
     throw new AgentctlError(`no task "${input}"`, 'See "agentctl status --all".');
-  });
+  }
+  return result;
 }
 
 /** Close several tasks one after another; a failure does not stop the others, it is reported at the end. */

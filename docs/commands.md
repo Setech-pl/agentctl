@@ -13,6 +13,10 @@ Task IDs are case-insensitive and a unique prefix is enough for `attach`, `peek`
 | [`guide`](#agentctl-guide) | Read the dispatcher guide and optional project overlay. |
 | [`capacity`](#agentctl-capacity) | Current plan windows, pace, slots, queue, equivalents and seven-day model statistics; no provider selection. |
 | [`hosts`](#agentctl-hosts) | Remote hosts over SSH (config section "hosts"): reachability, latency, GPU, disk in work_dir, tmux, provider CLIs (+ version, best-effort logged-in) and repo clones. Probes in parallel with a per-host timeout and caches the result for the board; a spec with "host: \<name>" starts its worktree, setup and agent there. |
+| [`hosts add`](#agentctl-hosts-add) | Register a remote worker in config.yaml |
+| [`hosts doctor`](#agentctl-hosts-doctor) | Check tools, disks and logins on a worker and print setup commands |
+| [`hosts pause`](#agentctl-hosts-pause) | Reserve a host for the owner |
+| [`hosts resume`](#agentctl-hosts-resume) | Clear a manual owner reservation |
 | [`consult`](#agentctl-consult) | Preview a high-cost Delphi consultation; --confirm registers it for watch. |
 | [`new`](#agentctl-new) | Start the tasks in a spec file: worktree, setup commands, symlinks, TASK.md, tmux window, agent, prompt. |
 | [`queue`](#agentctl-queue) | Put the tasks of a spec file in the queue: they start by themselves (while "agentctl watch" runs) when a window of their provider is free. Shows a summary and asks y/N first. |
@@ -38,6 +42,10 @@ Task IDs are case-insensitive and a unique prefix is enough for `attach`, `peek`
 | [`limits`](#agentctl-limits) | The limits of simultaneous agents per provider and what uses them up: agentctl windows, places reserved for agents you started by hand, and (limits.count_external) claude/codex sessions found in other terminals. Without a subcommand: show. |
 | [`limits show`](#agentctl-limits-show) | Per provider: limit, places used, free places, the windows of agentctl, the reserved and the external ones, and the tasks waiting in the queue. |
 | [`limits set`](#agentctl-limits-set) | Change the limits in config.yaml (comments and the order of the keys stay; the old file is kept as config.yaml.bak). A running watch and the MCP server pick it up at once; waiting tasks of the queue start at the next tick. |
+| [`limits profile`](#agentctl-limits-profile) | List limits profiles or activate one as the owner. A scheduled switch ends a manual selection. |
+| [`limits requests`](#agentctl-limits-requests) | List pending limit requests. |
+| [`limits approve`](#agentctl-limits-approve) | Approve a pending limit request as the owner. |
+| [`limits reject`](#agentctl-limits-reject) | Reject a pending limit request as the owner. |
 | [`limits reserve`](#agentctl-limits-reserve) | Hold places for agents you start by hand (they count against the limit, so the queue leaves room for them). Several reservations add up; "limits release" gives them back. |
 | [`limits release`](#agentctl-limits-release) | Give reserved places back: claude=1 releases one, a bare provider name releases all of its places. |
 | [`events`](#agentctl-events) | What changed since the last time: reports that became ready (with the verdict), starts from the queue, questions, folder trust, blocked, cancelled and limited tasks, finished cohorts, plan thresholds, changed limits - then a line with the state now. Needs "agentctl watch" for what it sees (the journal is written by watch and by the commands). Each client (cli, mcp) has its own "last" marker. |
@@ -48,13 +56,16 @@ Task IDs are case-insensitive and a unique prefix is enough for `attach`, `peek`
 | [`wall reply`](#agentctl-wall-reply) | Reply to a message in its channel (kind answer by default). An answer to an open question marks it answered. |
 | [`wall status`](#agentctl-wall-status) | Record a new status of a message (the history stays). The owner closes decision-request and contract-change; see who set each status with "wall read --id". |
 | [`usage`](#agentctl-usage) | Token usage of the tasks and the state of the plans: per provider the limit used (5 h and weekly window, with the reset) and the tokens today and in the period, the active tasks with their tokens, the cohorts. What a provider does not tell is n/d. |
-| [`resume`](#agentctl-resume) | After a restart (the Mac, the tmux server): make the window again for active tasks that have a worktree and no window, and start the agent in resume mode - Claude with --resume \<session> or --continue, Codex with "resume \<session>" or "resume --last" - with the same model, effort, flags, event hooks and usage tap, without pasting the prompt again. Tasks whose report is ready are left alone unless --all. Shows the list and asks y/N first. |
+| [`resume`](#agentctl-resume) | Reopen a task with its saved worktrees under the same ID. Takes up the saved conversation when one exists, and resends the original prompt if a dead launch established no session. Keeps the provider, model and effort. Tasks whose report is ready are left alone unless --all. Shows the list and asks y/N first. |
 | [`up`](#agentctl-up) | Start of the day: make sure the watcher and the board run in the agentctl session (never a second copy; with manager.autostart the manager too), say which tasks can be resumed, and go to the board (attach, or switch inside tmux). Without a terminal it only prints the command to attach. |
 | [`mark`](#agentctl-mark) | Record the result the user judged. Multiple tasks require a preview and confirmation. |
 | [`dataset`](#agentctl-dataset) | Read-only benchmark datasets |
 | [`dataset export`](#agentctl-dataset-export) | Export one record per known task attempt; no content by default |
 | [`log`](#agentctl-log) | The history of the tasks: when, agent/model/effort, how long, tokens, progress, the result you marked and the verdict of the report. One line per task, newest first. |
 | [`stats`](#agentctl-stats) | Which model and effort work: the tasks of the history grouped by agent/model/effort - how many, median time and tokens, the share of ok, partial and fail (agentctl mark), cancelled ones and tasks moved to the other provider after a limit. |
+| [`speed`](#agentctl-speed) | SPEED0277-GUARD: the hosts where a Codex task ran outside providers_config.codex.allowed_speeds (default: standard). A held host starts no Codex task until a Standard reading; --clear \<host> lifts the hold once you checked that Codex runs Standard there. |
+| [`ctx`](#agentctl-ctx) | CTX0278: what an agent reads before it works (always-loaded instructions and must-read docs). |
+| [`ctx audit`](#agentctl-ctx-audit) | Always-loaded files (CLAUDE.md with its @ imports, CLAUDE.md of the parent folders, AGENTS.md) and the docs a "read … before" / "przeczytaj … przed" rule names, with KB and estimated tokens. Warns above 12 KB always-loaded, 20 KB must-read and 30 KB for a single doc. |
 | [`gc`](#agentctl-gc) | Bez flag = podgląd, --apply wykonuje. Take back disk space from finished tasks: the git worktrees of closed, cancelled and archived tasks without uncommitted changes, with --include-cache, unreferenced cache entries older than --older-than (the *.md reports stay), their state folders (moved to the archive), and with --branches their branches merged into the base (git branch -d, never -D, never main/master or the current branch). A dry run with sizes unless --apply. History, reports and cache stay by default; uncommitted work, foreign worktrees and unmerged branches are only listed as skipped. |
 | [`archive`](#agentctl-archive) | Move the state of closed tasks (agentctl close) to the archive folder next to the state folder. Reports and worktrees are not touched. |
 | [`pin`](#agentctl-pin) | Pin tasks: protect worktrees and cache from GC and prevent provider moves. |
@@ -64,6 +75,10 @@ Task IDs are case-insensitive and a unique prefix is enough for `attach`, `peek`
 | [`pull`](#agentctl-pull) | Copy the task report to the clipboard and print its path (without a report: last 40 lines of the window). --ready: all new reports at once. |
 | [`close`](#agentctl-close) | Kill the task windows; --rm-worktree also removes their git worktrees (branches are kept). Shows the list and asks y/N first. |
 | [`cancel`](#agentctl-cancel) | Abandon tasks: a task at work is interrupted, given cancel.grace seconds to stop, and its window is closed; a task in the queue is taken out of it. They become cancelled (not closed). The worktree and the branch stay unless --rm-worktree (worktree only, never the branch). Shows the list and asks y/N first. |
+| [`config`](#agentctl-config) | Inspect configuration compatibility. |
+| [`config downgrade-check`](#agentctl-config-downgrade-check) | List configuration incompatible with 0.26 and remove expired timed limit overrides. |
+| [`upgrade-health`](#agentctl-upgrade-health) | Check a newly restarted stable watcher from agentctl-update. |
+| [`canary`](#agentctl-canary) | Run the candidate watch against a sanitized, read-only snapshot with fake providers and tmux. |
 | [`watch`](#agentctl-watch) | Foreground loop: notifies (macOS notification / notify-send) when a task has a report ready, asks something, hit its usage limit, waits too long, needs folder trust or died. |
 | [`board`](#agentctl-board) | Full-screen overview of the tasks: state, progress, a live preview of the selected window, and keys to switch to it, message, interrupt, pull and close. |
 | [`report`](#agentctl-report) | Where the report of a task is: the canonical path (the first "report:" entry) and, when the agent wrote it elsewhere, the source it was copied from. Without --from it also shows what the search finds now (the last lines of the window, the "report:" list); with --from \<path> that file becomes the source and is copied to the canonical path (not over a report the agent wrote, unless --force). |
@@ -82,6 +97,8 @@ Task IDs are case-insensitive and a unique prefix is enough for `attach`, `peek`
 | [`usage-tap`](#agentctl-usage-tap) | Called by Claude Code as the statusLine of a task window (set up by "new"): keeps the plan limits that Claude gives only to a statusLine, remembers the session, then runs your own statusLine command with the same input and prints its output. Always exits 0. |
 | [`move`](#agentctl-move) | Hand a task that hit its usage limit to the other provider: new window \<task>-2 in the same worktree, the original prompt plus a note to continue. Asks y/N. |
 | [`peek`](#agentctl-peek) | Print the last lines of the task window (without the agent footer), to read along without attaching. A collapsed Codex question is named with its text (from the session log or the captured expanded view). A start that failed names its saved last screen (start-failure-screen.txt), and shows it when the window is gone. |
+| [`gate`](#agentctl-gate) | Release gates of the repository an agent works in (npm run gate) as seen from $AGENTCTL_LIVE_CACHE. |
+| [`gate wait`](#agentctl-gate-wait) | Block until the gate running in $AGENTCTL_LIVE_CACHE ends, or the timeout passes, then print its result, the last lines of its newest step log and the exit code: one call (at most 10 minutes) instead of polling every few seconds. Exit code 0 PASS, 1 FAIL, 124 still running, 2 no gate result. With no gate running, the newest result in the cache answers. |
 | [`mcp`](#agentctl-mcp) | Local MCP server on stdio: lets a chat (the Claude app, Claude Code, VS Code) read status, window previews and reports. "mcp install" registers it; writing is off until mcp.allow says otherwise. |
 | [`mcp serve`](#agentctl-mcp-serve) | Serve the tools on stdin/stdout (this is what the app or Claude Code starts). Nothing else is ever printed to stdout. |
 | [`mcp check`](#agentctl-mcp-check) | Look for MCP server processes ("agentctl … mcp", started by the Claude app) that run older code than the stable copy: after "agentctl-update" the app keeps the old process until it is quit (⌘Q) and opened again. Prints a warning; stops nothing. |
@@ -151,8 +168,10 @@ agentctl capacity --clip
 
 Remote hosts over SSH (config section "hosts"): reachability, latency, GPU, disk in work_dir, tmux, provider CLIs (+ version, best-effort logged-in) and repo clones. Probes in parallel with a per-host timeout and caches the result for the board; a spec with "host: \<name>" starts its worktree, setup and agent there.
 
+Subcommands: `hosts add`, `hosts doctor`, `hosts pause`, `hosts resume`.
+
 ```
-agentctl hosts [options]
+agentctl hosts [options] [command]
 ```
 
 | Option | Meaning | Notes |
@@ -166,6 +185,87 @@ Examples:
 ```sh
 agentctl hosts                          # reachability, GPU, disk, tmux, provider CLIs, repos
 agentctl hosts --refresh --json          # probe every host now, machine-readable
+```
+
+## agentctl hosts add
+
+Register a remote worker in config.yaml
+
+```
+agentctl hosts add [options] <host>
+```
+
+| Argument | Meaning |
+|---|---|
+| `<host>` | name for the worker |
+
+| Option | Meaning | Notes |
+|---|---|---|
+| `--ssh <user@host>` | SSH user and host | required |
+| `--port <port>` | SSH port | default `22` |
+
+Examples:
+
+```sh
+agentctl hosts add pc --ssh owner@pc.local --port 2222
+```
+
+## agentctl hosts doctor
+
+Check tools, disks and logins on a worker and print setup commands
+
+```
+agentctl hosts doctor [options] <host>
+```
+
+| Argument | Meaning |
+|---|---|
+| `<host>` | name of the worker |
+
+Examples:
+
+```sh
+agentctl hosts doctor pc
+```
+
+## agentctl hosts pause
+
+Reserve a host for the owner
+
+```
+agentctl hosts pause [options] <host>
+```
+
+| Argument | Meaning |
+|---|---|
+| `<host>` | configured host or local |
+
+| Option | Meaning | Notes |
+|---|---|---|
+| `--until <time>` | HH:MM, ISO date or duration (e.g. 3h) |  |
+
+Examples:
+
+```sh
+agentctl hosts pause pc --until 3h
+```
+
+## agentctl hosts resume
+
+Clear a manual owner reservation
+
+```
+agentctl hosts resume [options] <host>
+```
+
+| Argument | Meaning |
+|---|---|
+| `<host>` | configured host or local |
+
+Examples:
+
+```sh
+agentctl hosts resume local
 ```
 
 ## agentctl consult
@@ -648,7 +748,7 @@ agentctl status --cohort sprint-1      # only the tasks of one cohort (also with
 
 The limits of simultaneous agents per provider and what uses them up: agentctl windows, places reserved for agents you started by hand, and (limits.count_external) claude/codex sessions found in other terminals. Without a subcommand: show.
 
-Subcommands: `limits show`, `limits set`, `limits reserve`, `limits release`. Without a subcommand: `show`.
+Subcommands: `limits show`, `limits set`, `limits profile`, `limits requests`, `limits approve`, `limits reject`, `limits reserve`, `limits release`. Without a subcommand: `show`.
 
 ```
 agentctl limits [options] [command]
@@ -689,10 +789,11 @@ agentctl limits set [options] <limits...>
 
 | Argument | Meaning |
 |---|---|
-| `<limits...>` | claude=3 codex=5; off disables a provider (codex=off: no windows of it start), 0 or none removes a limit (codex=0); queue_hold=90 \| queue_hold=off \| queue_hold.codex=85 sets usage.queue_hold; hold.glm=21:50 \| hold.glm=3h \| hold.glm=off sets a timed provider hold; quota.nc.claude=4 sets a chat share; overprovision=1.5 sets the share budget multiplier |
+| `<limits...>` | claude=3 codex=5; off disables a provider, 0 removes its limit; queue_hold.codex=85 sets a queue hold; hold.glm=3h sets a timed provider pause; quota.nc.share=40 sets a percent, quota.nc.claude=4 an absolute override |
 
 | Option | Meaning | Notes |
 |---|---|---|
+| `--until <time>` | temporarily override the named provider limits until local HH:MM, ISO timestamp, or duration (3h) |  |
 | `-y, --yes` | do not ask |  |
 | `--dry-run` | print what would be written, change nothing |  |
 
@@ -702,6 +803,75 @@ Examples:
 agentctl limits set claude=3 codex=5     # summary, y/N, takes effect at once
 agentctl limits set codex=off -y         # Codex is disabled, no question
 agentctl limits set codex=0 -y           # no limit for Codex again
+```
+
+## agentctl limits profile
+
+List limits profiles or activate one as the owner. A scheduled switch ends a manual selection.
+
+```
+agentctl limits profile [options] [name]
+```
+
+| Argument | Meaning |
+|---|---|
+| `[name]` | profile defined in limits.profiles |
+
+Examples:
+
+```sh
+agentctl limits profile
+agentctl limits profile night
+```
+
+## agentctl limits requests
+
+List pending limit requests.
+
+```
+agentctl limits requests [options]
+```
+
+Examples:
+
+```sh
+agentctl limits requests
+```
+
+## agentctl limits approve
+
+Approve a pending limit request as the owner.
+
+```
+agentctl limits approve [options] <id>
+```
+
+| Argument | Meaning |
+|---|---|
+| `<id>` | request ID or WALL decision-request ID |
+
+Examples:
+
+```sh
+agentctl limits approve limit-a1b2c3d4-e5f
+```
+
+## agentctl limits reject
+
+Reject a pending limit request as the owner.
+
+```
+agentctl limits reject [options] <id>
+```
+
+| Argument | Meaning |
+|---|---|
+| `<id>` | request ID or WALL decision-request ID |
+
+Examples:
+
+```sh
+agentctl limits reject limit-a1b2c3d4-e5f
 ```
 
 ## agentctl limits reserve
@@ -719,6 +889,7 @@ agentctl limits reserve [options] <places...>
 | Option | Meaning | Notes |
 |---|---|---|
 | `--note <text>` | what the place is for (shown by "limits") |  |
+| `--until <time>` | expire this provider’s reservation at HH:MM, an ISO time, or after a duration (e.g. 3h) |  |
 
 Examples:
 
@@ -934,6 +1105,7 @@ agentctl usage [options]
 | `--since <age>` | period of the token columns, whole days back: 12h, 7d, 2w (default 7d) |  |
 | `--json` | machine-readable output |  |
 | `--clip` | copy a compact Markdown table to the clipboard (to paste at the start of a chat session) |  |
+| `--fresh` | read the session logs and plans now instead of the watch usage snapshot (slower) |  |
 
 Examples:
 
@@ -947,7 +1119,7 @@ agentctl usage --clip                  # Markdown table to the clipboard
 
 ## agentctl resume
 
-After a restart (the Mac, the tmux server): make the window again for active tasks that have a worktree and no window, and start the agent in resume mode - Claude with --resume \<session> or --continue, Codex with "resume \<session>" or "resume --last" - with the same model, effort, flags, event hooks and usage tap, without pasting the prompt again. Tasks whose report is ready are left alone unless --all. Shows the list and asks y/N first.
+Reopen a task with its saved worktrees under the same ID. Takes up the saved conversation when one exists, and resends the original prompt if a dead launch established no session. Keeps the provider, model and effort. Tasks whose report is ready are left alone unless --all. Shows the list and asks y/N first.
 
 ```
 agentctl resume [options] [tasks...]
@@ -1103,6 +1275,64 @@ agentctl stats --cohort sprint-1 --json
 agentctl stats --clip
 ```
 
+## agentctl speed
+
+SPEED0277-GUARD: the hosts where a Codex task ran outside providers_config.codex.allowed_speeds (default: standard). A held host starts no Codex task until a Standard reading; --clear \<host> lifts the hold once you checked that Codex runs Standard there.
+
+```
+agentctl speed [options]
+```
+
+| Option | Meaning | Notes |
+|---|---|---|
+| `--clear <host>` | lift the hold of this host (local or a hosts: name) |  |
+| `--json` | machine-readable output |  |
+
+Examples:
+
+```sh
+agentctl speed                          # hosts held by a Codex task outside allowed_speeds
+agentctl speed --clear local           # after you checked Codex runs Standard there
+agentctl speed --json
+```
+
+## agentctl ctx
+
+CTX0278: what an agent reads before it works (always-loaded instructions and must-read docs).
+
+Subcommands: `ctx audit`.
+
+```
+agentctl ctx [options] [command]
+```
+
+Examples:
+
+```sh
+agentctl ctx audit                      # context budget of the current repository
+```
+
+## agentctl ctx audit
+
+Always-loaded files (CLAUDE.md with its @ imports, CLAUDE.md of the parent folders, AGENTS.md) and the docs a "read … before" / "przeczytaj … przed" rule names, with KB and estimated tokens. Warns above 12 KB always-loaded, 20 KB must-read and 30 KB for a single doc.
+
+```
+agentctl ctx audit [options]
+```
+
+| Option | Meaning | Notes |
+|---|---|---|
+| `--repo <path>` | repository folder (default: the current folder) |  |
+| `--task <task>` | the worktree(s) of this task |  |
+| `--json` | machine-readable output |  |
+
+Examples:
+
+```sh
+agentctl ctx audit --repo ~/code/app
+agentctl ctx audit --task NC-12 --json
+```
+
 ## agentctl gc
 
 Bez flag = podgląd, --apply wykonuje. Take back disk space from finished tasks: the git worktrees of closed, cancelled and archived tasks without uncommitted changes, with --include-cache, unreferenced cache entries older than --older-than (the *.md reports stay), their state folders (moved to the archive), and with --branches their branches merged into the base (git branch -d, never -D, never main/master or the current branch). A dry run with sizes unless --apply. History, reports and cache stay by default; uncommitted work, foreign worktrees and unmerged branches are only listed as skipped.
@@ -1118,11 +1348,12 @@ agentctl gc [options]
 | `--verbose` | full details, paginated with --offset/--limit |  |
 | `--offset <n>` | page offset | default `0` |
 | `--limit <n>` | page size (1–100) | default `10` |
+| `--purge-trash` | preview previously trashed agentctl items; --apply confirms their removal |  |
 | `--include-cache` | owner-confirmed: also delete old, unreferenced task cache entries |  |
 | `--keep <tasks...>` | keep worktrees and cache for these task IDs in this GC run |  |
 | `--keep-cache <tasks...>` | keep all cache entries for these task IDs |  |
-| `--force-dirty <tasks...>` | allow deleting dirty/unpushed worktrees for these task IDs |  |
-| `--force-dirty-all` | allow deleting dirty/unpushed worktrees in the selection; --apply always asks y/N |  |
+| `--force-dirty <tasks...>` | include worktrees with uncommitted changes or unpushed commits in these task IDs |  |
+| `--force-dirty-all` | include worktrees with uncommitted changes or unpushed commits in the selection (apply requires y/N) |  |
 | `--force-links` | CLI only: allow removing a worktree referenced by links (other protections stay) |  |
 | `--apply` | do it (after showing the list and asking y/N); without it nothing is changed |  |
 | `--older-than <age>` | age of the files next to the reports before they go: 12h, 7d, 2w (default 7d) |  |
@@ -1316,6 +1547,72 @@ agentctl cancel TASK-43                             # a queued task: taken out o
 agentctl cancel --cohort sprint-1 --reason "scrapped"   # the whole cohort: list, y/N
 ```
 
+## agentctl config
+
+Inspect configuration compatibility.
+
+Subcommands: `config downgrade-check`.
+
+```
+agentctl config [options] [command]
+```
+
+## agentctl config downgrade-check
+
+List configuration incompatible with 0.26 and remove expired timed limit overrides.
+
+```
+agentctl config downgrade-check [options]
+```
+
+| Option | Meaning | Notes |
+|---|---|---|
+| `--to <version>` | 0.26.x, 0.26.0 or 0.26.1 | required |
+
+Examples:
+
+```sh
+agentctl config downgrade-check --to 0.26.x
+```
+
+## agentctl upgrade-health
+
+Check a newly restarted stable watcher from agentctl-update.
+
+```
+agentctl upgrade-health [options]
+```
+
+| Option | Meaning | Notes |
+|---|---|---|
+| `--expect <version>` | expected candidate version | required |
+| `--since <ms>` | earliest valid watch launch time in Unix milliseconds | required |
+
+Examples:
+
+```sh
+agentctl upgrade-health --expect 0.27.2 --since "$watch_start_ms"  # invoked by agentctl-update
+```
+
+## agentctl canary
+
+Run the candidate watch against a sanitized, read-only snapshot with fake providers and tmux.
+
+```
+agentctl canary [options]
+```
+
+| Option | Meaning | Notes |
+|---|---|---|
+| `--from <home>` | source AGENTCTL_HOME | required |
+| `--minutes <minutes>` | minimum number of minutes to observe | default `30` |
+
+Examples:
+
+```sh
+agentctl canary --from "$PROD_AGENTCTL_HOME" --minutes 30
+```
+
 ## agentctl watch
 
 Foreground loop: notifies (macOS notification / notify-send) when a task has a report ready, asks something, hit its usage limit, waits too long, needs folder trust or died.
@@ -1329,6 +1626,7 @@ agentctl watch [options]
 | `--tmux` | run it in window "watch" of the agentctl session (created if missing) instead of here; also shows the task counts in the status bar of that session |  |
 | `--restart` | with --tmux: restart the window identified by its stable role |  |
 | `--no-status-line` | with --tmux: leave the status bar of the session alone |  |
+| `--supervise` | run the tmux watch supervisor |  |
 
 Examples:
 
@@ -1621,10 +1919,11 @@ agentctl event [options] [payload]
 
 | Option | Meaning | Notes |
 |---|---|---|
-| `--task <task>` | task ID | required |
+| `--task <task>` | task ID (required unless --from-env) |  |
 | `--attempt <id>` | attempt that owns this hook/session |  |
+| `--from-env` | take the task and attempt from AGENTCTL_TASK and AGENTCTL_ATTEMPT (the one stable Codex hook command) and the payload from stdin when none is given |  |
 | `--agent <agent>` | the agent that reports | one of `claude`, `codex`; required |
-| `--kind <kind>` | claude/glm: which hook called | one of `notification`, `stop`, `stop-failure`, `user-prompt-submit`, `session-start` |
+| `--kind <kind>` | claude/glm: which hook called | one of `notification`, `stop`, `stop-failure`, `user-prompt-submit`, `session-start`, `permission-request`, `session-end` |
 | `--forward-file <path>` | codex: private JSON file containing the original notify command |  |
 | `--forward <json>` | codex: JSON list, the notify command the user had; run with the same JSON after this one |  |
 
@@ -1695,6 +1994,36 @@ Examples:
 ```sh
 agentctl peek TASK-42
 agentctl peek TASK-42 -n 80
+```
+
+## agentctl gate
+
+Release gates of the repository an agent works in (npm run gate) as seen from $AGENTCTL_LIVE_CACHE.
+
+Subcommands: `gate wait`.
+
+```
+agentctl gate [options] [command]
+```
+
+## agentctl gate wait
+
+Block until the gate running in $AGENTCTL_LIVE_CACHE ends, or the timeout passes, then print its result, the last lines of its newest step log and the exit code: one call (at most 10 minutes) instead of polling every few seconds. Exit code 0 PASS, 1 FAIL, 124 still running, 2 no gate result. With no gate running, the newest result in the cache answers.
+
+```
+agentctl gate wait [options]
+```
+
+| Option | Meaning | Notes |
+|---|---|---|
+| `--timeout <s>` | seconds to wait, 1-600 | default `600` |
+| `--cache <dir>` | the task cache instead of $AGENTCTL_LIVE_CACHE |  |
+
+Examples:
+
+```sh
+npm run gate -- quick > "$AGENTCTL_LIVE_CACHE/logs/gate-quick.log" 2>&1 &   # start the gate in the background
+agentctl gate wait --timeout 600   # one blocking call; exit 124: still running, call again
 ```
 
 ## agentctl mcp
@@ -1788,6 +2117,8 @@ agentctl doctor [options]
 | Option | Meaning | Notes |
 |---|---|---|
 | `--timings` | Time status, queue list, events and dry queue and close previews; PASS/WARN against read budgets (command wall time, excluding Node startup). |  |
+| `--verbose` | one line per task without a report (default: one count line) |  |
+| `--required-only` | exit non-zero only for required checks; a failing optional check (project links, project config) is a warning (agentctl-update uses it) |  |
 
 Examples:
 

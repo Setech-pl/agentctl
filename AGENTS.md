@@ -8,3 +8,13 @@
 - Branch from the integration tip named in the prompt. Make one commit per item. Record changes under CHANGELOG `[Unreleased]`. Document user-visible behavior in English and Polish; preserve the product language.
 - Write the report in English, at most about 3 KB. Its first line must literally be `Werdykt: PASS` or `Werdykt: FAIL`. Include commits, one line per gate, deviations, not covered, and exactly one fenced `agentctl-outputs` YAML block (`version: 1`, repository `agentctl`, existing branch names and full SHAs). Keep evidence files next to the report; collapse SKIP lists to one line. End the report and the final terminal message with a 3–6 sentence summary in Polish for Marcin. Follow any attempt marker/report-end protocol in the prompt.
 - Regression catalog: every bug fix adds, in the same commit, a deterministic scenario (fake tmux/agent fixtures, no inference, no network) that fails on the release before the fix, and one entry in `tests/regression/catalog.ts` (bug ID, one-line symptom, scenario, fixed-in version). Reuse the test written with the fix by referencing it; do not copy it. Then run `npm run regression -- --against <previous release> --ids <ID> --record` and `npm run regression -- --catalog` so `tests/regression/CATALOG.md` shows the measured proof (or `noProof` with the reason). `npm run regression` runs inside every `npm run gate` tier; a regression fails the build.
+
+## Execution efficiency
+
+- Smallest scope first: read the files the task names and the code they call; widen only when that is not enough.
+- Filtered logs: `grep`, `tail -n 50` or the failing test's output; never paste or read whole logs or generated files.
+- Targeted tests first: run the tests of the files you changed, then the gate tier the prompt names, once.
+- No subagents unless the prompt asks for them.
+- After two failed attempts at the same step, stop and report the blocker with the command, the error and what you tried.
+- Stop at acceptance: when every acceptance item holds, write the report; no extra refactors or polish.
+- Concise summaries: facts, commands, results and deviations; no narration.

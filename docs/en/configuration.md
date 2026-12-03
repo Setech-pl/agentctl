@@ -13,7 +13,16 @@ Types/defaults below are cross-checked with [config.ts](../../src/core/config.ts
 | Key | Type / default / layers | Meaning |
 |---|---|---|
 | `hosts` | mapping · `{}` · g | Named SSH hosts: ssh, port, identity_file, work_dir, repos, providers, limits, env. [Full host configuration](hosts.md). |
+| `perf` | mapping · 30m, 2048 MiB · g | Exclusive host wait and artifact size limit. |
+| `placement` | mapping · local · g | Automatic host placement, preference, failover and chat/cohort overrides. |
 | `host` | name · none · s | Execute this task on a configured host; keep the local report mirror and account plus host limits. |
+| `on_pass` | cohort or pattern · unset · s | Wait for the matching integration PASS. |
+| `at` | HH:MM · unset · s | Next daily local-time boundary for the order. |
+| `start_after` | ISO timestamp · unset · s | Earliest eligible perf start. |
+| `results` | relative path · unset · s | Perf result directory to copy back to the Mac. |
+| `artifacts` | list · [] · s | Perf inputs from Mac build directories. |
+| `reuse_worktree` | task ID · unset · s | Reuse a closed task’s registered worktree on its own host. |
+| `base_task` | task ID · unset · s | Use another task’s output or branch as the worktree base. |
 
 ## Layers and instance
 
@@ -33,7 +42,7 @@ Types/defaults below are cross-checked with [config.ts](../../src/core/config.ts
 | `setup.from_task` | task ID · none · s | `link-from` is an alias. Try a copy-on-write `node_modules` clone from a matching repository in this local task. |
 | `setup.node_modules` | `clone` or `off` · `off` · g p | Reuse compatible npm installs from `<AGENTCTL_HOME>/nm-store` on the same filesystem. The repository can override the global mode. |
 | `close` | mapping · `{}` · g p | Settings applied after closing a task. |
-| `close.cleanup` | list of relative paths or globs · `[]` · g p | Move matching ignored output to the OS Trash after closing the task. Globs match within one path component. A project list replaces the global one. |
+| `close.cleanup` | list of relative paths or globs · `[]` · g p | Delete matching Git-ignored output after closing the task, using `gc.delete_mode`. Globs match within one path component. A project list replaces the global one. |
 | `defaults` | mapping · `{}` · g p | Values for a spec that leaves them out: `agent`, `model`, `effort`. |
 | `defaults.agent` | active provider · none · g p | Agent when the spec has no `agent`. |
 | `defaults.model` | string · `default` · g p | Model when the spec has none. `default` passes no model flag. |
@@ -43,8 +52,16 @@ Types/defaults below are cross-checked with [config.ts](../../src/core/config.ts
 | `providers_config` | mapping · `{}` · g | Per-provider launch overrides: `providers_config.glm.command` and `providers_config.glm.env` (see [GLM](providers.md#glm-coding-plan-zai)). |
 | `providers_config.glm.command` | string · `claude-glm` · g | The executable that starts GLM tasks (one name or path, no arguments). |
 | `providers_config.glm.env` | mapping · `{CLAUDE_CODE_AUTO_MODE_SERVER: "0"}` · g | Environment of every GLM task, added to the built-in default; a key you set wins over the default. The Z.ai endpoint and token (`ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`) are refused: they come only from the wrapper. |
+| `providers_config.<p>.enforce_matrix` | boolean · `true` for codex, else `false` · g | Rewrite a spec outside the matrix cell of its class (explicit or inferred from the task name) to that cell; the preview shows `rewritten: X → Y (matrix)`. |
+| `providers_config.<p>.banned_models` | list of globs · `[]` (0.27.7: the gpt-6.2 ban is revoked) · g | Model IDs that never run (`*`, `?`). A banned model is replaced by the matrix cell of the class (feature when the class has none) even with `model_pin: true` or `enforce_matrix: false`; the preview shows `rewritten: X → Y (banned)`, `resume` and `move` replace it too, and every launch refuses it. `[]` bans nothing. A `model_matrix` cell that names a banned model is a config error. |
+| `providers_config.<p>.allowed_speeds` | list · `[standard]` for codex · g | Speeds a task may run at. Codex starts with `-c service_tier="default" -c features.fast_mode=false -c features.ultrafast_mode=false`; a Fast/Ultrafast reading (only the real Codex footer row, `<model> <effort> · <speed>`, or the session log `service_tier`; never prompt, preamble or agent text) makes the task needs-attention (`speed fast, expected standard`) and holds Codex starts on that host until a Standard reading (`agentctl speed`). See [speed guard](../configuration.md#speed-guard-codex). |
+| `providers_config.<p>.prompt_preamble` | string · codex: the speed gate · g | Paragraph before every task prompt of the provider (above `Model: …`). Codex default: ``Run on the default Codex service tier only. If the Codex footer shows another tier, stop and report `Werdykt: BLOCKED – speed <tier>`.``; `""` switches it off. |
+| `providers_config.codex.hooks` | boolean · `false` · g | Wire Codex hooks (SessionStart, UserPromptSubmit, PermissionRequest, Stop) with one stable command; they run after you trust it once in Codex `/hooks` (no trust bypass); `doctor` shows `trustStatus`. |
+| `model_matrix` | mapping · MODEL-MATRIX v1.9 · g | `{<class>: {<provider>: {model, effort}}}` over the dispatch matrix. v1.9 Codex: report `gpt-6-luna/low`; simple/smoke `gpt-6-luna/medium`; gate `gpt-6.2-sol/low`; visual-compare `gpt-6.1-terra/medium`; feature/bugfix/merge/creative/review `gpt-6.2-sol/medium`; hard/sim/visual/design `gpt-6.2-sol/high`; escalate `gpt-6.2-astra/high`. |
 | `start_failure` | mapping · `{keep_window: true}` · g | What a start that did not reach the agent's input leaves behind. |
 | `start_failure.keep_window` | boolean · `true` · g | `true`: the window of a failed start (the agent never showed its input) stays open for diagnosis, and its last screen is saved in `<state_dir>/<task>/start-failure-screen.txt` either way. `queue_retry` closes the leftover window first. `false`: the window is closed at once (the capture stays), so it cannot hold a provider slot. A window that waits for you (folder trust, first-run onboarding) is never closed. |
+| `launch` | mapping · `{grace_s: 120}` · g | Automatic recovery of an exited agent window. |
+| `launch.grace_s` | nonnegative seconds · `120` · g | Watch retries once after an exit before prompt confirmation or within this interval. |
 | `cache` | path · ~/Projects/cache · g | Directory with one folder per task, `<cache>/<task>/`: the only place the agents write to (reports). |
 | `state_dir` | path · `<config dir>/tasks` · g | agentctl's own state per task (`TASK.md`, `setup.log`, `event.json`, `notified.json`), out of the agents' reach. Closed tasks are archived next to it, in `archive/`. |
 | `tmux` | mapping · socket unset · g | Optional dedicated tmux server. |
@@ -70,6 +87,9 @@ Types/defaults below are cross-checked with [config.ts](../../src/core/config.ts
 | `task` | string · required · s | Task ID: uppercase letters, digits, `-`, `_`, starting with a letter, up to 40 characters (`NC-42`). The window is the lowercase ID. |
 | `agent` | active claude/codex/kimi/glm · `defaults.agent` · s | Agent that runs the task. Required unless a `defaults.agent` is set. |
 | `class` | one of the matrix classes · none · s | Task class from [data/model-matrix.yaml](../../data/model-matrix.yaml) (`report`, `simple`, `gate`, `smoke`, `feature`, `bugfix`, `review`, `merge`, `hard`, `sim`, `visual`, `visual-compare`, `design`, `creative`, `escalate`): with `agent`, the model and effort come from the matrix, before configured defaults. An explicit `model`/`effort` wins, with a preview warning when it contradicts the matrix. An unknown class is an error listing the classes; a class whose cell is `none` refuses that agent. |
+| `model_pin` | boolean · `false` · s | Keep `model`/`effort` outside the model matrix of an enforcing provider (codex by default); see [model matrix enforcement](../configuration.md#model-matrix-enforcement). |
+| `effort_pin` | boolean · `false` · s | With `effort_pin_reason`: keep a Codex effort above high (`xhigh`, `max`); otherwise `xhigh`/`max`/`ultra` run as `high` and the preview says `rewritten: codex effort xhigh → high (no effort_pin)`. See [effort pin](../configuration.md#effort-pin). |
+| `effort_pin_reason` | string · — · s | One line (≤ 200 characters) why the task needs more than high; required with `effort_pin: true`. |
 | `model` | string · `defaults.model`, else `default` · s | Model name passed to the agent. `default`: no model flag. |
 | `effort` | `low` `medium` `high` `xhigh` `max` · `defaults.effort`, else `high` · s | Effort level. Codex has no `max`. |
 | `repos` | list · required · s | At least one repository. The agent starts in the worktree of the first one. |
@@ -77,6 +97,7 @@ Types/defaults below are cross-checked with [config.ts](../../src/core/config.ts
 | `repos[].worktree` | path · `<worktree_root>/<repo>-<task>` · s | Where the new worktree goes. Must differ from `path`. |
 | `repos[].setup` | list of strings · none · s | Shell commands for this repository's own worktree (see `setup`). The chat cannot send it. |
 | `repos[].base` | git ref · none · s | Start point of the worktree. |
+| `repos[].base_task` | task ID · unset · s | Resolve one repository’s base from the named task. |
 | `repos[].branch` | string · none · s | Branch to create (or reuse). Without it the worktree is detached. |
 | `review_of` | task ID or list · none · s | The task(s) under review. For every listed task the reviewer must use another agent or another model than its author; the preview warns when the reviewer shares the author's provider. The first ID is the primary reviewed task. |
 | `review.mode` | `readonly-on-author` · own checkout · s | Use a stopped local author's worktree, with separate report and evidence under `cache`. Requires exactly one `review_of`. |
@@ -95,6 +116,8 @@ Types/defaults below are cross-checked with [config.ts](../../src/core/config.ts
 | `report.settle_s` | — | 30 seconds without report changes after an ended agent turn. Set with mapping syntax below. Zero disables the settling delay, not attempt checks. |
 | `report.path` | — | Canonical path in mapping syntax, compatible with legacy report: path. |
 | `report.paths` | — | Canonical first path and detection alternatives in mapping syntax, compatible with legacy report: [paths]. |
+| `cohorts` | mapping · none · g | Per cohort name: standing prompt text (below). |
+| `cohorts.<name>.preamble` / `.report_template` | string · none · g | Paragraph above the `Model: …` header / text before the report protocol of every task prompt in the cohort. The preview shows the spec's own prompt size. |
 | `cohort.done_grace_s` | `300` | Wait after the last observed membership or task-state change before announcing all reports ready. Adding work cancels the pending completion; persisted across watcher restarts. `0` restores immediate notices. |
 | `review` | disabled · global, project, spec | Automatic review settings. In a spec: `auto`, `false`, or `{agent, model, effort, prompt_template}`. |
 | `review.default` | `false` · global, project | `auto` schedules a review after a complete author report. Explicit spec `false` disables it. |
@@ -122,7 +145,7 @@ Types/defaults below are cross-checked with [config.ts](../../src/core/config.ts
 | `usage` | mapping · see below · g | Token usage and plan limits: thresholds, queue hold, tmux status line, where the agents keep their logs. |
 | `usage.warn` | percentage or mapping · `80` · g | From this percentage of a plan window `watch` sends one notification per window and reset. |
 | `usage.critical` | percentage or mapping · `95` · g | The same, louder; not below `warn`. |
-| `usage.queue_hold` | percentage, mapping or `false` · `false` · g · The queue does not start a task of a provider whose plan is above this percentage (in any window); `queue list` says so. `false`: the plan never holds the queue. Set live with MCP `set_limits` `queue_hold` or `agentctl limits set queue_hold=90 · off | queue_hold.<provider>=N`; a running watch applies it from its next tick. |
+| `usage.queue_hold` | percentage, mapping or `false` · `false` · g · The queue does not start a task of a provider whose plan is above this percentage (in any window); `queue list` says so. `false`: the plan never holds the queue. Request through MCP `set_limits` `queue_hold` or apply from the owner CLI `agentctl limits set queue_hold=90 · off | queue_hold.<provider>=N`; a running watch applies it from its next tick. |
 | `usage.status_line` | boolean · `true` · g | The plan percentages (`C 62% · X 18%`) in the tmux status line of the agentctl session. |
 | `usage.claude_tap` | boolean · `true` · g | `new` sets the `statusLine` of a Claude window to `agentctl usage-tap`, which records the plan limits that Claude gives only to a statusLine and passes your own statusLine on. `false`: Claude's limits are n/d. |
 | `usage.claude_dir` | path · `$CLAUDE_CONFIG_DIR`, else `~/.claude` · g | Where Claude Code keeps `projects/` (the transcripts). |
@@ -131,7 +154,7 @@ Types/defaults below are cross-checked with [config.ts](../../src/core/config.ts
 | `agents.<agent>.flags` | list of strings · `[]` · g | Extra flags appended to the agent command line. |
 | `agents.<agent>.effort_args` | list of strings · claude `['--effort', '{effort}']`, codex `['-c', 'model_reasoning_effort={effort}']` · g | Flags that carry the effort; `{effort}` is replaced. `[]` passes nothing. |
 | `agents.<agent>.ready_pattern` | regex · see below · g | The agent shows its input box. |
-| `agents.<agent>.ready_timeout` | seconds · `60` · g | How long `new` waits for `ready_pattern`. |
+| `agents.<agent>.ready_timeout` | seconds · `60` · g | How long `new` waits for `ready_pattern` (base value; `providers_config.<p>.ready_timeout_s` overrides it, and both scale with load1/cores up to 180 s). |
 | `agents.<agent>.trust_pattern` | regex · see below · g | The agent shows its folder-trust dialog. agentctl never answers it. |
 | `agents.<agent>.dialog_pattern` | regex · claude and glm: the first-run onboarding screens (see below), codex `'Update available\|Skip until next version'` · g | Another startup dialog a human must answer (the Codex "Update available" modal, Claude Code's first-run onboarding: theme picker, "Security notes … Press Enter to continue", login choice): `new` stops at it at once as needs-input (with a clear line and a notification, the window stays) instead of failing after `ready_timeout`; once you have answered it, watch carries on with folder trust, the input and the prompt. agentctl never answers it. Codex task windows also start with `-c check_for_update_on_startup=false`, so a current Codex does not show the modal at all. |
 | `agents.<agent>.trust_timeout` | seconds · `600` · g | How long `new` waits for you to answer the trust dialog. |
@@ -144,7 +167,7 @@ Types/defaults below are cross-checked with [config.ts](../../src/core/config.ts
 | `agents.<agent>.limit_patterns` | list of regexes · see below · g | The usage limit is used up (state `limited`). A message has to open its line, so a diff or a quoted sentence is not taken for one. |
 | `agents.<agent>.background_patterns` | list of regexes · see below · g | The agent waits for its own shells or monitors (state `background`). |
 | `capacity` | mapping · see below · g | Dispatcher capacity settings. |
-| `capacity.load_threshold` | positive number · 3 × logical CPUs · g | Watch emits machine-load-high and machine-load-recovered on 1-minute load crossings. Capacity JSON/text and status --detail include load (1/5/15 min) and free memory bytes. |
+| `capacity.load_threshold` | positive number · 3 × logical CPUs for alerts · g | Watch emits machine-load-high and machine-load-recovered on 1-minute load crossings. Queue admission uses the explicit threshold when `queue.hold_on_load: true` is set. |
 | `capacity.snapshot` | boolean · true · g | Add both providers' capacity to new and queue responses. |
 | `capacity.stale_minutes` | integer 1–10080 · 30 · g | Reading age that sets stale; emits one event per reading while that provider has active task windows. |
 | `capacity.sample_limit` | integer 2–10000 · 2048 · g | Maximum combined provider samples in `usage-samples.jsonl` (under 10 MB even at maximum). Each distinct usage reading is sampled; repeated timestamps do not create samples. |
@@ -178,22 +201,29 @@ Types/defaults below are cross-checked with [config.ts](../../src/core/config.ts
 
 | Global key | Default | Effect |
 | --- | --- | --- |
-| `quotas` | absent | Enables chat-aware admission. Existing configurations keep the provider-only scheduler without this section. |
-| `quotas.chats.<name>.<provider>` | inherit `quotas.default.<provider>` | Maximum simultaneous tasks for one chat. Use a nonnegative integer. A share of `0` blocks starts for that chat and provider. |
-| `quotas.default.<provider>` | unbounded within the global limit | Shared ceiling for owners without a configured chat and for older tasks without an owner. Named chats also inherit it for missing provider keys. |
-| `quotas.floor.<provider>` | `1` for a named chat with a finite positive share, `0` otherwise | Priority for eligible queued work while the chat runs fewer than this many tasks. Applies up to each share. If the floors exceed the global limit, agentctl caps them in chat-name order with the default bucket last. |
-| `quotas.overprovision` | `1.5` | Budget multiplier, at least `1`. `doctor` and MCP `config_show` warn when finite shares exceed the budget or requested floors exceed the global limit. The owner can save an over-budget allocation. |
-| `quotas.cohorts.<cohort>` | absent | Fallback owner for a cohort, matched without regard to case. The value is a chat name or `chat:<name>`. |
-| `quotas.per_host` | `false` | With `true`, each host and the local dispatcher have separate share counts. The provider cap and the floor count stay global. |
-| `quotas.self_service` | `off` | `within_overprovision` lets a WALL chat change its own shares while the affected totals fit the budget. |
+| `limits.change_policy` | `owner-approve` | MCP `set_limits` submits a request. The owner decides in board `L` or with `agentctl limits approve ID` / `reject ID` within two hours. `direct` restores the previous MCP permission and confirmation flow. |
+| `limits.profiles.<name>` | absent | Maps providers to caps (`0` for unlimited, `off` for disabled). Optional `shares: {nc: 40}` overrides chat percentages while active. Missing entries inherit the base configuration. |
+| `limits.schedule` | absent | Daily profile switches using `timezone` (IANA) and `switches` (quoted local `HH:MM` keys mapped to profile names). A missing spring hour shifts ahead by the DST gap. An autumn switch uses the first occurrence of its local time. |
+| `limits.active_profile`, `limits.timed_overrides` | absent | Agentctl persists manual profile selection and timed provider ceilings here. Use the board or CLI to edit them. |
+| `quotas` | absent | Enables chat-aware admission. |
+| `quotas.chats.<name>.share` | absent | A percentage from 0 to 100. For a positive share, the effective ceiling is `max(floor, round(global × overprovision × share / 100))`. A zero share or disabled provider gives zero slots. A positive share of an unlimited provider has no ceiling. |
+| `quotas.chats.<name>.<provider>` | inherit | A nonnegative integer overrides the calculated ceiling for that provider. |
+| `quotas.default.<provider>` | unbounded within the global limit | Shared ceiling for owners without a configured chat and older tasks without an owner. Named chats inherit this when they specify neither a share nor a provider override. |
+| `quotas.floor` | `1` for a named chat with a positive ceiling | A nonnegative integer overrides the default floor for percentage quotas. Existing provider mappings are also accepted. The effective admission floors are allocated in chat-name order up to the global limit, with the default bucket last. |
+| `quotas.overprovision` | `1.5` | Multiplier of at least `1`. Doctor and MCP `config_show` report over-budget allocations and floors. The provider's global cap still bounds admission. |
+| `quotas.cohorts.<cohort>` | absent | Case-insensitive fallback owner for a cohort. Use a chat name, `chat:<name>` or `default`. |
+| `quotas.per_host` | `false` | When true, ceiling use is counted per host. Provider caps and floor use remain global. |
+| `quotas.self_service` | `off` | In `direct` mode, `within_overprovision` allows a WALL chat to adjust its own allocation within the budget. |
 
-The owner is fixed at registration. Agentctl uses the first available value from MCP `as: "chat:<name>"`, `wall.chats.<name>.clients`, spec `owner:`, `quotas.cohorts`, and the default bucket. The spec accepts a chat name, `chat:<name>` or `default`. Existing ownerless tasks start in the default bucket when you enable quotas.
+The dispatcher assigns task ownership at registration from MCP `as: "chat:<name>"`, the `wall.chats.<name>.clients` mapping, spec `owner:`, `quotas.cohorts`, then the default bucket. The queue serves eligible chats below their floor first, then by the lowest used/ceiling ratio, then by priority and order. Manual reservations and counted external sessions consume global places. `limits.count_report_ready` controls both counts for report-ready windows.
 
-A provider slot and a chat slot must both be free. The queue first serves eligible chats below their floor, then the lowest used/share ratio, then its existing priority and order. Floors apply only while work is queued and never preempt running tasks. Manual reservations and counted external sessions consume global places. `limits.count_report_ready` controls whether report-ready windows consume places in both counts.
+Use `agentctl limits set quota.nc.share=40` for a percentage or `quota.nc.claude=4` for an absolute override. A permanent edit changes the active profile's value if that profile defines the setting, and the base value otherwise. `agentctl limits profile night` keeps the selection until the next scheduled switch, or until changed if there is no schedule. `agentctl limits set claude=10 --until 23:00` temporarily overrides both base and profile ceilings. It reverts to the profile then in effect. HH:MM uses the dispatcher's local time. ISO timestamps and durations such as `3h` are also accepted.
 
-The owner can edit `agentctl limits set quota.nc.claude=4 overprovision=1.5` or preview and confirm MCP `set_limits` with `as: "chat:agentctl"`, `quota: {chat: nc, claude: 4}` and/or `overprovision`. With quotas enabled, other chats can only use self-service when configured. Bind the owner MCP client in `wall.chats.agentctl.clients` and bind the other clients to their chats to check declarations against the connection's client name. WALL identities and client names are intended for trusted clients sharing this instance. For quota or global limit changes, watch records a `limits-changed` event and one `info` post on WALL channel `agentctl` with the old and new values and the source, either the MCP chat identity or `config edit`.
+The board, CLI and MCP `limits` and `capacity` show effective ceilings. MCP `config_show` returns them in `effective_chat_ceilings`. Each applied settings change produces one WALL info on `agentctl` with the source, old and new values, and effective ceilings. The original decision-request changes status after approval, rejection or expiry. Timed provider pauses (`hold`) and the GLM peak hold bypass owner approval. A running watch applies time-based changes to admission and records their events. [Limits for several chats](tutorial.md#limits-for-several-chats) walks through migration.
 
 ## Watch, board and notifications
+
+Board, limits and doctor show when a config edit was first rejected and the timestamp of the version still in use. A tool response from an MCP server older than the running watch carries a version warning. Watch refreshes worktree sizes in bounded batches and saves observed transitions for replay if journaling is delayed. `events_since` lists the names of unpulled reports for its scope within the response budget.
 
 | Key | Type / default / layers | Meaning |
 |---|---|---|
@@ -207,6 +237,7 @@ The owner can edit `agentctl limits set quota.nc.claude=4 overprovision=1.5` or 
 | `watch.waiting_after` | seconds · `120` · g | How long an idle task may wait before it is worth a notification. |
 | `watch.window_icons` | `true`, `false` or mapping · `true` · g | State icon in front of tmux window names. A mapping replaces single icons by state name (`{working: "▶", needs-input: "❓"}`); `false` leaves the names alone. |
 | `watch.status_line` | boolean · `true` · g | `watch --tmux` shows the task counts in the status bar of the agentctl session. |
+| `watch.native_state` | boolean · `true` · g | Settle working/idle windows from the Claude session registry + transcript and the Codex rollout instead of capturing every screen each poll; the screen stays the fallback. `false`: capture every window (pre-0.27.5). |
 | `notify.backend` | `auto`, `terminal-notifier`, `osascript` · `auto` · g | Channel of desktop notifications. `auto` tries terminal-notifier (a click goes to the window) and falls back to osascript when it fails. |
 | `notify.events` | boolean · `true` · g | The agents report questions, end of turn and limits to `agentctl event` (Claude hooks, Codex `notify`). `false`: screen reading only. |
 | `notify.turn_end` | boolean · `true` · g | A notification when a turn ends and the agent waits. `false`: only questions, reports and limits. |
@@ -261,10 +292,12 @@ The selection covers the full width of the list pane, including the gaps between
 | `wall.chats` | mapping · `nc` (`nc`, `agentctl`, `shared:*`), `hems` (`hems`, `agentctl`, `shared:*`), `agentctl` (`agentctl`, `shared:*`) · g | The chats that may name themselves with `as: "chat:<name>"`. Any other name is unknown: it reads only `agentctl` and posts nothing. |
 | `wall.chats.<name>.channels` | list · `[agentctl]` · g | Channels (patterns like `shared:*`) the chat reads and may post in (posting also needs the chat among the channel's authors). `agentctl` is always readable. |
 | `wall.chats.<name>.clients` | list · `[]` · g | MCP client names (the client's initialize name) that are this chat without an explicit `as`. |
+| `wall.chats.<name>.preamble` | string · none · g | Paragraph above the `Model: …` header of every task this chat orders (owner `chat:<name>`). |
 | `wall.subscriptions` | mapping · own channel + `agentctl` + `shared:*` · g | Per chat (or MCP client) name: the channels whose `WALL` events `events_since` returns. Limited to what the chat reads. The owner (CLI, board) sees everything. |
 | `wall.ref_roots` | list · `[~/Projects/cache]` · g | A path in `refs` must be under one of these; nothing is read from it (refs only, no attachments). |
 | `queue.enabled` | boolean · `true` · g | `false`: `watch` never starts a queued task (entries can still be added and listed). |
 | `queue.parallel_starts` | positive integer · `2` · g | Most queued tasks that `watch` is in the middle of starting (worktree, setup, waiting for the agent or for the folder-trust dialog) at the same time. |
+| `queue.hold_on_load` | bool · `false` · g | When true, the queue holds above the explicit load threshold and reports the reason. |
 | `cancel.grace` | seconds (0 or more) · `5` · g | Time between the interrupt key and the closing of the window of a task that is cancelled while it works. `0`: the window is closed at once. |
 | `collisions.enabled` | boolean · `true` · g | `false`: no `COLLIDE` column, no marker on the board, no notification. `agentctl overlap` still works. |
 | `collisions.interval` | positive number · `300` · g | Seconds between two checks by `watch`. |
@@ -276,12 +309,67 @@ The selection covers the full width of the list pane, including the gaps between
 | `disk.critical_gb` | `20` | Critical below this space; must not exceed warn_gb. |
 | `disk.workers` | `2` | Process-wide tree-measurement worker cap shared by disk facts, capacity, previews and GC; integer 1–8. A lower reloaded cap admits no new work until existing workers drain below it. |
 | `disk.measurement_timeout_s` | `600` | Maximum execution time of a tree measurement. A timed-out worker is terminated and frees its slot; reads retain the last known value and report a measurement error. |
-| `git` | mapping | Worktree checkout and setup limits. |
-| `git.timeout_s` | `600` | Positive timeout in seconds for worktree add (including checkout) and each setup command. |
+| `git` | mapping | Worktree checkout limits. |
+| `git.timeout_s` | `600` | Positive timeout in seconds for the Git checkout stage. |
+| `start_lock_stale_s` | `180` | Seconds before reclaiming a lock without an owner. A lock with an exited PID can be reclaimed immediately. |
+| `setup.timeout_s` | `900` | Total setup budget in seconds for each task. Use the global setup mapping to set it. The existing command list syntax still works. |
+| `gc.delete_mode` | `delete` | Delete eligible cache, stale node_modules and close cleanup directly. `trash` records the resulting OS Trash path and purges the recorded item. Git only forces removal for explicitly authorized dirty task IDs. |
 | `gc` | mapping | Integration cleanup settings. |
 | `gc.after_integration` | `propose` | `propose` prepares a request-ID GC plan on local `main`/`master` advances and routes a WALL message to each owning chat. `off` disables proposals. |
 | `mcp.client` | — | Optional stable suffix to clientInfo.name that intentionally shares a cursor between sessions. Tool parameter client overrides it. By default each session consumes independently from its initialization checkpoint; new sessions inherit the client high-water mark. |
 | `mcp.max_response_kb` | `8` | Limit of each serialized MCP tool result in KiB (1–1024). Larger results return fragments through `response_page`; continuation never repeats the operation. |
+| `mcp.response_budget_s` | `8` | MCP deadline in seconds (>0–50); default 8. Use 25 on heavily loaded hosts. Direct report reads bypass this shared deadline. |
+
+## Disk management
+
+Disk limits are in GiB. `disk.warn_gb` (50) and `disk.critical_gb` (20) classify available space per volume. `disk.min_free_start_gb` (30) holds local and queued starts below that threshold or when a fresh reading is unavailable. With automatic GC enabled, a measured local start hold also schedules a run and identifies it in the held reason.
+
+The owner enables automatic GC in `config.yaml`. Merge the following into the existing `disk` section. This is the recommended safe start (0.26.4): run it with `dry_run: true` for 24 hours. In that mode watch only posts the plan (`Automatyczne GC — plan`) to the `agentctl` WALL channel and the journal. Check those plans and the run time (`czas … s`) in each entry, then set `dry_run: false`.
+
+~~~yaml
+disk:
+  auto_gc:
+    enabled: true
+    dry_run: true            # first 24 h: WALL plan only; then false
+    trigger_free_gb: 50
+    target_free_gb: 60
+    older_than: 2d
+    categories: [own_trash, stale_node_modules, closed_clean_worktrees, closed_task_cache]
+    max_per_run_gb: 50
+    max_run_s: 300
+    report_every: 12h
+    ignored_ok: [node_modules, .cache/vite, dist, coverage, .turbo]
+    cohorts_exclude: []
+~~~
+
+Automatic GC is off by default. Defaults:
+
+- The trigger defaults to `disk.warn_gb`.
+- The target defaults to the highest of the trigger, warning and start thresholds.
+- The budget is 50 GiB of estimated data per run.
+- `max_run_s` (default 300) is the wall-clock limit of one run.
+- `report_every` (default `12h`) repeats an unchanged WALL plan after this interval. Changes to the plan are reported when the preview completes. A preview that reaches its deadline resumes on the next watch run in the same process. Skipped categories show measured GiB, sample age and outstanding readings. Pinned rows count distinct tasks and show the owner actions.
+- `ignored_ok` lists git-ignored paths that a worktree may hold and still be removed. A bare name such as `node_modules` matches at any depth; a path with `/` such as `.cache/vite` is relative to the worktree root.
+
+Watch checks the internal and configured external volumes independently. It processes categories in order and checks each candidate only when it is the next one needed. It checks free blocks after each removal and stops at the target, the run budget, `max_run_s`, or when no candidates remain. One run shares one inventory of task records, one index of declared links and real symlinks, and one read of the reports. Inside `node_modules`, only the package level is read for symlinks. Every walk yields to the event loop, so the watch tick stays responsive.
+
+Only verifiable agentctl data is eligible. The following stays:
+
+- pinned, active, dirty, unpushed, linked, protected-branch and `keep_cache` data;
+- reports and excluded cohorts;
+- worktrees with ignored files outside `ignored_ok` (for example `.env` or `.cache/evidence`);
+- worktrees whose ignored files a report names;
+- everything a queued, starting or needs-attention task still needs: the tasks named by `review_of`, `after` and `base: "@TASK"`, the task itself (a retry reuses its worktree), and paths named in its spec or prompt.
+
+Before deleting, watch takes the same path claim as a start, under the start lock. It then rechecks the queue, ownership, age and filesystem boundaries. A start that needs the same path waits until the deletion ends. A path claim records its time and the start time of its process, so a reused PID cannot pin a path.
+
+Only watch runs automatic GC. When a CLI or MCP start meets a local disk hold, it leaves `auto-gc-kick.json` for the next watch tick and does not delete anything itself. Ctrl-C on watch lets the current item finish and stops before the next one. A config reload stops a run only when the `disk.auto_gc` settings changed.
+
+Each changed plan or run result goes to the journal and the `agentctl` WALL channel. It records the duration and the bytes freed according to `statfs`.
+
+Preview Trash with `agentctl gc --purge-trash`, then use `--apply` to confirm. In MCP, call `gc` with `purge_trash: true`, get the preview token (poll by `request_id` when watch prepares the plan), and confirm the same token. Receipts identify the exact items. Legacy candidates have a separate section and require agentctl ownership markers. Actual reclaimed space is recorded from free blocks on each affected filesystem. The owner may authorize named dirty worktrees with `--force-dirty TASK` or MCP `force_dirty: [TASK]`; those overrides are journaled.
+
+MCP GC writes require `gc` in `mcp.allow`. Set `mcp.gc_scope` to `all` (default), `own-cohort` (the configured chat may apply plans only to cohorts it exclusively owns), or `owner` (GC writes through the owner CLI). With `own-cohort`, supply `as: "chat:<name>"` or use a client mapped in `wall.chats`. A confirmed plan is checked again when watch applies it.
 
 ## Example
 
@@ -386,6 +474,7 @@ Project default links to closed/cancelled/archived task worktrees are errors, in
 | Key | Default | Meaning |
 |---|---|---|
 | `disk.min_free_start_gb` | `30` | Minimum fresh free GiB before a queued start. |
+| `disk.min_free_state_gb` | `5` | Minimum fresh free GiB on each state and cache volume. |
 | `queue.max_parallel_setups` | `2` | Maximum concurrent worktree/setup phases. |
 | `notify.attention_after_min` | `15` | Minutes before one desktop/phone/WALL escalation. |
 | `providers_config.<p>.peak` | `glm: Singapore 14:00–18:00 mon-fri` | Windows {days, from, to, tz}; IANA time zone; peak: [] disables. |

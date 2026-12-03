@@ -129,6 +129,162 @@ export function matrixKimiModels(matrix: MatrixClass[] = modelMatrix()): string[
  */
 export function explicitOnlyModel(agent: ProviderId, model: string): boolean {
   if (agent === 'kimi') return model.replace(/^kimi-code\//, '').startsWith('k3.1-pro');
-  if (agent === 'codex') return model === 'gpt-6-astra';
+  if (agent === 'codex') return /^gpt-6(?:\.\d+)?-astra$/.test(model);
   return false;
+}
+
+// ---- MODEL-MATRIX v1.9: the dispatch matrix (owner decision 2026-11-29 07:46: OpenAI recommendations adopted, gpt-6.2 ban revoked)
+
+/** A `model_matrix:` override in the global config: class -> provider -> {model, effort}. */
+export type MatrixOverrides = Record<string, Partial<Record<ProviderId, MatrixCell>>>;
+
+/**
+ * MODEL-MATRIX v1.9 for Codex (OpenAI recommendations): report gpt-6-luna/low, simple and smoke gpt-6-luna/medium, gate
+ * gpt-6.2-sol/low, visual-compare gpt-6.1-terra/medium, feature/bugfix/merge/creative/review gpt-6.2-sol/medium, hard/sim/visual/design
+ * gpt-6.2-sol/high, escalate gpt-6.2-astra/high. The other providers keep the shipped class table. This overlay drives the spec key
+ * `class:` and the enforcement; the default equivalents table (`move`) keeps data/model-matrix.yaml.
+ */
+export const MATRIX_V19_CODEX: Readonly<Record<string, MatrixCell>> = {
+  report: { model: 'gpt-6-luna', effort: 'low' },
+  simple: { model: 'gpt-6-luna', effort: 'medium' },
+  gate: { model: 'gpt-6.2-sol', effort: 'low' },
+  smoke: { model: 'gpt-6-luna', effort: 'medium' },
+  'visual-compare': { model: 'gpt-6.1-terra', effort: 'medium' },
+  feature: { model: 'gpt-6.2-sol', effort: 'medium' },
+  bugfix: { model: 'gpt-6.2-sol', effort: 'medium' },
+  merge: { model: 'gpt-6.2-sol', effort: 'medium' },
+  creative: { model: 'gpt-6.2-sol', effort: 'medium' },
+  review: { model: 'gpt-6.2-sol', effort: 'medium' },
+  hard: { model: 'gpt-6.2-sol', effort: 'high' },
+  sim: { model: 'gpt-6.2-sol', effort: 'high' },
+  visual: { model: 'gpt-6.2-sol', effort: 'high' },
+  design: { model: 'gpt-6.2-sol', effort: 'high' },
+  escalate: { model: 'gpt-6.2-astra', effort: 'high' },
+};
+let v19: MatrixOverrides | undefined;
+/** Computed on first use: config.ts imports this module while it is itself being loaded. A class v1.9 does not name runs feature. */
+export const matrixV19 = (): MatrixOverrides => (v19 ??= Object.fromEntries(classNames().map((name) => [name, { codex: MATRIX_V19_CODEX[name] ?? MATRIX_V19_CODEX.feature! }])) as MatrixOverrides);
+
+/** The shipped matrix with the v1.9 overlay and then the user's `model_matrix:` cells. */
+export function dispatchMatrix(overrides: MatrixOverrides = {}, base: MatrixClass[] = modelMatrix()): MatrixClass[] {
+  return base.map((cls) => ({ ...cls, cells: { ...cls.cells, ...(matrixV19()[cls.name] ?? {}), ...(overrides[cls.name] ?? {}) } }));
+}
+
+/** Providers whose specs are rewritten to the matrix by default (`providers_config.<p>.enforce_matrix`). */
+export const ENFORCE_MATRIX_DEFAULT: Readonly<Record<ProviderId, boolean>> = { claude: false, codex: true, kimi: false, glm: false };
+
+/**
+ * The class a spec without `class:` gets from its task name (a spec with `review_of` is a review): -REVIEW → review, -FIX-n / -HOTFIX → bugfix, MERGE-TRAIN /
+ * INTEGRATION / -MERGE → merge, PERF / -GATE → gate, -REPORT → report, -SMOKE → smoke, -SIM → sim, -DESIGN → design; else feature.
+ */
+export function inferClass(task: string): string {
+  const t = task.toUpperCase();
+  const word = (w: string) => new RegExp(`(?:^|[-_])${w}(?:$|[-_\\d])`).test(t);
+  if (word('REVIEW') || word('REV')) return 'review';
+  if (word('FIX') || word('HOTFIX') || word('BUGFIX')) return 'bugfix';
+  if (/MERGE-TRAIN|INTEGRATION/.test(t) || word('MERGE')) return 'merge';
+  if (/PERF/.test(t) || word('GATE')) return 'gate';
+  if (word('REPORT')) return 'report';
+  if (word('SMOKE')) return 'smoke';
+  if (word('SIM')) return 'sim';
+  if (word('DESIGN')) return 'design';
+  return 'feature';
+}
+
+export interface MatrixDecision {
+  /** The class the decision used, and whether it came from the task name. */
+  class: string;
+  inferred: boolean;
+  model: string;
+  effort: Effort;
+  /** Set when the order was outside the matrix and was rewritten: "gpt-6.1-sol/high". */
+  rewrittenFrom?: string;
+  /** The order stayed outside the matrix because the spec says `model_pin: true`. */
+  pinned?: boolean;
+}
+
+/**
+ * Enforce the matrix on one resolved order: when the provider enforces it and the spec does not pin its model, a model/effort
+ * that differs from the class cell becomes the cell. A class without a cell for the provider leaves the order as it is.
+ */
+export function enforceOrder(input: { agent: ProviderId; model: string; effort: Effort; class: string; inferred: boolean; enforce: boolean; pin: boolean; matrix: MatrixClass[] }): MatrixDecision {
+  const cell = matrixClass(input.class, input.matrix)?.cells[input.agent];
+  const base: MatrixDecision = { class: input.class, inferred: input.inferred, model: input.model, effort: input.effort };
+  if (!input.enforce || !cell || (cell.model === input.model && cell.effort === input.effort)) return base;
+  if (input.pin) return { ...base, pinned: true };
+  return { ...base, model: cell.model, effort: cell.effort, rewrittenFrom: `${input.model}/${input.effort}` };
+}
+
+// ---- EFFORT0277-PIN (owner decision 2026-11-29 07:46): no effort above high on Codex without an explicit pin and its reason
+
+/** Providers whose efforts above high (xhigh, max, ultra) run as high unless the spec says `effort_pin: true` with `effort_pin_reason`. */
+export const EFFORT_PIN_PROVIDERS: readonly ProviderId[] = ['codex'];
+const ABOVE_HIGH: readonly string[] = ['xhigh', 'max'];
+
+/**
+ * Cap one resolved effort: on a capped provider an effort above high becomes high (`from` says what was asked), unless pinned.
+ * `label` is the effort as written when it is not an Effort itself (`ultra`, parsed as max); a pinned ultra is an error.
+ */
+export function capEffort(input: { agent: ProviderId; effort: Effort; label?: string | undefined; pin: boolean }): { effort: Effort; from?: string; pinned?: boolean; error?: string } {
+  const asked = input.label ?? input.effort;
+  if (!EFFORT_PIN_PROVIDERS.includes(input.agent) || (!ABOVE_HIGH.includes(input.effort) && asked !== 'ultra')) return { effort: input.effort };
+  if (!input.pin) return { effort: 'high', from: asked };
+  if (asked === 'ultra') return { effort: input.effort, error: `effort ultra cannot be pinned for ${input.agent}: pin xhigh (the highest effort ${input.agent} accepts) or drop effort_pin` };
+  return { effort: input.effort, pinned: true };
+}
+
+/** Preview lines: the class (and where it came from) and the rewrite to the matrix. */
+export function matrixPreviewLines(spec: { agent: string; model: string; effort: string; class?: string | undefined; classInferred?: boolean | undefined; matrixRewrite?: { from: string; to: string; banned?: string } | undefined; matrixPinned?: boolean | undefined; effortCap?: { from: string; to: string } | undefined; effortPin?: string | undefined }): string[] {
+  const lines: string[] = [];
+  if (spec.class && spec.classInferred) lines.push(`  class:    ${spec.class} (inferred from the task name)`);
+  if (spec.matrixRewrite) lines.push(`  rewritten: ${spec.agent} ${spec.matrixRewrite.from} → ${spec.matrixRewrite.to} (${spec.matrixRewrite.banned ? 'banned' : 'matrix'})`);
+  if (spec.matrixPinned) lines.push(`  model_pin: ${spec.agent} ${spec.model}/${spec.effort} kept outside the matrix (class ${spec.class})`);
+  if (spec.effortCap) lines.push(`  rewritten: ${spec.agent} effort ${spec.effortCap.from} → ${spec.effortCap.to} (no effort_pin)`);
+  if (spec.effortPin) lines.push(`  effort_pin: ${spec.agent} effort ${spec.effort} kept: ${spec.effortPin}`);
+  return lines;
+}
+
+/** EFFICIENCY0278: a task prompt above this many bytes gets a preview warning; standing rules belong in the repository's AGENTS.md. */
+export const PROMPT_WARN_BYTES = 3072;
+/** Preview line for a long task prompt (`new`/`queue`), or nothing. */
+export function promptSizeLines(spec: { prompt: string }): string[] {
+  const bytes = Buffer.byteLength(spec.prompt, 'utf8');
+  return bytes > PROMPT_WARN_BYTES ? [`  warning:  prompt ${(bytes / 1024).toFixed(1)} KB > 3 KB; move standing rules to the repository's AGENTS.md (docs/en/agents-md-efficiency.md)`] : [];
+}
+
+// ---- Banned models (owner decision 2026-11-28 20:37 banned the gpt-6.2 line; revoked 2026-11-29 07:46: no default ban)
+
+/** `providers_config.<p>.banned_models` when the config does not set it: globs of model IDs that never run (none since 0.27.7). */
+export const BANNED_MODELS_DEFAULT: Readonly<Record<ProviderId, readonly string[]>> = { claude: [], codex: [], kimi: [], glm: [] };
+
+/** A model-ID glob: `*` any run of characters, `?` one character, everything else literal; whole ID, case-insensitive. */
+export const globRegExp = (glob: string): RegExp => new RegExp(`^${glob.split('').map((c) => c === '*' ? '.*' : c === '?' ? '.' : c.replace(/[.+^${}()|[\]\\/-]/g, '\\$&')).join('')}$`, 'i');
+
+/** The provider's banned globs: the config list (an empty list unbans everything) or the default. */
+export function bannedModelsOf(config: { providersConfig?: Partial<Record<ProviderId, { bannedModels?: string[] }>> | undefined }, agent: ProviderId): readonly string[] {
+  return config.providersConfig?.[agent]?.bannedModels ?? BANNED_MODELS_DEFAULT[agent];
+}
+
+/** The glob that bans `model`, if any. */
+export const bannedBy = (model: string, globs: readonly string[]): string | undefined => globs.find((g) => globRegExp(g).test(model));
+
+export type BanReplacement = { model: string; effort: Effort; glob: string } | { glob: string; error: string };
+
+/**
+ * A banned model is always replaced (enforce_matrix and model_pin do not matter) by the matrix cell of the class, or of feature when
+ * the class has no cell for the provider. undefined: the model is not banned. A cell that is banned too is an error, never a launch.
+ */
+export function replaceBanned(input: { agent: ProviderId; model: string; class?: string | undefined; matrix: MatrixClass[]; banned: readonly string[] }): BanReplacement | undefined {
+  const glob = bannedBy(input.model, input.banned);
+  if (!glob) return undefined;
+  const cells = [input.class, 'feature'].flatMap((name) => { const cell = name ? matrixClass(name, input.matrix)?.cells[input.agent] : undefined; return cell ? [{ name: name!, cell }] : []; });
+  const usable = cells.find((c) => !bannedBy(c.cell.model, input.banned));
+  if (usable) return { model: usable.cell.model, effort: usable.cell.effort, glob };
+  const tried = cells.map((c) => `${c.name} ${c.cell.model}`).join(', ') || 'no matrix cell';
+  return { glob, error: `${input.agent} ${input.model} is banned (providers_config.${input.agent}.banned_models: ${glob}) and the matrix has no allowed model to run instead (${tried}); set model_matrix.${input.class ?? 'feature'}.${input.agent} to an allowed model` };
+}
+
+/** `replaceBanned` against the configured dispatch matrix and ban list: resume, move and the launch guard use it. */
+export function banReplacement(config: { modelMatrix?: MatrixOverrides | undefined; providersConfig?: Partial<Record<ProviderId, { bannedModels?: string[] }>> | undefined }, agent: ProviderId, model: string, cls?: string): BanReplacement | undefined {
+  return replaceBanned({ agent, model, class: cls, matrix: dispatchMatrix(config.modelMatrix), banned: bannedModelsOf(config, agent) });
 }

@@ -132,7 +132,7 @@ describe('events: what `new` hands to the agents', () => {
 
   it('Claude: a settings file with the four hooks, each calling agentctl event with the task', () => {
     const settings = buildClaudeSettings('NC-1', SELF) as { hooks: Record<string, { hooks: { type: string; command: string; timeout: number }[] }[]> };
-    assert.deepEqual(Object.keys(settings.hooks), ['Notification', 'Stop', 'StopFailure', 'UserPromptSubmit', 'SessionStart']);
+    assert.deepEqual(Object.keys(settings.hooks), ['Notification', 'Stop', 'StopFailure', 'UserPromptSubmit', 'SessionStart', 'PermissionRequest', 'SessionEnd']);
     for (const [name, kind] of [['Notification', 'notification'], ['Stop', 'stop'], ['StopFailure', 'stop-failure'], ['UserPromptSubmit', 'user-prompt-submit']] as const) {
       const hook = settings.hooks[name]?.[0]?.hooks[0];
       assert.equal(hook?.type, 'command');
@@ -151,7 +151,7 @@ describe('events: what `new` hands to the agents', () => {
     assert.deepEqual(w.args, ['--settings', file]);
     assert.equal(w.files[0]?.path, file);
     assert.deepEqual(Object.keys(JSON.parse(w.files[0]?.content as string)), ['hooks', 'statusLine', 'promptSuggestionEnabled']);
-    assert.match(w.note, /UserPromptSubmit, Notification, Stop and StopFailure/);
+    assert.match(w.note, /UserPromptSubmit, Notification, PermissionRequest, Stop, StopFailure and SessionEnd/);
   });
 
   it('paths with spaces or quotes survive the shell in a hook command', () => {

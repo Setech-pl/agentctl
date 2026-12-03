@@ -9,12 +9,14 @@ const root = path.resolve(import.meta.dirname, '..');
 const bt = String.fromCharCode(96);
 const code = (s: string) => bt + s + bt;
 const pl: Record<string, string> = {
- hosts: 'Zdrowie hostów SSH: połączenie, GPU, dysk, tmux, CLI i klony; host: w spec uruchamia zadanie zdalnie z lokalną kopią raportu.',
+ hosts: 'Stan hostów, wybór miejsca, dostępność właściciela i rezerwacje perf.',
+ hosts_pause: 'Zarezerwuj host dla właściciela, opcjonalnie do określonej godziny.',
+ hosts_resume: 'Zwolnij ręczną rezerwację hosta.',
  status: 'Stan zadań i raportów; cache podaje wiek, po 5 min krótki fallback kolejki/dziennika.',
  events_since: 'Przyrost według as czatu (client nadpisuje), otwarta skrzynka WALL; peek zachowuje kursor.',
  gc_preview: 'Chroniony plan sprzątania z rozmiarami i powodami pominięcia; bez usuwania.',
  limits: 'Limity slotów, zajętość, rezerwacje, kolejka i obowiązujący queue_hold.',
- set_limits: 'Zmień limity, queue_hold i czasowe hold (HH:MM/ISO/3h/off); zapis synchroniczny.',
+ set_limits: 'Złóż właścicielowi wniosek o zmianę limitów, progu kolejki, kwot lub profilu. Czasowy hold działa bezpośrednio po potwierdzeniu.',
  reserve: 'Zarezerwuj sloty dla agentów uruchamianych ręcznie.',
  version: 'Wersja procesu MCP, skrypt, PID, czas startu i wersja stabilnej kopii na dysku.',
  peek: 'Ostatnie linie okna bez stopki, pytanie, stan kolejki promptów lub zapis błędu startu.',
@@ -26,6 +28,7 @@ const pl: Record<string, string> = {
  cohort_list: 'Kohorty i liczby zadań według stanu.',
  cohort_show: 'Zadania, kolejka i zagregowane outputs kohorty z ostrzeżeniami o referencjach.',
  guide: 'Wspólny przewodnik zlecającego i opcjonalny zaufany przewodnik projektu.',
+ ctx_audit: 'Budżet kontekstu repozytorium lub zadania: pliki zawsze ładowane, obowiązkowe lektury, KB, tokeny i ostrzeżenia.',
  capacity: 'Plan, źródło/wiek, tempo, estymacje, sloty, kolejka, dysk/load i statystyki.',
  usage: 'Zaobserwowane tokeny oraz okna planów aktywnych dostawców; braki to n/d.',
  log: 'Historia prób, raportów, ocen, anulowania i przeniesienia.',

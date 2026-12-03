@@ -25,6 +25,12 @@ import { isObject } from './util.ts';
 const START_SLACK_MS = 60_000;
 /** A reading of the plan older than this is shown with its age; the percentage may have moved since. */
 export const PLAN_STALE_MS = 30 * 60_000;
+const MAX_PLAN_AGE_MS = 24 * 3_600_000;
+
+export const stalePlanLabel = (ageMs: number): string => `n/d – stale (odczyt sprzed ${Number((ageMs / 3_600_000).toFixed(1))} h)`;
+export function planWindowCurrent(window: Pick<PlanWindowView, 'minutes' | 'resetsAt'>, ageMs: number, now: number): boolean {
+  return ageMs <= Math.min(MAX_PLAN_AGE_MS, (window.minutes ?? 1440) * 2 * 60_000) && (window.resetsAt === null || window.resetsAt > now);
+}
 
 // ---- the plan
 
@@ -53,6 +59,8 @@ export interface PlanState {
   note: string;
   /** Older than PLAN_STALE_MS. */
   stale: boolean;
+  /** All readings expired by age or reset, and have no current percentages. */
+  expired?: boolean;
   source?: string;
 }
 
@@ -66,10 +74,11 @@ function windowLabel(w: Pick<PlanWindow, 'kind' | 'minutes'>): string {
 export function planState(provider: AgentName, snapshot: PlanSnapshot | undefined, now: number, missing: string): PlanState {
   const none = (note: string): PlanState => ({ provider, available: false, readAt: snapshot?.at ?? null, planType: snapshot?.planType ?? null, windows: [], maxPercent: null, note, stale: false });
   if (!snapshot) return none(missing);
+  const age = now - snapshot.at;
   const windows: PlanWindowView[] = snapshot.windows
-    .filter((w) => w.resetsAt === null || w.resetsAt * 1000 > now)
-    .map((w) => ({ kind: w.kind, minutes: w.minutes, label: windowLabel(w), usedPercent: w.usedPercent, resetsAt: w.resetsAt === null ? null : w.resetsAt * 1000 }));
-  if (windows.length === 0) return none(`the windows read at ${hhmm(snapshot.at)} have been reset since; no newer reading`);
+    .map((w) => ({ kind: w.kind, minutes: w.minutes, label: windowLabel(w), usedPercent: w.usedPercent, resetsAt: w.resetsAt === null ? null : w.resetsAt * 1000 }))
+    .filter(w => planWindowCurrent(w, age, now));
+  if (windows.length === 0) return { ...none(`the windows read at ${hhmm(snapshot.at)} have been reset since or expired; no newer reading`), expired: true, stale: true };
   const stale = now - snapshot.at > PLAN_STALE_MS;
   return { provider, available: true, readAt: snapshot.at, planType: snapshot.planType, windows, maxPercent: Math.max(...windows.map((w) => w.usedPercent)), note: stale ? `read ${hhmm(snapshot.at)}: may be out of date` : '', stale };
 }
@@ -87,13 +96,21 @@ export function formatReset(ms: number, now: number): string {
 export { claudePlanFile, glmPlanFile, planFileFor, readClaudeSnapshot } from './providers/claude-usage.ts';
 
 /** Both plans. Reads one file for Claude and the tail of the newest Codex logs. */
-export function readPlans(config: GlobalConfig, reader: UsageReader, now: number, records: readonly TaskRecord[] = allRecords(config)): ProviderValues<PlanState> {
+export function readPlanStates(config: GlobalConfig, reader: UsageReader, now: number): ProviderValues<PlanState> {
   const ids = activeProviders(config);
   const plans = perProvider(ids, id => adapter(id).usage.readPlan(config, reader, now));
-  for (const id of ids) { const p = plans[id]; p.stale = p.readAt !== null && now - p.readAt > config.capacity.staleMinutes * 60_000; }
-  const totals = perProvider(ids, () => 0);
-  for (const u of collectTaskUsage(config, reader, records, now).values()) if ((ids as string[]).includes(u.agent)) totals[u.agent as AgentName] += freshTokens(u.total);
-  recordSamples(config, plans, totals, now);
+  for (const id of ids) { const p = plans[id]; p.stale = p.expired === true || (p.readAt !== null && now - p.readAt > config.capacity.staleMinutes * 60_000); }
+  return plans;
+}
+
+export function readPlans(config: GlobalConfig, reader: UsageReader, now: number, records?: readonly TaskRecord[], usage?: ReadonlyMap<string, TaskUsage>): ProviderValues<PlanState> {
+  const ids = activeProviders(config);
+  const plans = readPlanStates(config, reader, now);
+  recordSamples(config, plans, () => {
+    const totals = perProvider(ids, () => 0);
+    for (const u of (usage ?? collectTaskUsage(config, reader, records ?? allRecords(config), now)).values()) if ((ids as string[]).includes(u.agent)) totals[u.agent as AgentName] += freshTokens(u.total);
+    return totals;
+  }, now);
   return plans;
 }
 
@@ -146,9 +163,9 @@ const within = (cwd: string, dir: string): boolean => {
 };
 
 /** When a task stops owning sessions: the start of the task that continues it, its close or its cancel. */
-function endOf(record: TaskRecord, all: readonly TaskRecord[]): number {
-  const ends = [record.closedAt, record.cancelledAt, ...all.filter((r) => r.continues === record.task).map((r) => r.started)].map((t) => (t ? Date.parse(t) : NaN)).filter((n) => !Number.isNaN(n));
-  return ends.length > 0 ? Math.min(...ends) + START_SLACK_MS : Infinity;
+function endOf(record: TaskRecord, continuedAt: ReadonlyMap<string, number>): number {
+  const closed = Date.parse(record.closedAt ?? ''), cancelled = Date.parse(record.cancelledAt ?? '');
+  return Math.min(Number.isNaN(closed) ? Infinity : closed, Number.isNaN(cancelled) ? Infinity : cancelled, continuedAt.get(record.task) ?? Infinity) + START_SLACK_MS;
 }
 
 interface Candidate {
@@ -183,11 +200,36 @@ export function observationWarning(record: TaskRecord, observed: NonNullable<Tas
  * before the session did - and only when the session began before that task ended.
  */
 export function collectTaskUsage(config: GlobalConfig, reader: UsageReader, records: readonly TaskRecord[], now: number): Map<string, TaskUsage> {
+  const steps = taskUsageSteps(config, reader, records, now);
+  for (let step = steps.next(); ; step = steps.next()) if (step.done) return step.value;
+}
+
+/**
+ * The same tokens per task, yielding to the event loop every `chunk` records: the watch refreshes the usage snapshot with it
+ * (hundreds of archived tasks and their session logs) without holding up its other stages.
+ */
+export async function collectTaskUsageAsync(config: GlobalConfig, reader: UsageReader, records: readonly TaskRecord[], now: number, chunk = 25): Promise<Map<string, TaskUsage>> {
+  const steps = taskUsageSteps(config, reader, records, now, chunk);
+  for (let step = steps.next(); ; step = steps.next()) {
+    if (step.done) return step.value;
+    await new Promise((resolve) => setImmediate(resolve));
+  }
+}
+
+function* taskUsageSteps(config: GlobalConfig, reader: UsageReader, records: readonly TaskRecord[], now: number, chunk = Infinity): Generator<void, Map<string, TaskUsage>> {
+  let done = 0;
+  const pause = () => ++done % chunk === 0;
   const codexScan = new Map<string, string[]>();
   const claimed = new Map<string, { record: TaskRecord; candidate: Candidate }>();
+  const continuedAt = new Map<string, number>();
   for (const record of records) {
     const started = Date.parse(record.started);
-    const end = endOf(record, records);
+    if (record.continues && Number.isFinite(started)) continuedAt.set(record.continues, Math.min(continuedAt.get(record.continues) ?? Infinity, started));
+  }
+  for (const record of records) {
+    if (pause()) yield;
+    const started = Date.parse(record.started);
+    const end = endOf(record, continuedAt);
     for (const c of candidates(config, reader, record, now, codexScan)) {
       if (!c.explicit) {
         if (Number.isNaN(started) || c.firstAt === null || c.firstAt < started - START_SLACK_MS || c.firstAt >= end) continue;
@@ -203,6 +245,7 @@ export function collectTaskUsage(config: GlobalConfig, reader: UsageReader, reco
     usage.set(record.task, { task: record.task, window: record.window, agent: record.agent, model: record.model, cohort: record.cohort ?? null, sessions: 0, buckets: {}, total: zeroTokens(), firstAt: null, lastAt: null });
   }
   for (const { record, candidate } of claimed.values()) {
+    if (pause()) yield;
     const u = usage.get(record.task) as TaskUsage;
     const files = [candidate.file, ...(adapter(candidate.provider).usage.related?.(reader, candidate.file) ?? [])];
     let counted = false;
@@ -266,3 +309,11 @@ export function taskTokenMap(config: GlobalConfig, now: number, records: readonl
 export { formatTokens };
 
 const fresh = (t: Tokens): string => formatTokens(freshTokens(t));
+
+/** METRICS0278: the session logs of one task (explicit ones, else those that started within its lifetime), related files included. */
+export function taskSessionFiles(config: GlobalConfig, reader: UsageReader, record: TaskRecord, now: number): { file: string; provider: AgentName }[] {
+  const started = Date.parse(record.started), end = endOf(record, new Map());
+  return candidates(config, reader, record, now, new Map())
+    .filter((c) => c.explicit || (!Number.isNaN(started) && c.firstAt !== null && c.firstAt >= started - START_SLACK_MS && c.firstAt < end))
+    .flatMap((c) => [c.file, ...(adapter(c.provider).usage.related?.(reader, c.file) ?? [])].map((file) => ({ file, provider: c.provider })));
+}

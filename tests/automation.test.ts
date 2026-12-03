@@ -1,4 +1,5 @@
 import { composerFixture } from './composer-fixture.ts';
+import os from 'node:os';
 import { acknowledgingRespond } from './helpers.ts';
 import { completedRecordFromSpec as recordFromSpec } from './helpers.ts';
 import assert from 'node:assert/strict';
@@ -73,6 +74,7 @@ class Machine {
 }
 
 function specFor(config: Config, task: string, extra = '', agent = 'claude', model = 'opus'): ResolvedSpec {
+  if (agent === 'codex' && !extra.includes('model_pin')) extra = `model_pin: true\n${extra}`; // the fixture's codex model is not a matrix cell
   const dir = path.dirname(config.cache);
   const text = `---\ntask: ${task}\nagent: ${agent}\nmodel: ${model}\neffort: high\nreport: ${config.cache}/${task}.md\n${extra}repos:\n  - {path: ${dir}/app, worktree: ${dir}/app-${task}, branch: ${task.toLowerCase()}}\n---\nDo ${task}.\n`;
   return resolveSpec(splitSpecs(text)[0]!, { config, loadProject: () => undefined });
@@ -466,7 +468,8 @@ describe('pull --ready', () => {
     void config;
   });
 
-  it('pull --ready through the CLI; --all alone and a task together with --ready are errors', async () => {
+  it('pull --ready through the CLI; --all alone and a task together with --ready are errors', async (t) => {
+    t.mock.method(os, 'platform', () => 'darwin'); // the clipboard fixture fakes the macOS tools (pbcopy/pbpaste)
     const { config, m, specs } = fleet('pull5');
     writeReport(specs[0]!, 'cli');
     m.windows.set('nc-1', IDLE);
@@ -560,7 +563,8 @@ describe('close with several tasks', () => {
 });
 
 describe('status --clip', () => {
-  it('copies a compact Markdown table: task, agent/model/effort, state, time, report, pulled?', async () => {
+  it('copies a compact Markdown table: task, agent/model/effort, state, time, report, pulled?', async (t) => {
+    t.mock.method(os, 'platform', () => 'darwin'); // the clipboard fixture fakes the macOS tools (pbcopy/pbpaste)
     const root = scratch.sub('statusclip');
     const config = makeConfig(root);
     const m = new Machine();

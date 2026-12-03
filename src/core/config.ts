@@ -1,5 +1,8 @@
+import { parseAge } from './archive.ts';
 import { parseChatQuotas } from './chat-quotas.ts';
 import type { ChatQuotas } from './chat-quotas.ts';
+import { effectiveLimitConfig, parseLimitSettings } from './limit-profiles.ts';
+import type { LimitRuntime, LimitSettings } from './limit-profiles.ts';
 import { peakDays } from './peak.ts';
 import type { ProviderSettings, PeakWindow } from './peak.ts';
 import { get as providerValue } from './providers/registry.ts';
@@ -18,15 +21,38 @@ import type { TaskState } from './state.ts';
 import { AgentctlError, Problems, errorMessage, expandHome, isObject, resolvePath } from './util.ts';
 import { parseWall } from './wall-config.ts';
 import type { WallSettings } from './wall-config.ts';
-import { parseHosts } from './hosts.ts';
-import type { HostConfig } from './hosts.ts';
+import { parseHosts, parseLocalHost, parsePlacement, parsePerf } from './hosts.ts';
+import type { HostConfig, LocalHostConfig, PlacementConfig, PerfConfig } from './hosts.ts';
 
 import { PROVIDER_IDS, DEFAULT_PROVIDERS } from './providers/types.ts';
+import { bannedBy, bannedModelsOf, classNames } from './matrix.ts';
+import { KNOWN_SPEEDS } from './speed.ts';
+import type { MatrixOverrides } from './matrix.ts';
 import type { ProviderId } from './providers/types.ts';
 export const AGENT_NAMES = PROVIDER_IDS;
 export type AgentName = ProviderId;
 export const EFFORTS = ['low', 'medium', 'high', 'xhigh', 'max'] as const;
 export type Effort = (typeof EFFORTS)[number];
+
+export const AUTO_GC_CATEGORIES = ['closed_clean_worktrees', 'stale_node_modules', 'own_trash', 'closed_task_cache'] as const;
+export type AutoGcCategory = (typeof AUTO_GC_CATEGORIES)[number];
+export interface AutoGcSettings {
+  enabled: boolean;
+  dryRun: boolean;
+  triggerFreeGb: number;
+  targetFreeGb: number;
+  olderThan: string;
+  categories: AutoGcCategory[];
+  maxPerRunGb: number;
+  cohortsExclude: string[];
+  /** 0.26.4: wall-clock limit of one automatic run (seconds). */
+  maxRunS: number;
+  reportEvery: string;
+  /** 0.26.4: ignored-by-git paths a worktree may hold and still be removed (a bare name matches at any depth, a path with "/" from the worktree root). */
+  ignoredOk: string[];
+}
+
+export const AUTO_GC_IGNORED_OK = ['node_modules', '.cache/vite', 'dist', 'coverage', '.turbo'];
 
 export interface Link {
   from: string;
@@ -120,6 +146,9 @@ export interface GlobalConfig extends Layer {
   providersConfig?: Partial<Record<AgentName, ProviderSettings>>;
   /** What a start that did not reach the agent's input leaves behind (`start_failure.keep_window`, default true: the window stays for diagnosis). */
   startFailure?: { keepWindow: boolean };
+  launch: { graceS: number };
+  /** `model_matrix:`: the user's cells over MODEL-MATRIX v1.9 (class -> provider -> {model, effort}); absent: no overrides. */
+  modelMatrix?: MatrixOverrides;
   warnings?: string[];
   /** Absolute path of the directory that holds per-task cache folders: only the reports the agents write. */
   cache: string;
@@ -132,6 +161,8 @@ export interface GlobalConfig extends Layer {
   deliveryConfirmS: number;
   /** Max simultaneous windows per provider (agent). Missing or 0 = unlimited; `off` = the provider is disabled. */
   limits: Partial<Record<AgentName, number | 'off'>> & { heavy?: number };
+  limitSettings: LimitSettings;
+  limitRuntime: LimitRuntime;
   /** `limits.count_external`: claude/codex terminal sessions outside agentctl's windows count against the limit (detected with ps). */
   quotas?: ChatQuotas;
   countExternal: boolean;
@@ -146,7 +177,7 @@ export interface GlobalConfig extends Layer {
    * `agentctl watch`: poll interval, how long an idle task may wait before it is worth a notification, and the state icons
    * in front of the tmux window names (`null`: the windows keep their plain names).
    */
-  watch: { idleConfirmTicks: number; interval: number; waitingAfter: number; windowIcons: Record<TaskState, string> | null; statusLine: boolean };
+  watch: { idleConfirmTicks: number; interval: number; waitingAfter: number; windowIcons: Record<TaskState, string> | null; statusLine: boolean; /** `watch.native_state` (default true): settle working/idle windows from the agents' session files and skip their screen capture. */ nativeState?: boolean };
   /** Notifications: events from the agents themselves, what a click on a notification does, the verdict line of a report. */
   notify: NotifySettings;
   /** Away mode: when the phone gets notifications. */
@@ -162,6 +193,8 @@ export interface GlobalConfig extends Layer {
   reportSettleS: number;
   cleanWorktreeCache: boolean;
   cohort: { doneGraceS: number };
+  /** CTX0278-PREAMBLE: `cohorts.<name>.preamble` / `.report_template`: text every task prompt of that cohort carries. */
+  cohorts?: Record<string, { preamble?: string; reportTemplate?: string }>;
   limited: { autoResume: boolean; resumeAbovePercent: number; message: string };
   overload: { autoRetry: boolean; retryAfter: number; maxRetries: number; giveUpAfter: number; resetAfterS: number; message: string };
   /** Collision warnings: two active tasks of one repository changing the same files. */
@@ -171,9 +204,11 @@ export interface GlobalConfig extends Layer {
   /** Token usage and plan limits: warning thresholds, the hold of the queue, the tmux status line, where the agents keep their logs. */
   usage: UsageSettings;
   guideLang: 'en' | 'pl';
-  disk: { minFreeStartGb: number; worktreeSharePercent: number; warnGb: number; criticalGb: number; workers: number; measurementTimeoutS: number };
+  disk: { minFreeStartGb: number; minFreeStateGb: number; worktreeSharePercent: number; warnGb: number; criticalGb: number; workers: number; measurementTimeoutS: number; autoGc: AutoGcSettings };
   git: { timeoutS: number };
-  gc: { afterIntegration: 'off' | 'propose' };
+  startLockStaleS: number;
+  setupTimeoutS: number;
+  gc: { afterIntegration: 'off' | 'propose'; deleteMode: 'delete' | 'trash' };
   capacity: { loadThreshold?: number; snapshot: boolean; staleMinutes: number; sampleLimit: number; thresholds: number[]; codexRefresh: boolean; claudeUsageProbe: boolean; claudeUsageProbeIntervalMinutes: number; kimiUsageProbe?: boolean; kimiUsageProbeModel?: string };
   /** Set by a long-running process (watch, MCP) when the file on disk does not load and the previous settings stay in force. */
   reloadWarning?: string;
@@ -181,6 +216,9 @@ export interface GlobalConfig extends Layer {
   wall: WallSettings;
   /** Remote task hosts over SSH (0.23): transport, health and execution. No secrets are stored here. */
   hosts: Record<string, HostConfig>;
+  localHost?: LocalHostConfig;
+  placement: PlacementConfig;
+  perf: PerfConfig;
   /** Where the config was (or would be) read from. */
   path: string;
   loaded: boolean;
@@ -191,7 +229,7 @@ export const NOTIFY_BACKENDS = ['auto', 'terminal-notifier', 'osascript'] as con
 export type NotifyBackend = (typeof NOTIFY_BACKENDS)[number];
 
 /** Write tools of the MCP server; each one must be listed in `mcp.allow` to work. */
-export const MCP_WRITE_TOOLS = ['send', 'answer', 'new', 'interrupt', 'close', 'move', 'queue', 'queue_rm', 'cancel', 'mark', 'set_limits', 'reserve', 'resume', 'away', 'queue_retry', 'queue_up', 'queue_pause', 'queue_resume', 'unblock', 'cohort_add', 'cohort_remove', 'cohort_note', 'cohort_archive', 'hide', 'unhide', 'archive', 'adopt', 'report_from', 'limits_release', 'manager_start', 'manager_stop', 'notify_test', 'gc', 'wall_post', 'wall_reply', 'wall_set_status', 'consult', 'pin', 'unpin'] as const;
+export const MCP_WRITE_TOOLS = ['send', 'answer', 'new', 'interrupt', 'close', 'move', 'queue', 'queue_rm', 'cancel', 'mark', 'set_limits', 'reserve', 'resume', 'away', 'queue_retry', 'queue_up', 'queue_pause', 'queue_resume', 'hosts_pause', 'hosts_resume', 'unblock', 'cohort_add', 'cohort_remove', 'cohort_note', 'cohort_archive', 'hide', 'unhide', 'archive', 'adopt', 'report_from', 'limits_release', 'manager_start', 'manager_stop', 'notify_test', 'gc', 'wall_post', 'wall_reply', 'wall_set_status', 'consult', 'pin', 'unpin'] as const;
 export type McpWriteTool = (typeof MCP_WRITE_TOOLS)[number];
 /** Permissions of `mcp.allow` that are not a tool of their own: `send_enter` lets `send` with `enter_only` press Enter for the text that a send left in an input field (it does not allow pasting). */
 export const MCP_EXTRA_PERMISSIONS = ['send_enter'] as const;
@@ -234,6 +272,8 @@ export interface BoardSelection {
 export interface QueueSettings {
   /** `false`: `watch` never starts a queued task (entries can still be added and listed). */
   enabled: boolean;
+  /** Hold automatic admission above capacity.load_threshold. */
+  holdOnLoad: boolean;
   /** Most queued tasks that `watch` has in the middle of starting (worktree, setup, waiting for the agent) at the same time. */
   parallelStarts: number;
   maxParallelSetups: number;
@@ -276,7 +316,9 @@ export interface CollisionSettings {
 }
 
 export interface McpSettings {
+  gcScope: 'owner' | 'own-cohort' | 'all';
   maxResponseKb: number;
+  responseBudgetS?: number;
   client?: string;
   /** Write tools the chat may call; empty (the default): the server only reads. */
   allow: McpPermission[];
@@ -381,19 +423,19 @@ export const DEFAULT_AGENT_SETTINGS = Object.fromEntries(DEFAULT_PROVIDERS.map(i
 
 /** The keys accepted in every layer: the global config, `.agentctl.yaml` and (with a few of its own) a spec. docs/configuration.md describes each one. */
 export const LAYER_KEYS = ['worktree_root', 'worktrees', 'links', 'env', 'report', 'setup', 'close', 'defaults', 'guide', 'review'];
-export const GLOBAL_KEYS = [...LAYER_KEYS, 'overload', 'limited', 'cache', 'state_dir', 'session', 'ui', 'tmux', 'limits', 'agents', 'equivalents', 'mirror_dir', 'watch', 'notify', 'board', 'mcp', 'queue', 'collisions', 'cancel', 'usage', 'away', 'manager', 'capacity', 'disk', 'git', 'gc', 'cohort', 'delivery_confirm_s', 'preview', 'providers', 'providers_config', 'start_failure', 'wall', 'hosts', 'quotas'];
-export const LIMITS_KEYS = [...AGENT_NAMES, 'count_external', 'count_report_ready', 'heavy'];
+export const GLOBAL_KEYS = [...LAYER_KEYS, 'overload', 'limited', 'cache', 'state_dir', 'session', 'ui', 'tmux', 'limits', 'agents', 'equivalents', 'mirror_dir', 'watch', 'notify', 'board', 'mcp', 'queue', 'collisions', 'cancel', 'usage', 'away', 'manager', 'capacity', 'disk', 'git', 'gc', 'cohort', 'delivery_confirm_s', 'preview', 'providers', 'providers_config', 'start_failure', 'start_lock_stale_s', 'launch', 'wall', 'hosts', 'placement', 'perf', 'quotas', 'model_matrix', 'cohorts'];
+export const LIMITS_KEYS = [...AGENT_NAMES, 'count_external', 'count_report_ready', 'heavy', 'change_policy', 'profiles', 'schedule', 'active_profile', 'timed_overrides'];
 export const DEFAULTS_KEYS = ['agent', 'model', 'effort', 'remote_control'];
 export const LINK_KEYS = ['from', 'to'];
 export const AGENT_KEYS = ['env', 'accepts_busy_prompt', 'flags', 'effort_args', 'ready_pattern', 'ready_timeout', 'trust_timeout', 'trust_pattern', 'dialog_pattern', 'working_pattern', 'delivery_pattern', 'interrupt_key', 'footer_patterns', 'question_pattern', 'async_question_pattern', 'approval_pattern', 'limit_patterns', 'background_patterns', 'overload_patterns'];
-export const WATCH_KEYS = ['interval', 'waiting_after', 'window_icons', 'status_line', 'idle_confirm_ticks'];
+export const WATCH_KEYS = ['interval', 'waiting_after', 'window_icons', 'status_line', 'idle_confirm_ticks', 'native_state'];
 export const NOTIFY_KEYS = ['attention_after_min', 'backend', 'events', 'turn_end', 'terminal_app', 'verdict_pattern', 'ntfy', 'mcp_writes', 'mcp_writes_interval_s'];
 export const NTFY_KEYS = ['server', 'topic', 'token', 'events', 'priority', 'include_verdict', 'include_question', 'click_url', 'always'];
 export const AWAY_KEYS = ['auto_idle'];
 export const MANAGER_KEYS = ['project', 'name', 'model', 'effort', 'guide', 'autostart'];
 export const BOARD_KEYS = ['pulled_collapse_after', 'pulled_auto_close_after', 'auto_hide_pulled_dead', 'mouse', 'return_key', 'selected_color', 'selection', 'model_versions', 'list_width', 'window_title', 'cohorts_recent'];
-export const MCP_KEYS = ['allow', 'allow_rm_worktree', 'client', 'max_response_kb'];
-export const QUEUE_KEYS = ['enabled', 'parallel_starts', 'max_parallel_setups'];
+export const MCP_KEYS = ['gc_scope', 'allow', 'allow_rm_worktree', 'client', 'max_response_kb', 'response_budget_s'];
+export const QUEUE_KEYS = ['enabled', 'hold_on_load', 'parallel_starts', 'max_parallel_setups'];
 export const CANCEL_KEYS = ['grace'];
 export const USAGE_KEYS = ['warn', 'critical', 'queue_hold', 'status_line', 'claude_tap', ...PROVIDER_IDS.map(id => `${id}_dir`)];
 export const COLLISION_KEYS = ['enabled', 'interval', 'notify', 'ignore'];
@@ -565,7 +607,7 @@ function parseLayer(obj: Record<string, unknown>, where: string, p: Problems): L
   if (report) layer.report = report;
   if (reports.length > 1) layer.reportAlt = reports.slice(1);
   if (isObject(obj.setup)) {
-    checkKeys(obj.setup, ['commands', 'node_modules'], `${where}.setup`, p);
+    checkKeys(obj.setup, where === 'config' ? ['commands', 'node_modules', 'timeout_s'] : ['commands', 'node_modules'], `${where}.setup`, p);
     if (obj.setup.commands !== undefined) layer.setup = parseSetup(obj.setup.commands, `${where}.setup.commands`, p);
     layer.nodeModules = parseEnumValue(obj.setup.node_modules, ['clone', 'off'] as const, `${where}.setup.node_modules`, p);
   } else if (obj.setup !== undefined && obj.setup !== null) layer.setup = parseSetup(obj.setup, `${where}.setup`, p);
@@ -584,6 +626,27 @@ function parseLayer(obj: Record<string, unknown>, where: string, p: Problems): L
   }
   if (obj.review !== undefined) layer.review = parseReview(obj.review, `${where}.review`, p);
   return layer;
+}
+
+/** `model_matrix: {<class>: {<provider>: {model, effort}}}`: cells over MODEL-MATRIX v1.9 for known classes and providers. */
+export function parseMatrixOverrides(value: unknown, p: Problems, where = 'config.model_matrix'): MatrixOverrides | undefined {
+  if (value === undefined || value === null) return undefined;
+  if (!isObject(value)) { p.add(`${where} must be a mapping {<class>: {<provider>: {model, effort}}}`); return undefined; }
+  const out: MatrixOverrides = {};
+  for (const [cls, cells] of Object.entries(value)) {
+    if (!classNames().includes(cls)) { p.add(`${where}.${cls}: unknown class (one of ${classNames().join(', ')})`); continue; }
+    if (!isObject(cells)) { p.add(`${where}.${cls} must be a mapping of provider -> {model, effort}`); continue; }
+    for (const [provider, cell] of Object.entries(cells)) {
+      const at = `${where}.${cls}.${provider}`;
+      if (!(PROVIDER_IDS as readonly string[]).includes(provider)) { p.add(`${at}: unknown provider (one of ${PROVIDER_IDS.join(', ')})`); continue; }
+      if (!isObject(cell)) { p.add(`${at} must be {model: <id>, effort: <${EFFORTS.join('|')}>}`); continue; }
+      checkKeys(cell, ['model', 'effort'], at, p);
+      if (typeof cell.model !== 'string' || cell.model.trim() === '') { p.add(`${at}.model must be a non-empty string`); continue; }
+      if (!(EFFORTS as readonly unknown[]).includes(cell.effort)) { p.add(`${at}.effort must be one of ${EFFORTS.join(', ')}`); continue; }
+      (out[cls] ??= {})[provider as ProviderId] = { model: cell.model.trim(), effort: cell.effort as Effort };
+    }
+  }
+  return out;
 }
 
 function parseAgentSettings(name: AgentName, v: unknown, where: string, p: Problems): AgentSettings {
@@ -703,6 +766,10 @@ function parseWatch(v: unknown, p: Problems): GlobalConfig['watch'] {
   if (v.status_line !== undefined) {
     if (typeof v.status_line === 'boolean') watch.statusLine = v.status_line;
     else p.add('config.watch.status_line must be true or false');
+  }
+  if (v.native_state !== undefined) {
+    if (typeof v.native_state === 'boolean') watch.nativeState = v.native_state;
+    else p.add('config.watch.native_state must be true or false');
   }
   for (const [key, field] of [['interval', 'interval'], ['waiting_after', 'waitingAfter']] as const) {
     if (v[key] === undefined) continue;
@@ -927,7 +994,7 @@ function parseBoard(v: unknown, p: Problems): BoardSettings {
  * of agentctl names tools this one does not know). The offending entry is ignored and said so in `warnings`.
  */
 function parseMcp(v: unknown): McpSettings {
-  const mcp: McpSettings = { maxResponseKb: 8, allow: [], allowRmWorktree: false, warnings: [] };
+  const mcp: McpSettings = { gcScope: 'all', maxResponseKb: 8, allow: [], allowRmWorktree: false, warnings: [] };
   if (v === undefined || v === null) return mcp;
   if (!isObject(v)) {
     mcp.warnings.push(`config.mcp must be a mapping like {allow: [${MCP_WRITE_TOOLS.join(', ')}]}: ignored, writing is off`);
@@ -935,10 +1002,15 @@ function parseMcp(v: unknown): McpSettings {
   }
   const q = new Problems();
   checkKeys(v, MCP_KEYS, 'config.mcp', q);
+  if (v.gc_scope !== undefined) mcp.gcScope = parseEnumValue(v.gc_scope, ['owner', 'own-cohort', 'all'] as const, 'config.mcp.gc_scope', q) ?? 'owner';
   if (v.client !== undefined) { if (typeof v.client === 'string' && v.client.trim()) mcp.client = v.client.trim(); else q.add('config.mcp.client must be nonempty text'); }
   if (v.max_response_kb !== undefined) {
     if (typeof v.max_response_kb === 'number' && Number.isFinite(v.max_response_kb) && v.max_response_kb >= 1 && v.max_response_kb <= 1024) mcp.maxResponseKb = v.max_response_kb;
     else q.add('config.mcp.max_response_kb must be between 1 and 1024');
+  }
+  if (v.response_budget_s !== undefined) {
+    if (typeof v.response_budget_s === 'number' && Number.isFinite(v.response_budget_s) && v.response_budget_s > 0 && v.response_budget_s <= 50) mcp.responseBudgetS = v.response_budget_s;
+    else q.add('config.mcp.response_budget_s must be greater than 0 and at most 50');
   }
   const allow = parseStringList(v.allow, 'config.mcp.allow', q);
   for (const name of allow) {
@@ -956,7 +1028,7 @@ function parseMcp(v: unknown): McpSettings {
 }
 
 function parseQueue(v: unknown, p: Problems): QueueSettings {
-  const queue: QueueSettings = { enabled: true, parallelStarts: 2, maxParallelSetups: 2 };
+  const queue: QueueSettings = { enabled: true, holdOnLoad: false, parallelStarts: 2, maxParallelSetups: 2 };
   if (v === undefined || v === null) return queue;
   if (!isObject(v)) {
     p.add('config.queue must be a mapping like {enabled: true, parallel_starts: 2}');
@@ -966,6 +1038,10 @@ function parseQueue(v: unknown, p: Problems): QueueSettings {
   if (v.enabled !== undefined) {
     if (typeof v.enabled === 'boolean') queue.enabled = v.enabled;
     else p.add('config.queue.enabled must be true or false');
+  }
+  if (v.hold_on_load !== undefined) {
+    if (typeof v.hold_on_load === 'boolean') queue.holdOnLoad = v.hold_on_load;
+    else p.add('config.queue.hold_on_load must be true or false');
   }
   if (v.parallel_starts !== undefined) {
     if (typeof v.parallel_starts === 'number' && Number.isInteger(v.parallel_starts) && v.parallel_starts > 0) queue.parallelStarts = v.parallel_starts;
@@ -1077,10 +1153,50 @@ export function configDir(env: NodeJS.ProcessEnv = process.env): string {
   return env.AGENTCTL_HOME ? resolvePath(env.AGENTCTL_HOME) : path.join(os.homedir(), '.agentctl');
 }
 
-export function loadGlobalConfig(dir: string = configDir()): GlobalConfig {
+function parseAutoGc(raw: unknown, disk: { warnGb: number; minFreeStartGb: number }, p: Problems): AutoGcSettings {
+  const where = 'config.disk.auto_gc';
+  const value = isObject(raw) ? raw : {};
+  if (raw !== undefined && !isObject(raw)) p.add(`${where} must be a mapping`);
+  checkKeys(value, ['enabled', 'dry_run', 'trigger_free_gb', 'target_free_gb', 'older_than', 'categories', 'max_per_run_gb', 'cohorts_exclude', 'max_run_s', 'report_every', 'ignored_ok'], where, p);
+  const bool = (key: string) => {
+    const v = value[key];
+    if (v !== undefined && typeof v !== 'boolean') p.add(`${where}.${key} must be a boolean`);
+    return v === true;
+  };
+  const number = (key: string, fallback: number) => {
+    const v = value[key];
+    if (v === undefined) return fallback;
+    if (typeof v === 'number' && Number.isFinite(v * 1024 ** 3) && v > 0) return v;
+    p.add(`${where}.${key} must be positive`);
+    return fallback;
+  };
+  const triggerFreeGb = number('trigger_free_gb', disk.warnGb);
+  const targetFreeGb = number('target_free_gb', Math.max(triggerFreeGb, disk.warnGb, disk.minFreeStartGb));
+  if (targetFreeGb < triggerFreeGb) p.add(`${where}.target_free_gb must be at least trigger_free_gb`);
+  const olderThan = value.older_than === undefined ? '2d' : typeof value.older_than === 'string' ? value.older_than : '';
+  try { if (!Number.isFinite(parseAge(olderThan))) throw new Error(); }
+  catch { p.add(`${where}.older_than must be a positive duration, for example 2d`); }
+  const reportEvery = value.report_every === undefined ? '12h' : typeof value.report_every === 'string' ? value.report_every : '';
+  try { if (!Number.isFinite(parseAge(reportEvery))) throw new Error(); }
+  catch { p.add(`${where}.report_every must be a positive duration, for example 12h`); }
+  const categories = value.categories === undefined ? [...AUTO_GC_CATEGORIES] :
+    parseStringList(value.categories, `${where}.categories`, p);
+  if (categories.some(category => !(AUTO_GC_CATEGORIES as readonly string[]).includes(category))) p.add(`${where}.categories must contain only ${AUTO_GC_CATEGORIES.join(', ')}`);
+  if (new Set(categories).size !== categories.length) p.add(`${where}.categories must be distinct`);
+  const ignoredOk = value.ignored_ok === undefined ? [...AUTO_GC_IGNORED_OK] : parseStringList(value.ignored_ok, `${where}.ignored_ok`, p);
+  for (const entry of ignoredOk) {
+    const clean = entry.replace(/\/+$/, '');
+    if (!clean || path.isAbsolute(clean) || clean.split('/').some(part => part === '..' || part === '.' || part === '') || /[*?[\]]/.test(clean)) p.add(`${where}.ignored_ok entries must be relative paths without wildcards or "..", got ${JSON.stringify(entry)}`);
+  }
+  return { enabled: bool('enabled'), dryRun: bool('dry_run'), triggerFreeGb, targetFreeGb, olderThan,
+    categories: categories as AutoGcCategory[], maxPerRunGb: number('max_per_run_gb', 50),
+    cohortsExclude: parseStringList(value.cohorts_exclude, `${where}.cohorts_exclude`, p), maxRunS: number('max_run_s', 300), reportEvery, ignoredOk: ignoredOk.map(entry => entry.replace(/\/+$/, '')) };
+}
+
+export function loadGlobalConfig(dir: string = configDir(), now = Date.now(), text?: string): GlobalConfig {
   const file = path.join(dir, 'config.yaml');
-  const exists = fs.existsSync(file);
-  const raw = exists ? readYamlFile(file) : {};
+  const exists = text !== undefined || fs.existsSync(file);
+  const raw = text !== undefined ? YAML.parse(text) ?? {} : exists ? readYamlFile(file) : {};
   const p = new Problems();
   if (!isObject(raw)) throw new AgentctlError(`${file}: the top level must be a mapping`);
   checkKeys(raw, GLOBAL_KEYS, 'config', p);
@@ -1097,8 +1213,32 @@ export function loadGlobalConfig(dir: string = configDir()): GlobalConfig {
         const value = raw.providers_config[agent], where = `config.providers_config.${agent}`;
         if (value === undefined) continue;
         if (!isObject(value)) {p.add(`${where} must be a mapping`); continue;}
-        checkKeys(value, agent === 'glm' ? ['command', 'env', 'peak', 'peak_policy'] : ['peak', 'peak_policy'], where, p);
+        checkKeys(value, agent === 'glm' ? ['command', 'env', 'peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix', 'banned_models', 'allowed_speeds', 'prompt_preamble'] : agent === 'codex' ? ['peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix', 'banned_models', 'allowed_speeds', 'prompt_preamble', 'hooks'] : ['peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix', 'banned_models', 'allowed_speeds', 'prompt_preamble'], where, p);
         const settings: ProviderSettings = {};
+        if (agent === 'codex' && value.hooks !== undefined) {
+          if (typeof value.hooks === 'boolean') settings.hooks = value.hooks;
+          else p.add(`${where}.hooks must be true or false`);
+        }
+        if (value.enforce_matrix !== undefined) {
+          if (typeof value.enforce_matrix === 'boolean') settings.enforceMatrix = value.enforce_matrix;
+          else p.add(`${where}.enforce_matrix must be true or false`);
+        }
+        if (value.banned_models !== undefined) {
+          if (Array.isArray(value.banned_models) && value.banned_models.every((g) => typeof g === 'string' && /^[A-Za-z0-9._:/*?-]+$/.test(g))) settings.bannedModels = value.banned_models as string[];
+          else p.add(`${where}.banned_models must be a list of model-ID globs (letters, digits, . _ : / - and the wildcards * ?), e.g. ["gpt-6.2-*"]`);
+        }
+        if (value.allowed_speeds !== undefined) {
+          if (Array.isArray(value.allowed_speeds) && value.allowed_speeds.length > 0 && value.allowed_speeds.every((s) => typeof s === 'string' && (KNOWN_SPEEDS as readonly string[]).includes(s))) settings.allowedSpeeds = value.allowed_speeds as string[];
+          else p.add(`${where}.allowed_speeds must be a non-empty list of ${KNOWN_SPEEDS.join(', ')}, e.g. [standard]`);
+        }
+        if (value.prompt_preamble !== undefined) {
+          if (typeof value.prompt_preamble === 'string' && value.prompt_preamble.length <= 2000) settings.promptPreamble = value.prompt_preamble;
+          else p.add(`${where}.prompt_preamble must be text of at most 2000 characters ("" switches the preamble off)`);
+        }
+        if (value.ready_timeout_s !== undefined) {
+          if (typeof value.ready_timeout_s === 'number' && Number.isFinite(value.ready_timeout_s) && value.ready_timeout_s > 0) settings.readyTimeoutS = value.ready_timeout_s;
+          else p.add(`${where}.ready_timeout_s must be a positive number of seconds`);
+        }
         if (agent === 'glm') {
           const command = parseString(value.command, `${where}.command`, p);
           if (command) {
@@ -1129,6 +1269,12 @@ export function loadGlobalConfig(dir: string = configDir()): GlobalConfig {
       }
     }
   }
+  const modelMatrix = parseMatrixOverrides(raw.model_matrix, p);
+  // A model_matrix cell that names a banned model contradicts the ban: refused here, never silently replaced.
+  for (const [cls, cells] of Object.entries(modelMatrix ?? {})) for (const [agent, cell] of Object.entries(cells) as [ProviderId, { model: string }][]) {
+    const glob = bannedBy(cell.model, bannedModelsOf({ providersConfig }, agent));
+    if (glob) p.add(`config.model_matrix.${cls}.${agent}: ${cell.model} is banned (providers_config.${agent}.banned_models: ${glob})`);
+  }
   let startFailure: GlobalConfig['startFailure'];
   if (raw.start_failure !== undefined && raw.start_failure !== null) {
     if (!isObject(raw.start_failure)) p.add('config.start_failure must be a mapping like {keep_window: true}');
@@ -1141,6 +1287,17 @@ export function loadGlobalConfig(dir: string = configDir()): GlobalConfig {
     }
   }
 
+  const launch = { graceS: 120 };
+  if (raw.launch !== undefined) {
+    if (!isObject(raw.launch)) p.add('config.launch must be a mapping');
+    else {
+      checkKeys(raw.launch, ['grace_s'], 'config.launch', p);
+      if (raw.launch.grace_s !== undefined) {
+        if (typeof raw.launch.grace_s === 'number' && Number.isFinite(raw.launch.grace_s) && raw.launch.grace_s >= 0) launch.graceS = raw.launch.grace_s;
+        else p.add('config.launch.grace_s must be a nonnegative number');
+      }
+    }
+  }
   const cache = parseString(raw.cache, 'config.cache', p) ?? '~/Projects/cache';
   const stateDir = parseString(raw.state_dir, 'config.state_dir', p) ?? path.join(dir, 'tasks');
   const session = parseString(raw.session, 'config.session', p) ?? 'agentctl';
@@ -1307,22 +1464,23 @@ export function loadGlobalConfig(dir: string = configDir()): GlobalConfig {
     if (typeof raw.report.settle_s === 'number' && Number.isFinite(raw.report.settle_s) && raw.report.settle_s >= 0) reportSettleS = raw.report.settle_s;
     else p.add('config.report.settle_s must be a nonnegative number');
   }
-  const disk = { minFreeStartGb: 30, worktreeSharePercent: 20, warnGb: 50, criticalGb: 20, workers: 2, measurementTimeoutS: 600 };
+  const diskCounters = { minFreeStartGb: 30, minFreeStateGb: 5, worktreeSharePercent: 20, warnGb: 50, criticalGb: 20, workers: 2, measurementTimeoutS: 600 };
   const git = { timeoutS: 600 };
   for (const [section, target, fields] of [
-    ['disk', disk, { min_free_start_gb: 'minFreeStartGb', worktree_share_percent: 'worktreeSharePercent', warn_gb: 'warnGb', critical_gb: 'criticalGb', workers: 'workers', measurement_timeout_s: 'measurementTimeoutS' }],
+    ['disk', diskCounters, { min_free_start_gb: 'minFreeStartGb', min_free_state_gb: 'minFreeStateGb', worktree_share_percent: 'worktreeSharePercent', warn_gb: 'warnGb', critical_gb: 'criticalGb', workers: 'workers', measurement_timeout_s: 'measurementTimeoutS' }],
     ['git', git, { timeout_s: 'timeoutS' }],
   ] as const) {
     const value = raw[section];
     if (value === undefined) continue;
     if (!isObject(value)) { p.add(`config.${section} must be a mapping`); continue; }
-    checkKeys(value, Object.keys(fields), `config.${section}`, p);
+    checkKeys(value, [...Object.keys(fields), ...(section === 'disk' ? ['auto_gc'] : [])], `config.${section}`, p);
     for (const [key, field] of Object.entries(fields)) {
       if (value[key] === undefined) continue;
       if (typeof value[key] !== 'number' || !Number.isFinite(value[key]) || value[key] <= 0) p.add(`config.${section}.${key} must be positive`);
       else (target as unknown as Record<string, number>)[field] = value[key];
     }
   }
+  const disk = { ...diskCounters, autoGc: parseAutoGc(isObject(raw.disk) ? raw.disk.auto_gc : undefined, diskCounters, p) };
   if (disk.worktreeSharePercent > 100) p.add('config.disk.worktree_share_percent must not exceed 100');
   if (!Number.isInteger(disk.workers) || disk.workers < 1 || disk.workers > 8) p.add('config.disk.workers must be an integer from 1 to 8');
   if (disk.criticalGb > disk.warnGb) p.add('config.disk.critical_gb must not exceed warn_gb');
@@ -1337,16 +1495,48 @@ export function loadGlobalConfig(dir: string = configDir()): GlobalConfig {
       }
     }
   }
+  let cohorts: Record<string, { preamble?: string; reportTemplate?: string }> | undefined;
+  if (raw.cohorts !== undefined && raw.cohorts !== null) {
+    if (!isObject(raw.cohorts)) p.add('config.cohorts must map cohort names to {preamble, report_template}');
+    else {
+      cohorts = {};
+      for (const [name, value] of Object.entries(raw.cohorts)) {
+        const where = `config.cohorts.${name}`;
+        if (!isObject(value)) { p.add(`${where} must be a mapping like {preamble: "…", report_template: "…"}`); continue; }
+        checkKeys(value, ['preamble', 'report_template'], where, p);
+        const entry: { preamble?: string; reportTemplate?: string } = {};
+        for (const [key, field] of [['preamble', 'preamble'], ['report_template', 'reportTemplate']] as const) {
+          if (value[key] === undefined) continue;
+          if (typeof value[key] === 'string' && value[key].length <= 4000) entry[field] = value[key];
+          else p.add(`${where}.${key} must be text of at most 4000 characters`);
+        }
+        cohorts[name] = entry;
+      }
+    }
+  }
   const deliveryConfirmS = raw.delivery_confirm_s ?? 60;
   if (typeof deliveryConfirmS !== 'number' || !Number.isFinite(deliveryConfirmS) || deliveryConfirmS <= 0) p.add('config.delivery_confirm_s must be a positive number');
   const hosts = parseHosts(raw.hosts, p);
+  const localHost = parseLocalHost(raw.hosts, p);
+  const placement = parsePlacement(raw.placement, p);
+  const perf = parsePerf(raw.perf, p);
   const quotas = parseChatQuotas(raw.quotas, p);
-  const gc: GlobalConfig['gc'] = { afterIntegration: 'propose' };
+  const limitSettings = parseLimitSettings(raw.limits, providers, limits, quotas, p);
+  const positiveSeconds = (value: unknown, key: string, fallback: number): number => {
+    if (value === undefined) return fallback;
+    if (typeof value === 'number' && Number.isFinite(value) && value > 0) return value;
+    p.add(`config.${key} must be positive`);
+    return fallback;
+  };
+  const startLockStaleS = positiveSeconds(raw.start_lock_stale_s, 'start_lock_stale_s', 180);
+  const setupTimeoutS = positiveSeconds(isObject(raw.setup) ? raw.setup.timeout_s : undefined, 'setup.timeout_s', 900);
+  const gc: GlobalConfig['gc'] = { afterIntegration: 'propose', deleteMode: 'delete' };
   if (raw.gc !== undefined) {
     if (!isObject(raw.gc)) p.add('config.gc must be a mapping');
     else {
-      checkKeys(raw.gc, ['after_integration'], 'config.gc', p);
+      checkKeys(raw.gc, ['after_integration', 'delete_mode'], 'config.gc', p);
       gc.afterIntegration = parseEnumValue(raw.gc.after_integration, ['off', 'propose'] as const, 'config.gc.after_integration', p) ?? gc.afterIntegration;
+      gc.deleteMode = parseEnumValue(raw.gc.delete_mode, ['delete', 'trash'] as const, 'config.gc.delete_mode', p) ?? gc.deleteMode;
     }
   }
   p.throwIfAny(`Invalid config ${file}:`, 'Fix the listed keys; see the README section "Configuration".');
@@ -1356,10 +1546,10 @@ export function loadGlobalConfig(dir: string = configDir()): GlobalConfig {
     const configuredUsage = usageMap[`${id}_dir`] !== undefined || ['warn', 'critical', 'queue_hold'].some(k => { const values = usageMap[k]; return isObject(values) && values[id] !== undefined; });
     if (agentMap[id] !== undefined || (isObject(raw.limits) && raw.limits[id] !== undefined) || configuredUsage) warnings.push(`${id} is not in providers; its agent/limit/usage settings are inactive`);
   }
-  const config: GlobalConfig = { ...layer, providers, ...(providersConfig ? { providersConfig } : {}), ...(startFailure ? { startFailure } : {}), cache: resolvePath(cache), stateDir: resolvePath(stateDir), session, ...(ui ? { ui } : {}), ...(tmux ? { tmux } : {}), deliveryConfirmS: deliveryConfirmS as number, limits, ...(quotas ? { quotas } : {}), countExternal, countReportReady, preview, agents, equivalents, watch, notify, away, manager, board, mcp, queue, reportSettleS, cleanWorktreeCache, cohort, overload, limited, collisions, cancel, usage, guideLang, capacity, disk, git, gc, wall, hosts, path: file, loaded: exists };
+  const config: GlobalConfig = { ...layer, providers, launch, ...(modelMatrix ? { modelMatrix } : {}), ...(providersConfig ? { providersConfig } : {}), ...(startFailure ? { startFailure } : {}), cache: resolvePath(cache), stateDir: resolvePath(stateDir), session, ...(ui ? { ui } : {}), ...(tmux ? { tmux } : {}), deliveryConfirmS: deliveryConfirmS as number, limits, limitSettings, limitRuntime: { timed: {} }, ...(quotas ? { quotas } : {}), countExternal, countReportReady, preview, agents, equivalents, watch, notify, away, manager, board, mcp, queue, reportSettleS, cleanWorktreeCache, cohort, ...(cohorts ? { cohorts } : {}), overload, limited, collisions, cancel, usage, guideLang, capacity, disk, git, gc, startLockStaleS, setupTimeoutS, wall, hosts, ...(localHost ? { localHost } : {}), placement, perf, path: file, loaded: exists };
   if (mirror) config.mirrorDir = resolvePath(mirror);
   if (warnings.length) config.warnings = warnings;
-  return config;
+  return effectiveLimitConfig(config, now);
 }
 
 export const PROJECT_CONFIG_NAME = '.agentctl.yaml';

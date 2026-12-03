@@ -1,4 +1,5 @@
 import { packageVersion } from './version.ts';
+import { taskMetrics, type TaskMetrics } from './task-metrics.ts';
 import { inspectReport } from './report-state.ts';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -51,6 +52,15 @@ export interface HistoryRecord {
   requested: Order | null;
   effective: Order | null;
   resolved?: Order | null;
+  /** The model-matrix class of the task and whether the requested order was rewritten to it (0.27.5+). */
+  model_class?: string | null;
+  matrix_rewritten?: boolean;
+  /** The requested model was banned (0.27.6+): the glob; `requested` keeps the banned order, `effective` the model that ran. */
+  banned_rewritten?: string;
+  /** The last speed read for the task (0.27.7+, SPEED0277-GUARD): standard, fast, ultrafast. */
+  speed?: string;
+  /** METRICS0278: turns, mean/max context, cache-read share, tool results > 2k tokens, from the task's session files. */
+  metrics?: TaskMetrics;
   observed?: { model: string; effort: string };
   agent_cli_version?: string;
   observation_warning?: string | null;
@@ -119,6 +129,11 @@ export async function snapshot(ctx: Context, record: TaskRecord, event: HistoryE
     project: record.repos[0] ? path.basename(record.repos[0].path) : null,
     requested: record.requested,
     resolved: orderOf(record.agent, record.model, record.effort),
+    ...(record.modelClass ? { model_class: record.modelClass } : {}),
+    ...(record.matrixRewritten ? { matrix_rewritten: true } : {}),
+    ...(record.bannedRewritten ? { banned_rewritten: record.bannedRewritten } : {}),
+    ...(record.speed ? { speed: record.speed } : {}),
+    ...((() => { const m = cached ? previous?.metrics : taskMetrics(config, record, now) ?? previous?.metrics; return m ? { metrics: m } : {}; })()),
     observed: { model: usage?.observed?.model ?? previous?.observed?.model ?? record.observed?.model ?? 'unknown', effort: usage?.observed?.effort ?? previous?.observed?.effort ?? record.observed?.effort ?? 'unknown' },
     agent_cli_version: usage?.observed?.cliVersion && usage.observed.cliVersion !== 'unknown' ? usage.observed.cliVersion : record.agentCliVersion ?? previous?.agent_cli_version ?? 'unknown',
     observation_warning: usage?.warning ?? previous?.observation_warning ?? null,
@@ -208,6 +223,14 @@ export interface TaskHistory {
   requested: Order | null;
   effective: Order | null;
   resolved?: Order | null;
+  model_class?: string | null;
+  matrix_rewritten?: boolean;
+  /** The requested model was banned (0.27.6+): the glob; `requested` keeps the banned order, `effective` the model that ran. */
+  banned_rewritten?: string;
+  /** The last speed read for the task (0.27.7+, SPEED0277-GUARD): standard, fast, ultrafast. */
+  speed?: string;
+  /** METRICS0278: turns, mean/max context, cache-read share, tool results > 2k tokens, from the task's session files. */
+  metrics?: TaskMetrics;
   observed?: { model: string; effort: string };
   agent_cli_version?: string;
   observation_warning?: string | null;
@@ -245,6 +268,10 @@ export function foldHistory(records: readonly HistoryRecord[]): TaskHistory[] {
       requested: pick(r.requested, prev?.requested),
       effective: pick(r.effective, prev?.effective),
       resolved: pick(r.resolved, prev?.resolved),
+      ...(r.model_class ?? prev?.model_class ? { model_class: r.model_class ?? prev?.model_class ?? null } : {}),
+      ...(r.matrix_rewritten || prev?.matrix_rewritten ? { matrix_rewritten: true } : {}),
+      ...(r.banned_rewritten ?? prev?.banned_rewritten ? { banned_rewritten: r.banned_rewritten ?? prev?.banned_rewritten } : {}),
+      ...(r.speed ?? prev?.speed ? { speed: r.speed ?? prev?.speed } : {}),
       observed: r.observed ?? prev?.observed ?? { model: 'unknown', effort: 'unknown' },
       observation_warning: pick(r.observation_warning, prev?.observation_warning),
       agent_cli_version: r.agent_cli_version ?? prev?.agent_cli_version ?? 'unknown',
@@ -344,6 +371,14 @@ export interface StatsGroup {
   reasoning_output_tokens: number;
   /** Tasks of the group that were moved to the other provider after a limit. */
   moved: number;
+  /** Tasks of the group whose requested model/effort was rewritten to the model matrix (requested differs from this group). */
+  matrix_rewritten?: number;
+  /** Tasks of the group whose requested model was banned and replaced by this group's model. */
+  banned_rewritten?: number;
+  /** Tasks of the group per last speed read (0.27.7+): {standard: 4, fast: 1}; absent when no task of the group has a reading. */
+  speeds?: Record<string, number>;
+  /** METRICS0278: over the tasks of the group with session metrics: median of the mean context, the largest context, mean cache-read share, tool results > 2k. */
+  context?: { tasks: number; medianMeanContext: number; maxContext: number; cacheReadShare: number | null; bigToolResults: number };
 }
 
 export function median(values: number[]): number | null {
@@ -355,7 +390,7 @@ export function median(values: number[]): number | null {
 
 /** Tasks grouped by the agent, model and effort they ran on. */
 export function computeStats(rows: readonly TaskHistory[]): StatsGroup[] {
-  const groups = new Map<string, { group: StatsGroup; durations: number[]; tokens: number[] }>();
+  const groups = new Map<string, { group: StatsGroup; durations: number[]; tokens: number[]; metrics?: TaskMetrics[] }>();
   for (const t of rows) {
     const o = t.effective;
     const key = o ? `${o.agent}/${o.model}/${o.effort}` : 'unknown/unknown/unknown';
@@ -365,6 +400,9 @@ export function computeStats(rows: readonly TaskHistory[]): StatsGroup[] {
       groups.set(key, g);
     }
     if (t.movedTo !== null) g.group.moved++;
+    if (t.matrix_rewritten) g.group.matrix_rewritten = (g.group.matrix_rewritten ?? 0) + 1;
+    if (t.banned_rewritten) g.group.banned_rewritten = (g.group.banned_rewritten ?? 0) + 1;
+    if (t.speed) (g.group.speeds ??= {})[t.speed] = (g.group.speeds?.[t.speed] ?? 0) + 1;
     if (t.cancelled) {
       g.group.cancelled++;
       continue;
@@ -375,12 +413,18 @@ export function computeStats(rows: readonly TaskHistory[]): StatsGroup[] {
     g.group.reasoning_output_tokens += t.tokens?.reasoning_output_tokens ?? 0;
     if (t.durationMs !== null) g.durations.push(t.durationMs);
     if (t.tokens !== null) g.tokens.push(t.tokens.fresh);
+    if (t.metrics?.turns) (g.metrics ??= []).push(t.metrics);
     if (t.result) g.group[t.result]++;
     else g.group.unmarked++;
   }
   return [...groups.values()]
-    .map(({ group, durations, tokens }) => ({ ...group, medianDurationMs: median(durations), medianTokens: median(tokens) }))
+    .map(({ group, durations, tokens, metrics }) => ({ ...group, medianDurationMs: median(durations), medianTokens: median(tokens), ...(metrics?.length ? { context: contextOf(metrics) } : {}) }))
     .sort((a, b) => b.tasks + b.cancelled - (a.tasks + a.cancelled) || `${a.agent}/${a.model}/${a.effort}`.localeCompare(`${b.agent}/${b.model}/${b.effort}`));
+}
+
+function contextOf(ms: TaskMetrics[]): NonNullable<StatsGroup['context']> {
+  const shares = ms.map((m) => m.cacheReadShare).filter((x): x is number => x !== null);
+  return { tasks: ms.length, medianMeanContext: median(ms.map((m) => m.meanContext)) ?? 0, maxContext: Math.max(...ms.map((m) => m.maxContext)), cacheReadShare: shares.length ? shares.reduce((a, b) => a + b, 0) / shares.length : null, bigToolResults: ms.reduce((n, m) => n + m.bigToolResults, 0) };
 }
 
 const pct = (n: number, of: number): string => (of === 0 ? '-' : `${Math.round((100 * n) / of)}%`);
@@ -388,10 +432,14 @@ const pct = (n: number, of: number): string => (of === 0 ? '-' : `${Math.round((
 /** The lines of `agentctl stats`: the share of ok, partial and fail is of the tasks that were marked. */
 export function renderStats(groups: readonly StatsGroup[]): string[] {
   if (groups.length === 0) return ['No history yet: a record is written when a report is ready and when a task is closed, cancelled or marked.'];
-  const header = ['AGENT/MODEL/EFFORT', 'TASKS', 'MEDIAN TIME', 'MEDIAN TOKENS', 'OK', 'PARTIAL', 'FAIL', 'UNMARKED', 'CANCELLED', 'MOVED', 'SELF_VERDICTS', 'REASONING_OUT'];
+  // SPEED is there once some task has a speed reading (0.27.7+): "standard 4, fast 1".
+  const speeds = groups.some((g) => g.speeds);
+  // CONTEXT (METRICS0278) once some task has session metrics: median mean / max context, cache-read share, tool results > 2k.
+  const context = groups.some((g) => g.context);
+  const header = ['AGENT/MODEL/EFFORT', 'TASKS', 'MEDIAN TIME', 'MEDIAN TOKENS', 'OK', 'PARTIAL', 'FAIL', 'UNMARKED', 'CANCELLED', 'MOVED', ...(speeds ? ['SPEED'] : []), ...(context ? ['CONTEXT'] : []), 'SELF_VERDICTS', 'REASONING_OUT'];
   const body = groups.map((g) => {
     const marked = g.ok + g.partial + g.fail;
-    return [`${g.agent}/${g.model}/${g.effort}`, String(g.tasks), durationText(g.medianDurationMs), g.medianTokens === null ? 'n/d' : formatTokens(g.medianTokens), pct(g.ok, marked), pct(g.partial, marked), pct(g.fail, marked), String(g.unmarked), String(g.cancelled), String(g.moved), JSON.stringify(g.self_verdicts), String(g.reasoning_output_tokens)];
+    return [`${g.agent}/${g.model}/${g.effort}`, String(g.tasks), durationText(g.medianDurationMs), g.medianTokens === null ? 'n/d' : formatTokens(g.medianTokens), pct(g.ok, marked), pct(g.partial, marked), pct(g.fail, marked), String(g.unmarked), String(g.cancelled), String(g.moved), ...(speeds ? [g.speeds ? Object.entries(g.speeds).map(([s, n]) => `${s} ${n}`).join(', ') : '-'] : []), ...(context ? [g.context ? `${formatTokens(g.context.medianMeanContext)}/${formatTokens(g.context.maxContext)} cache ${g.context.cacheReadShare === null ? 'n/d' : `${Math.round(g.context.cacheReadShare * 100)}%`} big ${g.context.bigToolResults}` : '-'] : []), JSON.stringify(g.self_verdicts), String(g.reasoning_output_tokens)];
   });
   return [...columns(header, body), 'OK, PARTIAL and FAIL are shares of the marked tasks (agentctl mark); MOVED: tasks handed to the other provider after a usage limit.'];
 }

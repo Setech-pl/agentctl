@@ -1,4 +1,5 @@
 import { composerFixture } from './composer-fixture.ts';
+import { PROMPT_PREAMBLE_DEFAULT } from '../src/core/speed.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -152,7 +153,7 @@ describe('ordering a provider: --agent, limits, pin, review_of', () => {
     assert.deepEqual(res?.requested, { agent: 'claude', model: 'claude-sonnet-5-5', effort: 'high' });
     assert.deepEqual(res?.effective, { agent: 'codex', model: 'gpt-6.1-sol', effort: 'medium' });
     assert.equal(res?.switchedBy, 'flag');
-    assert.equal(runner.calls.find((c) => c.line.startsWith('tmux load-buffer'))?.input?.split('\n')[0], 'Model: gpt-6.1-sol · effort medium');
+    assert.deepEqual(runner.calls.find((c) => c.line.startsWith('tmux load-buffer'))?.input?.split('\n').slice(0, 3), [PROMPT_PREAMBLE_DEFAULT.codex, '', 'Model: gpt-6.1-sol · effort medium']);
   });
 
   it('TASK.md round-trips requested and effective', () => {
@@ -235,7 +236,7 @@ describe('ordering a provider: --agent, limits, pin, review_of', () => {
     const [author] = resolve({ task: 'NC-20', agent: 'claude', model: 'claude-opus-5-5', effort: 'high' }, 'auth');
     fs.mkdirSync(path.dirname(taskFile(config, 'nc-20')), { recursive: true });
     fs.writeFileSync(taskFile(config, 'nc-20'), renderTaskMd(recordFromSpec(author!, config, 0), 'x'));
-    const reviewer = resolve({ task: 'NC-21', agent: 'codex', model: 'gpt-6.1-sol', effort: 'high', review_of: 'NC-20' }, 'rev');
+    const reviewer = resolve({ task: 'NC-21', agent: 'codex', model: 'gpt-6.1-sol', effort: 'high', review_of: 'NC-20', model_pin: 'true' }, 'rev');
     const { ctx } = makeContext(config);
     // as ordered: a different provider, fine
     await planBatch(ctx, reviewer, {});

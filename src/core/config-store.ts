@@ -2,6 +2,7 @@ import { atomicWriteFile } from './atomic-file.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { GlobalConfig } from './config.ts';
+import { effectiveLimitConfig } from './limit-profiles.ts';
 import { errorMessage, isObject } from './util.ts';
 
 /*
@@ -19,13 +20,17 @@ export interface ConfigRefresh {
   error?: string;
 }
 
-const IGNORED = new Set(['path', 'loaded', 'reloadWarning']);
+const IGNORED = new Set(['path', 'loaded', 'reloadWarning', 'limitSettings', 'limitRuntime']);
 
 /** Which sections differ: by key of the parsed configuration. */
 export function changedKeys(a: GlobalConfig, b: GlobalConfig): string[] {
   const x = a as unknown as Record<string, unknown>;
   const y = b as unknown as Record<string, unknown>;
-  return [...new Set([...Object.keys(x), ...Object.keys(y)])].filter((k) => !IGNORED.has(k) && JSON.stringify(x[k]) !== JSON.stringify(y[k]));
+  const keys = [...new Set([...Object.keys(x), ...Object.keys(y)])].filter((k) => !IGNORED.has(k) && JSON.stringify(x[k]) !== JSON.stringify(y[k]));
+  const { baseQuotas: _before, ...before } = a.limitSettings;
+  const { baseQuotas: _after, ...after } = b.limitSettings;
+  if (!keys.includes('limits') && (JSON.stringify(before) !== JSON.stringify(after) || a.limitRuntime.profile !== b.limitRuntime.profile)) keys.push('limits');
+  return keys;
 }
 
 export class ConfigStore {
@@ -33,6 +38,8 @@ export class ConfigStore {
   private good: GlobalConfig | undefined;
   private goodText: string | undefined;
   private failedText: string | undefined;
+  private invalidSince: number | undefined;
+  private goodSince: number | undefined;
   private warning: string | undefined;
   private file: string | undefined;
   private view: GlobalConfig | undefined;
@@ -44,6 +51,7 @@ export class ConfigStore {
     this.file = file ?? initial?.path;
     if (initial) {
       this.good = initial;
+      this.goodSince = this.modifiedAt();
       this.seen = this.stamp();
       this.goodText = this.read();
     }
@@ -57,6 +65,12 @@ export class ConfigStore {
     } catch {
       return 'missing';
     }
+  }
+
+  private modifiedAt(): number | undefined {
+    if (!this.file) return undefined;
+    try { return fs.statSync(this.file).mtimeMs; }
+    catch { return undefined; }
   }
 
   private read(): string | undefined {
@@ -76,17 +90,29 @@ export class ConfigStore {
   }
 
   /** Look at the file. The first call (nothing loaded yet) loads it and throws when it cannot. */
-  refresh(): ConfigRefresh {
+  refresh(now = Date.now()): ConfigRefresh {
+    const unchanged = (): ConfigRefresh => {
+      const previous = this.good!;
+      if ((previous.limitRuntime.nextEvaluation ?? Infinity) > now) return { config: this.current, changed: false, keys: [] };
+      this.good = effectiveLimitConfig(previous, now);
+      this.view = undefined;
+      const keys = changedKeys(previous, this.good);
+      return { config: this.current, changed: keys.length > 0, keys };
+    };
     const stamp = this.stamp();
-    if (this.good && stamp !== undefined && stamp === this.seen) return { config: this.current, changed: false, keys: [] };
+    if (this.good && stamp !== undefined && stamp === this.seen) return unchanged();
     this.seen = stamp;
     const text = this.read();
-    if (this.good && text !== undefined && text === (this.failedText ?? this.goodText)) return { config: this.current, changed: false, keys: [] };
+    if (this.good && text !== undefined && text === (this.failedText ?? this.goodText)) return unchanged();
     try {
-      const next = this.load();
+      const loaded = this.load();
+      const next = loaded.limitRuntime.nextEvaluation !== undefined || loaded.limitSettings.manual || Object.keys(loaded.limitSettings.overrides).length
+        ? effectiveLimitConfig(loaded, now) : loaded;
       const keys = this.good ? changedKeys(this.good, next) : [];
       this.file = next.path;
       this.good = next;
+      this.goodSince = this.modifiedAt() ?? now;
+      this.invalidSince = undefined;
       this.goodText = this.read();
       this.failedText = undefined;
       this.warning = undefined;
@@ -96,8 +122,11 @@ export class ConfigStore {
       if (!this.good) throw e;
       this.failedText = text;
       this.view = undefined;
-      this.warning = `config.yaml does not load, the previous settings stay in force: ${errorMessage(e).split('\n').filter(Boolean).slice(0, 3).join(' ')}`;
-      return { config: this.current, changed: false, keys: [], error: this.warning };
+      this.invalidSince ??= now;
+      const since = new Date(this.invalidSince).toISOString();
+      const version = this.goodSince === undefined ? 'defaults' : new Date(this.goodSince).toISOString();
+      this.warning = `config invalid since ${since} – using version from ${version}: ${errorMessage(e).split('\n').filter(Boolean).slice(0, 3).join(' ')}`;
+      return { ...unchanged(), error: this.warning };
     }
   }
 }
@@ -132,4 +161,11 @@ export function noteConfigState(file: string, by: string, nowMs: number, error: 
   if (!was && error === undefined) return;
   const state: ConfigState = { ok: error === undefined, at: new Date(nowMs).toISOString(), by, ...(error ? { error } : {}) };
   atomicWriteFile(file, `${JSON.stringify(state, null, 2)}\n`);
+}
+
+/** Show the durable rejection receipt even when a new CLI process cannot load the file. */
+export function configStateWarning(state: ConfigState | undefined): string | undefined {
+  if (!state || state.ok) return undefined;
+  if (state.error?.startsWith('config invalid since ')) return state.error;
+  return `config invalid since ${state.at} – ${state.by} keeps the previous settings: ${state.error ?? 'config.yaml could not be loaded'}`;
 }

@@ -1,4 +1,5 @@
 import { composerFixture } from './composer-fixture.ts';
+import { PROMPT_PREAMBLE_DEFAULT } from '../src/core/speed.ts';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -217,7 +218,7 @@ describe('move', () => {
     assert.ok(!t.runner.commands.some((c) => c.includes('worktree add')), 'no new worktree');
     const pasted = t.runner.calls.find((c) => c.line.startsWith('tmux load-buffer') && c.input?.includes('Poprzedni agent'));
     assert.ok(pasted?.input?.includes(result!.plan.from.report), '0173-FIX-B move canonical path');
-    assert.ok(pasted?.input?.startsWith(`Model: gpt-6.1-sol · effort high\n\nDo NC-1.\n\n${continuationNote(t.record)}`));
+    assert.ok(pasted?.input?.startsWith(`${PROMPT_PREAMBLE_DEFAULT.codex}\n\nModel: gpt-6.1-sol · effort high\n\nDo NC-1.\n\n${continuationNote(t.record)}`));
     assert.match(pasted!.input!, /agentctl:report-end/);
 
     const fresh = readTaskRecord(t.config, 'nc-1-2');
@@ -311,7 +312,8 @@ describe('board: M moves a task', () => {
     const pinned = press(boardOf([row('NC-1', { pin: true })]), 'M');
     assert.equal(pinned.state.mode.kind, 'list');
     assert.match(pinned.state.notice?.text as string, /pinned \(pin: true\)/);
-    const done = press(boardOf([row('NC-1', { state: 'superseded' })]), 'M');
+    const moved = boardOf([row('NC-1', { state: 'superseded', finished: true })]);
+    const done = press({ ...moved, showFinished: true, selected: 'NC-1' }, 'M');
     assert.match(done.state.notice?.text as string, /already moved/);
     assert.equal(press(boardOf([]), 'M').state.notice?.level, 'error');
   });

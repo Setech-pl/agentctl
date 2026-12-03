@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import { withStartLock, pendingStarts } from './start-lock.ts';
 import { findEntry, saveEntry, renderRawSpec, withAcceptLock } from './queue.ts';
 import type { QueueEntry } from './queue.ts';
-import { resolveSpec, splitSpecs } from './spec.ts';
+import { resolveSpec, specHost, splitSpecs } from './spec.ts';
 import { recordFromSpec } from './taskstore.ts';
 import { collectLimits } from './limits.ts';
 import { liveWindows } from './plan.ts';
@@ -13,13 +13,13 @@ import { confirmAction } from './clipboard.ts';
 import type { AgentName } from './config.ts';
 import type { Context } from './context.ts';
 import { formatModelEffort, translate } from './equivalents.ts';
-import { explicitOnlyModel } from './matrix.ts';
+import { banReplacement, explicitOnlyModel } from './matrix.ts';
 import { recordEvent } from './history.ts';
 import type { Order } from './equivalents.ts';
 import type { SelfArgv } from './events.ts';
 import { newTasks } from './new.ts';
 import type { NewResult } from './new.ts';
-import { listTargets, matchTask, describeTargets } from './resolve.ts';
+import { listTargets, matchKnownTask, describeTargets } from './resolve.ts';
 import type { ResolvedSpec } from './spec.ts';
 import { readTaskPrompt, readTaskRecord, setHeaderField, taskFile } from './taskstore.ts';
 import type { TaskRecord } from './taskstore.ts';
@@ -80,7 +80,7 @@ export async function planMove(ctx: Context, taskArg: string, opts: MoveOptions 
     if (readTaskRecord(config, windowName(entry.task))?.started) throw new AgentctlError(`${entry.task}: a running or previously started task cannot change host`);
     if (opts.agent) throw new AgentctlError('Change host and provider in separate moves');
     const targetHost = opts.host === 'local' ? undefined : opts.host;
-    if (targetHost === entry.host) throw new AgentctlError(`${entry.task} is already on ${targetHost ?? 'local'}`);
+    if (targetHost === entry.host && !entry.placement) throw new AgentctlError(`${entry.task} is already on ${targetHost ?? 'local'}`);
     if (targetHost && !config.hosts[targetHost]) throw new AgentctlError(`unknown host ${targetHost}`);
     if (targetHost && !config.hosts[targetHost]!.providers.includes(entry.agent)) throw new AgentctlError(`host ${targetHost} has no ${entry.agent} provider`);
     const sourceSpec = (entry as QueueEntry & { localSpec?: string }).localSpec ?? entry.spec;
@@ -88,14 +88,18 @@ export async function planMove(ctx: Context, taskArg: string, opts: MoveOptions 
     if (targetHost) {
       raw.header.host = targetHost;
       for (const repo of raw.header.repos as {worktree?: string}[]) delete repo.worktree;
-    } else delete raw.header.host;
+    } else {
+      const originalHost = raw.header.host;
+      delete raw.header.host;
+      if (originalHost === 'auto' || originalHost === 'local' || specHost(raw, config, entry.owner) !== 'local') raw.header.host = 'local';
+    }
     const spec = resolveSpec(raw, { config });
     if (!targetHost && spec.repos.some(r => !fs.existsSync(r.path))) throw new AgentctlError('Local clone missing: use a local absolute repos.path in the original spec and configure worktree_root');
     const fromSpec = resolveSpec(splitSpecs(entry.spec)[0]!, { config });
-    return { queueBefore: JSON.stringify(entry), queued: { ...entry, host: targetHost, spec: renderRawSpec(raw) }, sourceSpec, targetHost, from: recordFromSpec(fromSpec, config, ctx.runner.now()), to: { agent: entry.agent, model: entry.model, effort: entry.effort as Order['effort'] }, task: entry.task, window: windowName(entry.task), prompt: raw.prompt };
+    return { queueBefore: JSON.stringify(entry), queued: { ...entry, placement: undefined, placementReason: undefined, host: targetHost, spec: renderRawSpec(raw) }, sourceSpec, targetHost, from: recordFromSpec(fromSpec, config, ctx.runner.now()), to: { agent: entry.agent, model: entry.model, effort: entry.effort as Order['effort'] }, task: entry.task, window: windowName(entry.task), prompt: raw.prompt };
   }
   const targets = await listTargets(ctx);
-  const match = matchTask(taskArg, targets);
+  const match = matchKnownTask(config, taskArg, targets);
   if (match.kind === 'many') throw new AgentctlError(`"${taskArg}" fits more than one task:\n${describeTargets(match.matches).join('\n')}`, 'Type more of the task ID.');
   if (match.kind === 'none') throw new AgentctlError(`no task "${taskArg}"`, 'See "agentctl status".');
   const from = readTaskRecord(config, match.target.window);
@@ -117,6 +121,10 @@ export async function planMove(ctx: Context, taskArg: string, opts: MoveOptions 
 
   const t = translate({ agent: from.agent, model: from.model, effort: from.effort === 'unknown' ? 'high' : from.effort }, target, config.equivalents);
   if (!t.ok) throw new AgentctlError(`${from.task}: ${t.message}`, t.hint);
+  // A translation that lands on a banned model (a configured equivalents row) runs the matrix cell of the task's class instead.
+  const ban = banReplacement(config, t.order.agent, t.order.model, from.modelClass);
+  if (ban && 'error' in ban) throw new AgentctlError(`${from.task}: ${ban.error}`);
+  if (ban) t.order = { ...t.order, model: ban.model, effort: ban.effort };
   if (explicitOnlyModel(t.order.agent, t.order.model)) throw new AgentctlError(`${from.task}: the move would land on the restricted ${t.order.agent} ${t.order.model}: k3.1-pro* and gpt-6-astra never come from a translation`, 'Start a new task with an explicit model: (or an explicit-only class: visual, escalate) instead.');
   validateLaunch(config, { task: from.task, ...t.order }, from.env);
   if (from.repos.length === 0) throw new AgentctlError(`${from.task} has no worktree recorded, so there is nothing for the new agent to continue from`, 'Start a new task by hand.');

@@ -5,14 +5,15 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { collectCapacity, capacitySnapshot, capacityTrend, renderCapacity } from '../src/core/capacity.ts';
 import { collectGuide, dispatcherGuide } from '../src/core/guide.ts';
-import { readJournal } from '../src/core/journal.ts';
+import { readJournal, recordJournal } from '../src/core/journal.ts';
+import { collectEvents } from '../src/core/chat-events.ts';
 import { openReader, readPlans } from '../src/core/usage.ts';
 import { readSamples, recordSamples, samplesPath } from '../src/core/usage-samples.ts';
 import type { UsageSample } from '../src/core/usage-samples.ts';
-import { MCP_TOOLS } from '../src/core/mcp-tools.ts';
-import { loadViewLines } from '../src/core/board.ts';
+import { MCP_TOOLS, publishMcpSnapshot } from '../src/core/mcp-tools.ts';
+import { loadViewLines, usagePanel } from '../src/core/board.ts';
 import { Context } from '../src/core/context.ts';
-import { acknowledgingRespond, DiskRunner, FakeTmux, makeConfig, runCli, useScratch } from './helpers.ts';
+import { acknowledgingRespond, DiskRunner, FakeTmux, makeConfig, runCli, seedTask, useScratch } from './helpers.ts';
 import { makeWorld, setClaudePlan } from './usage-world.ts';
 const scratch = useScratch();
 const NOW = Date.parse('2026-11-03T12:00:00Z');
@@ -60,6 +61,36 @@ describe('capacity: honest trends and estimates', () => {
 });
 
 describe('capacity: current facts and bounded history', () => {
+  it('FIELD0256-STALE: expired readings are labeled across capacity, limits, board and usage', async () => {
+    const t = world('hard-stale', 'providers: [claude, codex, glm]\ncapacity: {codex_refresh: false}\n');
+    setClaudePlan(t.config.path, NOW, { session: 87, week: 76 }, 25 * 3_600_000);
+    const stale = /stale \(odczyt sprzed 25 h\)/;
+    const panel = usagePanel(readPlans(t.config, openReader(t.config), NOW), t.config.usage, NOW).map(row => row.text).join('\n');
+    const capacity = renderCapacity(await collectCapacity(t.ctx, { cachedOnly: true })).join('\n');
+    const limits = (await runCli(t.config, t.runner, ['limits'])).stdout;
+    const usage = (await runCli(t.config, t.runner, ['usage'])).stdout;
+    for (const view of [capacity, limits, panel, usage]) {
+      assert.match(view, stale);
+      assert.doesNotMatch(view, /(?:87|76)%/);
+      assert.equal(view.match(/Z\.ai exposes/g)?.length, 1);
+    }
+  });
+  it('FIELD0256-STALE: a cached snapshot drops a reading as its reset passes', async () => {
+    const t = world('snapshot-reset', 'capacity: {codex_refresh: false}\n');
+    setClaudePlan(t.config.path, NOW, {session: 87, week: 76}, 3_600_000);
+    const file = path.join(path.dirname(t.config.path), 'usage', 'claude-plan.json');
+    const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+    data.windows = [{...data.windows[0], resetsAt: (NOW + 1000) / 1000}];
+    fs.writeFileSync(file, JSON.stringify(data));
+    await publishMcpSnapshot(t.ctx);
+    await t.runner.sleep(2000);
+    const deps = {context: () => t.ctx, notify: async () => {}};
+    for (const name of ['capacity', 'limits']) {
+      const result = await MCP_TOOLS.find(tool => tool.name === name)!.run(deps, {});
+      assert.match(result.text, /stale \(odczyt sprzed 1 h\)/, name);
+      assert.doesNotMatch(result.text, /remaining 13%|87%/);
+    }
+  });
   it('missing windows are n/d, unconfigured slots unbounded, no history of closed tasks', async () => {
     const t = world('empty');
     const c = await collectCapacity(t.ctx);
@@ -192,6 +223,39 @@ describe('guide: one source across fronts', () => {
 });
 
 describe('capacity: scheduling evidence', () => {
+  it('FIELD0256-COUNTS: accounting agrees on unpulled reports and filters historical fallback', async () => {
+    const t = world('accounting', 'limits: {claude: 4, count_report_ready: true}\n');
+    const writeReport = (task: string, fields = {}) => {
+      const r = seedTask(t.config, task, fields);
+      fs.mkdirSync(path.dirname(r.report), {recursive: true});
+      fs.writeFileSync(r.report, 'Verdict: PASS\n');
+      fs.utimesSync(r.report, new Date(NOW - 1000), new Date(NOW - 1000));
+      return r;
+    };
+    seedTask(t.config, 'WORKING');
+    t.fake.add('working', 'Thinking…\nesc to interrupt');
+    seedTask(t.config, 'DEAD');
+    writeReport('CLOSED', {closed: true});
+    writeReport('PULLED', {pulled: new Date(NOW).toISOString()});
+    writeReport('READY');
+    await recordJournal(t.ctx, {kind: 'report-ready', task: 'CLOSED', text: 'old report'});
+    await recordJournal(t.ctx, {kind: 'report-ready', task: 'PULLED', text: 'received report'});
+    await recordJournal(t.ctx, {kind: 'report-ready', task: 'READY', text: 'new report'});
+    await recordJournal(t.ctx, {kind: 'dead', task: 'DEAD', text: 'gone'});
+    const events = await collectEvents(t.ctx, {client: 'cli', since: '1h', keep: true});
+    assert.deepEqual(events.summary.reportsToPull, ['READY']);
+    assert.deepEqual(events.summary.activeTasks, ['WORKING']);
+    const capacity = renderCapacity(await collectCapacity(t.ctx, {cachedOnly: true})).join('\n');
+    assert.match(capacity, /1 report-ready \(READY\)/);
+    assert.doesNotMatch(capacity, /close zwolni/);
+    assert.match((await runCli(t.config, t.runner, ['limits'])).stdout, /report-ready \(READY\)/);
+    await publishMcpSnapshot(t.ctx);
+    await t.runner.sleep(6 * 60_000);
+    const status = await MCP_TOOLS.find(t => t.name === 'status')!.run({context: () => t.ctx, notify: async () => {}}, {});
+    const fallback = status.text.split('Active tasks from journal/events').at(-1)!;
+    assert.match(fallback, /READY: report-ready/);
+    assert.doesNotMatch(fallback, /CLOSED|PULLED|DEAD/);
+  });
   it('reports live reservations, nearest queue entry and seven-day model statistics without task history rows', async () => {
     const t = world('evidence', 'limits: {claude: 4}\n');
     const { seedTask } = await import('./helpers.ts');

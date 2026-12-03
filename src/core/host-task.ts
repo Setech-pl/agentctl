@@ -1,3 +1,5 @@
+import { stagePerfArtifacts } from './perf-transfer.ts';
+import { fetchMacBase } from './host-branches.ts';
 import { fillTaskLinkTargets, projectDefaultLinkPolicy } from './links.ts';
 import { parseKimiConfigText, kimiConfigProblem, configuredModel } from './providers/kimi-config.ts';
 import { matrixKimiModels } from './matrix.ts';
@@ -6,8 +8,8 @@ import { resolveTaskBases } from './base-ref.ts';
 import type { Context } from './context.ts';
 import type { ResolvedSpec } from './spec.ts';
 import { parseProjectConfigText } from './config.ts';
-import { missingBaseFailure } from './git.ts';
-import { buildClaudeSettings } from './providers/claude-events.ts';
+import { missingBaseFailure, gitErrorLine } from './git.ts';
+import { buildClaudeSettings, unsupportedSessionStartHooks } from './providers/claude-events.ts';
 import { parseTomlNotify, tomlArray } from './providers/codex-events.ts';
 import type { TaskRecord } from './taskstore.ts';
 import { AgentctlError, fillPlaceholders } from './util.ts';
@@ -52,7 +54,12 @@ export async function prepareRemoteTask(ctx: Context, spec: ResolvedSpec, reuse 
   for (const [index, raw] of spec.repos.entries()) {
     let repo = { ...raw, path: remotePath(raw.path, home), worktree: remotePath(raw.worktree, home, root) };
     if (repo.worktree === repo.path || repo.worktree === root || !repo.worktree.startsWith(`${root}/`)) throw new AgentctlError(`${spec.task}: remote worktree must be a separate directory inside hosts.${spec.host}.work_dir (${root})`);
-    await runner.checked('git', ['-C', repo.path, 'fetch', '--prune', 'origin'], { timeoutMs: ctx.config.git.timeoutS * 1000 });
+    const origin = await runner.exec('git', ['-C', repo.path, 'fetch', '--prune', 'origin'], {
+      timeoutMs: Math.min(ctx.config.git.timeoutS * 1000, 30_000),
+      env: { GIT_TERMINAL_PROMPT: '0' },
+    });
+    if (origin.code !== 0) ctx.info(`[${spec.host}] ${repo.name ?? repo.path}: origin unavailable; checking existing and Mac refs`);
+    repo = await fetchMacBase(ctx, spec.host!, repo);
     repo = (await resolveTaskBases(ctx, { ...spec, repos: [repo] })).repos[0]!;
     const branch = repo.branch ? await runner.exec('git', ['-C', repo.path, 'show-ref', '--verify', '--quiet', `refs/heads/${repo.branch}`], { readOnly: true, dryResult: { code: 1 } }) : { code: 1 };
     if (branch.code !== 0) {
@@ -65,8 +72,10 @@ export async function prepareRemoteTask(ctx: Context, spec: ResolvedSpec, reuse 
       const head = await runner.exec('git', ['-C', repo.worktree, 'symbolic-ref', '--quiet', '--short', 'HEAD'], { readOnly: true });
       if (!reuse || !list.stdout.split('\n').includes(`worktree ${repo.worktree}`) || (repo.branch ? head.stdout.trim() !== repo.branch : head.code === 0)) throw new AgentctlError(`${spec.task}: remote worktree ${repo.worktree} already exists or does not match the requested registered checkout; inspect it before --reuse`);
     } else {
+      if (spec.reuseWorktree) throw new AgentctlError(`missing borrowed worktree ${repo.worktree}`);
       await runner.mkdir(path.posix.dirname(repo.worktree));
-      await runner.checked('git', ['-C', repo.path, 'worktree', 'add', ...(repo.branch ? branch.code === 0 ? [repo.worktree, repo.branch] : ['-b', repo.branch, repo.worktree, repo.base ?? 'HEAD'] : ['--detach', repo.worktree, repo.base ?? 'HEAD'])], { timeoutMs: ctx.config.git.timeoutS * 1000 });
+      const added = await runner.exec('git', ['-C', repo.path, 'worktree', 'add', ...(repo.branch ? branch.code === 0 ? [repo.worktree, repo.branch] : ['-b', repo.branch, repo.worktree, repo.base ?? 'HEAD'] : ['--detach', repo.worktree, repo.base ?? 'HEAD'])], { timeoutMs: ctx.config.git.timeoutS * 1000 });
+      if (added.code !== 0) throw new AgentctlError(`host ${spec.host}: git worktree add failed for ${repo.worktree}: ${gitErrorLine(added.stderr) || `exit ${added.code}`}`, 'Fix the cause above (branch name, base ref, repo path, disk) on the host and start again.');
     }
     const file = path.posix.join(repo.worktree, '.agentctl.yaml');
     const configFile = await runner.exec('sh', ['-c', 'if [ -f "$1" ]; then cat -- "$1"; fi', 'agentctl-project', file], { readOnly: true });
@@ -99,10 +108,11 @@ export async function prepareRemoteTask(ctx: Context, spec: ResolvedSpec, reuse 
     });
     return {...link, to: remotePath(fillPlaceholders(target, {task: spec.task, cache: path.posix.join(root, 'reports')}).replaceAll('{worktree}', repos[0]!.worktree), home, repos[0]!.worktree)};
   });
-  links.push(...projectDefaultLinkPolicy(filledDefaults, ctx.config, repos, repos[0]!.path, runner.now(), intentional, spec.host).links);
+  if (repos.length) links.push(...projectDefaultLinkPolicy(filledDefaults, ctx.config, repos, repos[0]!.path, runner.now(), intentional, spec.host).links);
   await runner.mkdir(dir);
   await runner.mkdir(path.posix.dirname(report));
-  return { ...spec, repos, env: Object.fromEntries(Object.entries({ ...host.env, ...projectEnv, ...spec.env }).map(([k, v]) => [k, v === '~' || v.startsWith('~/') ? remotePath(v, home) : v])), links: links.map(l => ({ from: l.from, to: remotePath(l.to, home, repos[0]!.worktree) })), remoteReport: report, remoteDir: dir };
+  const remoteCwd = spec.perf ? await stagePerfArtifacts(ctx, { ...spec, remoteDir: dir }) : undefined;
+  return { ...spec, repos, ...(remoteCwd ? { remoteCwd } : {}), env: Object.fromEntries(Object.entries({ ...host.env, ...projectEnv, ...spec.env }).map(([k, v]) => [k, v === '~' || v.startsWith('~/') ? remotePath(v, home) : v])), links: links.map(l => ({ from: l.from, to: remotePath(l.to, home, repos[0]!.worktree) })), remoteReport: report, remoteDir: dir };
 }
 
 /** Task-owned settings merge with the owner's settings; repeated installs overwrite only our own files. */
@@ -114,13 +124,23 @@ export async function installRemoteHooks(ctx: Context, spec: Pick<ResolvedSpec, 
     const file = path.posix.join(spec.remoteDir!, `${spec.agent}-settings.json`);
     await runner.writeFile(file, `${JSON.stringify(buildClaudeSettings(spec.task, ['node', script], undefined, record.attemptId, spec.agent), null, 2)}\n`);
     ctx.info(`${spec.task}: [${spec.host}] task-owned Claude hooks/settings installed idempotently in ${file} (owner account; existing user/project settings preserved)`);
+    try {
+      // Claude Code 2.1.332 rejects SessionStart hooks that are not command-type; agentctl does not edit the owner's file, it says where it is.
+      const user = await runner.exec('sh', ['-c', 'f="${CLAUDE_CONFIG_DIR:-$HOME/.claude}/settings.json"; if [ -f "$f" ]; then cat "$f"; fi'], { readOnly: true });
+      const found = user.code === 0 && user.stdout.trim() ? unsupportedSessionStartHooks([`[${spec.host}] ~/.claude/settings.json`], () => user.stdout) : [];
+      if (found.length) ctx.info(`${spec.task}: WARNING: SessionStart hooks that are not command-type in ${found.join(', ')}; Claude Code 2.1.332 rejects them at startup. The prompt is still delivered by screen readiness and confirmed by the transcript.`);
+    } catch { /* a warning only */ }
     return ['--settings', file];
   }
   if (spec.agent === 'codex') {
     // Preserve an owner's notify just as local wiring does.
     const source = await runner.exec('sh', ['-c', 'f="${CODEX_HOME:-$HOME/.codex}/config.toml"; if [ -f "$f" ]; then cat "$f"; fi'], { readOnly: true });
     const forward = parseTomlNotify(source.stdout);
-    return ['-c', `notify=${tomlArray(['node', script, 'event', ...(forward ? ['--forward', JSON.stringify(forward)] : [])])}`];
+    const cwd = record.remoteCwd ?? record.repos[0]?.worktree;
+    // Codex splits override keys on dots. Pass the project path as a key inside a TOML table value.
+    const trust = cwd && ctx.config.hosts[spec.host!]?.trustWorkDir
+      ? ['-c', `projects={${JSON.stringify(cwd)}={trust_level="trusted"}}`] : [];
+    return [...trust, '-c', `notify=${tomlArray(['node', script, 'event', ...(forward ? ['--forward', JSON.stringify(forward)] : [])])}`];
   }
   return [];
 }
@@ -140,7 +160,7 @@ if(typeof data.session_id==='string')receipt.session={id:data.session_id,file:da
 if(typeof data['thread-id']==='string')receipt.session={id:data['thread-id']};
 const submitted=kind==='user-prompt-submit'?data.prompt:undefined;
 if(delivery?.attempt===attempt && submitted!==undefined && norm(submitted)===norm(delivery.prompt))receipt.evidence={deliveryId:delivery.id,accepted:true,at};
-let outcome=kind==='stop'||data.type==='agent-turn-complete'?'turn-complete':kind==='notification'&&/permission_prompt|elicitation|agent_needs_input|worker_permission_prompt/.test(data.notification_type||'')?'needs-input':kind==='stop-failure'?(/overloaded/.test(data.error||'')?'overloaded':/rate_limit|billing_error/.test(data.error||'')?'limited':'error'):null;
+let outcome=kind==='stop'||data.type==='agent-turn-complete'?'turn-complete':kind==='permission-request'?'needs-input':kind==='notification'&&/permission_prompt|elicitation|agent_needs_input|worker_permission_prompt/.test(data.notification_type||'')?'needs-input':kind==='stop-failure'?(/overloaded/.test(data.error||'')?'overloaded':/rate_limit|billing_error/.test(data.error||'')?'limited':'error'):null;
 if(outcome)receipt.event={outcome,at,type:kind||data.type,text:String(data.message||data.last_assistant_message||data['last-assistant-message']||data.error_details||'').slice(0,200)};
 write(dir+'/receipt.json',receipt);
 const f=args.indexOf('--forward');if(f>=0){try{const [cmd,...argv]=JSON.parse(args[f+1]);cp.spawnSync(cmd,[...argv,JSON.stringify(data)],{stdio:'ignore'})}catch{}}

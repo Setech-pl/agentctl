@@ -1,15 +1,18 @@
+import { BoardDisk, BoardLimits } from './header.ts';
 import { providerHolds } from '../core/provider-hold.ts';
 import type { RefreshClock } from './refresh-scheduler.ts';
 import { RefreshScheduler } from './refresh-scheduler.ts';
-import { collectDisk, diskLine, refreshDiskFreeSpace } from '../core/disk.ts';
+import { collectDisk, refreshDiskFreeSpace } from '../core/disk.ts';
 import { watchSnapshotTime, watchSnapshotWarning, watchStepWarning } from '../core/watch-snapshot.ts';
 import fs from 'node:fs';
+import path from 'node:path';
 import React, { useEffect, useRef, useState } from 'react';
 import { Box, Text, render, useApp, useInput, useWindowSize } from 'ink';
 import {
   applySnapshot,
   boardColumns,
   boardLayout,
+  activeRows,
   cancelledTitle,
   closedTitle,
   cohortLabel,
@@ -40,6 +43,8 @@ import {
   TickGate,
   usagePanel,
   loadViewLines,
+  loadLimitsPanel,
+  updateLimitsPanel,
   VIEW_TITLES,
   showNotice,
   visibleItems,
@@ -49,7 +54,11 @@ import {
   withSize,
 } from '../core/board.ts';
 import type { BoardCell, BoardEffect, BoardState } from '../core/board.ts';
+import { accountTasks, taskNames } from '../core/task-accounting.ts';
 import type { Context } from '../core/context.ts';
+import { loadGlobalConfig } from '../core/config.ts';
+import { ConfigStore } from '../core/config-store.ts';
+import { pendingLimitRequests } from '../core/limit-requests.ts';
 import type { SelfArgv } from '../core/events.ts';
 import { navigationHint } from '../core/navigation.ts';
 import { errorMessage } from '../core/util.ts';
@@ -92,6 +101,8 @@ function TaskList(props: { state: BoardState; width: number; capacity: number; i
   const { state } = props;
   const cols = boardColumns(props.width);
   const visible = visibleItems(state, props.capacity);
+  const facts = accountTasks(activeRows(state));
+  const awaiting = [...facts.active.map(r => r.task), ...queueViews(state).map(v => v.entry.task)];
   const cells = (task: string, key: string, content: BoardCell[]) => state.selected === task
     ? h(Selection, { key, content, width: props.width, style: props.selection })
     : h(Cells, { key, cells: content });
@@ -100,9 +111,9 @@ function TaskList(props: { state: BoardState; width: number; capacity: number; i
       ? [h(Text, { key: 'empty', dimColor: true }, state.refreshedAt === null ? 'Loading…' : state.rows.length === 0 ? 'No tasks. Start one with "agentctl new <spec>".' : state.cohortFilter !== null ? 'No tasks in this cohort. k picks another.' : 'No active tasks. z opens the finished ones.')]
       : visible.items.map((item) =>
           item.kind === 'ready-title'
-            ? h(Text, { key: 'ready-title', bold: true, color: 'green', wrap: 'truncate-end' }, `Raporty do pobrania (${item.count})`)
+            ? h(Text, { key: 'ready-title', bold: true, color: 'green', wrap: 'truncate-end' }, `Raporty do pobrania (${item.count})${taskNames(facts.reports.map(r => r.task))}`)
             : item.kind === 'active-title'
-            ? h(Text, { key: 'active-title', bold: true, wrap: 'truncate-end' }, `Aktywne i czekające (${item.count})`)
+            ? h(Text, { key: 'active-title', bold: true, wrap: 'truncate-end' }, `Aktywne i czekające (${item.count})${taskNames(awaiting)}`)
             : item.kind === 'pulled'
             ? state.selected === `@pulled:${item.key}`
               ? h(Selection, { key: `pulled-${item.key}`, content: `▸ ${pulledTitle(item)}`, width: props.width, style: props.selection })
@@ -210,7 +221,7 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
       if (diagnosticTimer !== undefined) timers.clear(diagnosticTimer);
       diagnosticTimer = undefined;
       const now = ctx.runner.now(), at = watchSnapshotTime(ctx.config);
-      const warning = watchStepWarning(ctx.config) ?? (at === undefined ? undefined : watchSnapshotWarning(at, now));
+      const warning = watchStepWarning(ctx.config, now) ?? (at === undefined ? undefined : watchSnapshotWarning(at, now));
       const label = warning ?? (at === undefined ? '' : `Stan watch sprzed ${Math.max(0, Math.floor((now - at) / 1000))} s`);
       if (label !== diagnostics) {
         diagnostics = label;
@@ -227,12 +238,24 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
       if (at !== undefined || warning) diagnosticTimer = timers.set(updateDiagnostics, 15_000);
     };
     updateDiagnostics();
+    const configStore = new ConfigStore(() => loadGlobalConfig(path.dirname(ctx.config.path), ctx.runner.now()), ctx.config);
     const scheduler = new RefreshScheduler(async () => {
       const started = props.runtime ? performance.now() : 0;
+      const config = configStore.refresh(ctx.runner.now()).config;
+      if (ctx.config !== config) {
+        const warningChanged = ctx.config.reloadWarning !== config.reloadWarning;
+        ctx.setConfig(config);
+        if (warningChanged && !stopped) update(s => ({...s}));
+      }
       // Closed/cancelled rows are detailed only while their section is listed (the `a` key).
       const snap = await loadBoard(ctx, current.current.selected, cache.current, PREVIEW_LINES, { deepClosed: current.current.showHidden });
       lastBoardRefresh = ctx.runner.now();
-      if (!stopped) { update((s) => applySnapshot(s, snap)); props.runtime?.refreshed?.(cache.current.size, performance.now() - started); }
+      if (!stopped) {
+        const limitPending = pendingLimitRequests(ctx.config, ctx.runner.now()).length;
+        update((s) => ({ ...applySnapshot(s, snap), limitPending }));
+        if (current.current.mode.kind === 'view' && current.current.mode.what === 'limits') runEffect({ type: 'view', what: 'limits' });
+        props.runtime?.refreshed?.(cache.current.size, performance.now() - started);
+      }
       // New WALL messages show while the view is open; the header's unread count is read in the background from the start, at most every
       // WALL_BADGE_REFRESH_MS (the index is incremental: a stat per channel, the new tail only). A background read never shows an error.
       const now = props.runtime?.now() ?? Date.now();
@@ -314,6 +337,15 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
         while (pendingView.current && mounted.current) {
           const request = pendingView.current;
           pendingView.current = null;
+          if (request.what === 'limits') {
+            try {
+              const data = await loadLimitsPanel(ctx);
+              if (mounted.current && !pendingView.current) update((s) => (s.mode.kind === 'view' && s.mode.what === 'limits' ? { ...s, mode: updateLimitsPanel(s.mode, data) } : s));
+              continue;
+            } catch (e) {
+              if (mounted.current) update((s) => showNotice(s, { level: 'error', text: errorMessage(e) }));
+            }
+          }
           const lines = await loadViewLines(ctx, request.what).catch((e: unknown) => [`cannot load: ${errorMessage(e)}`]);
           if (mounted.current && !pendingView.current) update((s) => (s.mode.kind === 'view' && s.mode.what === request.what ? { ...s, mode: { kind: 'view', what: request.what, lines, offset: 0 } } : s));
         }
@@ -341,7 +373,13 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
   const hiddenCount = state.showHidden ? 0 : state.rows.filter((r) => r.hidden).length;
   const panel = usagePanel(state.plans, ctx.config.usage, Date.now(), providerHolds(ctx.config, Date.now()), ctx.config);
   const mline = managerLine(state, ctx.config.manager.autostart || ctx.config.manager.project !== null);
-  const rowsForBody = Math.max(3, state.height - 4 - panel.length - (mline ? 1 : 0) - (state.disk ? 1 : 0) - (watchAge ? 1 : 0));
+  const limitBanner = state.limitPending ? h(Text, { color: 'yellow', bold: true, wrap: 'truncate-end' }, `Zmiany limitów do decyzji: ${state.limitPending} (L)`) : null;
+  const configWarning = ctx.config.reloadWarning;
+  const configParts = configWarning && /^(config invalid since .+?) – (using version from .+?): (.*)$/.exec(configWarning);
+  const configLines = configParts ? configParts.slice(1) : configWarning ? [configWarning] : [];
+  const configBanner = configLines.map((text, index) => h(Text, { key: `config-${index}`, color: 'yellow', wrap: 'truncate-end' }, text));
+  const configBannerHeight = configLines.length;
+  const rowsForBody = Math.max(3, state.height - 5 - panel.length - (mline ? 1 : 0) - (state.disk ? 1 : 0) - (watchAge ? 1 : 0) - (limitBanner ? 1 : 0) - configBannerHeight);
   const previewRoom = Math.max(1, rowsForBody - (state.preview?.model ? 3 : 1));
   useInput((input, key) => {
     const result = handleKey(current.current, input, key, previewRoom);
@@ -360,12 +398,8 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
     state.hosts && state.hosts.length > 0 ? h(Text, { wrap: 'truncate-end', ...(state.hosts.some((host) => host.state !== 'reachable') ? { color: 'yellow' } : { dimColor: true }) }, ` · hosts: ${state.hosts.map((host) => `${host.name} ${host.state}${host.gpu ? ` (${host.gpu})` : ''}${host.diskFreeGb !== undefined ? ` free ${host.diskFreeGb}G` : ''}`).join(' · ')} (H)`) : null,
     away ? h(Text, { wrap: 'truncate-end', ...(away.dim ? { dimColor: true } : { color: 'cyan', bold: true }) }, ` · ${away.text}`) : null,
   );
-  const diskBox = state.disk ? (() => {
-    const { level } = state.disk;
-    const label = `Disk: ${level}`;
-    const color = level === 'critical' ? 'red' : level === 'warn' ? 'yellow' : level === 'ok' ? 'green' : undefined;
-    return h(Text, { wrap: 'truncate-end' }, h(Text, { color }, label), diskLine(state.disk).slice(label.length));
-  })() : null;
+  const diskBox = state.disk ? h(BoardDisk, {disk: state.disk}) : null;
+  const limitsBox = h(BoardLimits, {config: ctx.config});
   const watchBox = watchAge ? h(Text, { ...(watchAge.stale ? {color: 'yellow'} : {dimColor: true}), wrap: 'truncate-end' }, watchAge.text) : null;
   const managerBox = mline ? (mline.selected
     ? h(Selection, { content: mline.text, width: layout.listWidth, style: listStyle })
@@ -373,10 +407,21 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
   const panelBox = panel.length === 0 ? null : h(Box, { flexDirection: 'column', width: state.width }, ...panel.map((l) => h(Text, { key: l.provider, wrap: 'truncate-end', ...(l.color ? { color: l.color } : { dimColor: true }) }, l.text)));
   const logMode = state.mode.kind === 'log' ? state.mode : null;
   const viewMode = state.mode.kind === 'view' ? state.mode : null;
+  const limitsBody = (): React.ReactElement => {
+    const mode = viewMode!;
+    const panel = mode.limits!;
+    const selected = panel.choices[panel.selected]?.line ?? 0;
+    const room = Math.max(1, state.height - 4 - (limitBanner ? 1 : 0) - configBannerHeight);
+    const top = Math.min(Math.max(0, mode.lines.length - room), Math.max(0, selected ? selected - 1 + mode.offset : mode.offset));
+    const hint = 'Limity · ↑↓ wybór · ←→ przewijanie · +/− i Enter · a zatwierdź · r odrzuć · Esc';
+    return h(Box, { flexDirection: 'column' }, h(Text, { bold: true, wrap: 'truncate-end' }, hint), ...mode.lines.slice(top, top + room).map((text, i) => selected === top + i
+      ? h(Selection, { key: i, content: `${text}${panel.draft === undefined ? '' : ` → ${panel.draft}`}`, width: state.width, style: focusedStyle })
+      : h(Text, { key: i, wrap: 'truncate-end' }, text)));
+  };
   const wallMode = state.mode.kind === 'wall' ? state.mode : null;
   const wallBody = (): React.ReactElement => {
     const view = wallView(state, wallMode!);
-    const room = Math.max(1, state.height - 4);
+    const room = Math.max(1, state.height - 4 - configBannerHeight);
     // Keep the selection on the screen: the window starts so that the selected line is inside it.
     const start = view.selected < 0 ? 0 : Math.max(0, Math.min(view.selected - Math.floor(room / 2), view.lines.length - room));
     return h(Box, { flexDirection: 'column' }, h(Text, { bold: true, wrap: 'truncate-end' }, view.title), ...view.lines.slice(start, start + room).map((l, i) => l.selected
@@ -391,9 +436,9 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
       : wallMode
       ? wallBody()
       : viewMode
-      ? h(Box, { flexDirection: 'column' }, h(Text, { bold: true }, `${VIEW_TITLES[viewMode.what]} (↑↓ scroll, Esc back)`), ...viewMode.lines.slice(viewMode.offset, viewMode.offset + Math.max(1, state.height - 4)).map((l, i) => h(Text, { key: i, wrap: 'truncate-end' }, l === '' ? ' ' : l)))
+      ? viewMode.limits ? limitsBody() : h(Box, { flexDirection: 'column' }, h(Text, { bold: true }, `${VIEW_TITLES[viewMode.what]} (↑↓ scroll, Esc back)`), ...viewMode.lines.slice(viewMode.offset, viewMode.offset + Math.max(1, state.height - 4 - (limitBanner ? 1 : 0) - configBannerHeight)).map((l, i) => h(Text, { key: i, wrap: 'truncate-end' }, l === '' ? ' ' : l)))
       : logMode
-      ? h(Box, { flexDirection: 'column' }, h(Text, { bold: true }, `Log – ${logMode.lines.length > 1 ? logMode.lines.length - 1 : 0} task${logMode.lines.length === 2 ? '' : 's'} (↑↓ scroll, Esc back)`), ...logMode.lines.slice(logMode.offset, logMode.offset + Math.max(1, state.height - 4)).map((l, i) => h(Text, { key: i, wrap: 'truncate-end', ...(i === 0 && logMode.offset === 0 ? { dimColor: true } : {}) }, l === '' ? ' ' : l)))
+      ? h(Box, { flexDirection: 'column' }, h(Text, { bold: true }, `Log – ${logMode.lines.length > 1 ? logMode.lines.length - 1 : 0} task${logMode.lines.length === 2 ? '' : 's'} (↑↓ scroll, Esc back)`), ...logMode.lines.slice(logMode.offset, logMode.offset + Math.max(1, state.height - 4 - configBannerHeight)).map((l, i) => h(Text, { key: i, wrap: 'truncate-end', ...(i === 0 && logMode.offset === 0 ? { dimColor: true } : {}) }, l === '' ? ' ' : l)))
       : state.mode.kind === 'help'
       ? h(Box, { flexDirection: 'column' }, ...helpLines(state).map((l, i) => h(Text, { key: i, wrap: 'truncate-end' }, l === '' ? ' ' : l)))
       : h(
@@ -402,7 +447,7 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
           h(TaskList, { state, width: layout.listWidth, capacity: rowsForBody - 1, icons: ctx.config.watch.windowIcons, selection: listStyle, versions: ctx.config.board.modelVersions }),
           layout.showPreview ? h(Preview, { state, width: layout.previewWidth, room: previewRoom }) : null,
         );
-  return h(Box, { flexDirection: 'column', width: state.width, height: state.height }, header, fullScreen ? null : diskBox, fullScreen ? null : watchBox, fullScreen ? null : managerBox, fullScreen ? null : panelBox, h(Box, { flexGrow: 1, flexDirection: 'column' }, body), h(Footer, { state, hint: navigationHint(ctx.config.board.returnKey) }));
+  return h(Box, { flexDirection: 'column', width: state.width, height: state.height }, header, ...configBanner, limitBanner, fullScreen ? null : diskBox, fullScreen ? null : limitsBox, fullScreen ? null : watchBox, fullScreen ? null : managerBox, fullScreen ? null : panelBox, h(Box, { flexGrow: 1, flexDirection: 'column' }, body), h(Footer, { state, hint: navigationHint(ctx.config.board.returnKey) }));
 }
 
 /** Show the board until the user quits; resolves when it is gone. Needs a terminal. */

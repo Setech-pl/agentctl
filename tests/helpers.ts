@@ -1,10 +1,11 @@
 import { composerFixture } from './composer-fixture.ts';
+import { RACY_WINDOW_NS } from '../src/core/file-version.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { after } from 'node:test';
 import { main } from '../src/cli.ts';
 import type { CliDeps } from '../src/cli.ts';
-import { loadGlobalConfig } from '../src/core/config.ts';
+import { LIMITS_KEYS, loadGlobalConfig } from '../src/core/config.ts';
 import type { GlobalConfig } from '../src/core/config.ts';
 import { Context } from '../src/core/context.ts';
 import { RecordingRunner } from '../src/core/runner.ts';
@@ -13,6 +14,8 @@ import { recordFromSpec, renderTaskMd, taskDir, taskFile } from '../src/core/tas
 import type { TaskRecord } from '../src/core/taskstore.ts';
 
 export const REPO_ROOT = path.resolve(import.meta.dirname, '..');
+/** Older releases in regression proofs predate the direct-policy switch. */
+export const directLimitPolicy = LIMITS_KEYS.includes('change_policy') ? 'change_policy: direct' : '';
 const SCRATCH = process.env.AGENTCTL_TEST_TMP ?? process.env.AGENTCTL_TEST_CACHE ?? path.join(REPO_ROOT, '.cache');
 
 /** Per-file scratch directory under the repo's own .cache/ (git-ignored); removed after the file's tests. */
@@ -113,6 +116,7 @@ export interface FakeWindow {
   /** The screen as `capture-pane -e` shows it (ANSI colours); absent: the same as `screen`. */
   styled?: string;
   role?: string;
+  exitCode?: number;
 }
 
 /**
@@ -161,7 +165,11 @@ export class FakeTmux {
       case 'list-windows': {
         if (this.windows.length === 0) return { code: 1 };
         const format = args[args.indexOf('-F') + 1] ?? '#{window_name}';
-        return { stdout: this.windows.map((w) => format.replace('#{window_id}', w.id).replace('#{window_name}', w.name).replace('#{@agentctl-role}', w.role ?? '')).join('\n') };
+        return { stdout: this.windows.map((w) => format.replace('#{window_id}', w.id).replace('#{window_name}', w.name).replace('#{@agentctl-role}', w.role ?? '').replace('#{pane_dead}', w.exitCode === undefined ? '0' : '1').replace('#{pane_dead_status}', String(w.exitCode ?? ''))).join('\n') };
+      }
+      case 'list-panes': {
+        const format = args[args.indexOf('-F') + 1] ?? '#{pane_id}';
+        return {stdout: this.windows.map(w => format.replace('#{session_name}', this.session).replace('#{window_id}', w.id).replace('#{window_name}', w.name).replace('#{pane_id}', `%${w.id.slice(1)}`).replace('#{pane_dead}', w.exitCode === undefined ? '0' : '1').replace('#{@agentctl-role}', w.role ?? '')).join('\n')};
       }
       case 'has-session':
         return { code: this.windows.length ? 0 : 1 };
@@ -253,3 +261,9 @@ export async function runCli(config: GlobalConfig, runner: Runner, argv: string[
 export function completedRecordFromSpec(...args: Parameters<typeof recordFromSpec>): TaskRecord {
   return { ...recordFromSpec(...args), turnEndedAt: new Date(Math.max(Date.now(), args[2])).toISOString() };
 }
+
+/**
+ * Wait until every file written so far is older than the racy window of fileVersion (src/core/file-version.ts), so a cache may
+ * reuse it: tests that assert "an unchanged scan reads nothing" call this after building their fixtures.
+ */
+export const pastRacyWindow = (): Promise<void> => new Promise(resolve => setTimeout(resolve, Number(RACY_WINDOW_NS / 1_000_000n) + 50));

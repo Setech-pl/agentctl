@@ -1,3 +1,5 @@
+import { hostManuallyPaused, setHostPause } from './host-availability.ts';
+import { hostPlacementStats } from './host-commands.ts';
 import { remoteAttachHint } from './host-runtime.ts';
 import { formatLocalTime } from './util.ts';
 import { peakState } from './peak.ts';
@@ -21,13 +23,16 @@ import { cancelTasks, planCancel } from './cancel.ts';
 import { countsLine, lastActivity, listCohorts } from './cohort.ts';
 import { closeTask } from './close.ts';
 import { Context } from './context.ts';
-import type { GlobalConfig } from './config.ts';
+import { loadGlobalConfig, type GlobalConfig } from './config.ts';
 import { DEFAULT_WINDOW_ICONS } from './icons.ts';
 import type { SelfArgv } from './events.ts';
 import { interruptTask } from './interrupt.ts';
 import { moveTask } from './move.ts';
 import { liveWindows } from './plan.ts';
-import { collectLimits, renderLimits } from './limits.ts';
+import { applySetLimits, collectLimits, planSetLimits, renderLimits } from './limits.ts';
+import { decideLimitRequest, pendingLimitRequests } from './limit-requests.ts';
+import { renderChatLoad } from './chat-quotas.ts';
+import { taskShell } from './wall.ts';
 import { planGc, renderGc } from './gc.ts';
 import { hostsViewLines } from './host-health.ts';
 import { readHostsCache, summarizeHosts } from './hosts.ts';
@@ -45,6 +50,7 @@ import { sendPrompts } from './send.ts';
 import type { TaskState } from './state.ts';
 import { collectStatus } from './status.ts';
 import type { StatusRow } from './status.ts';
+import { accountTasks, taskNames } from './task-accounting.ts';
 import { snapshotRecords, readTaskRecord } from './taskstore.ts';
 import type { TaskRecord } from './taskstore.ts';
 import { logLines, markTask } from './history.ts';
@@ -52,7 +58,7 @@ import type { Result } from './history.ts';
 import { readPlans, sharedReader } from './usage.ts';
 import type { PlanState } from './usage.ts';
 import { formatTokens } from './usage-parse.ts';
-import { formatReset } from './usage.ts';
+import { formatReset, stalePlanLabel } from './usage.ts';
 import { awayView, setAway } from './away.ts';
 import type { AwayView } from './away.ts';
 import { MANAGER_STATE_TEXT, managerView } from './manager.ts';
@@ -162,14 +168,23 @@ export type BoardMode =
   | { kind: 'help'; offset?: number }
   /** `l`: the history of the tasks (`agentctl log`), scrolled with the arrows. */
   | { kind: 'log'; lines: string[]; offset: number }
-  /** `L` (limits), `G` (gc preview), `H` (hosts): a page of lines from the core, scrolled with the arrows. */
-  | { kind: 'view'; what: ViewKind; lines: string[]; offset: number }
+  /** `L` (limits), `D` (gc preview), `H` (hosts): a page of lines from the core, scrolled with the arrows. */
+  | { kind: 'view'; what: ViewKind; lines: string[]; offset: number; limits?: LimitsPanel }
   /** `W`: the WALL (board-wall.ts): channels, the messages of one (status/kind filters), one message with its thread. */
   | { kind: 'wall'; archive?: boolean; level: 'channels' | 'messages' | 'message'; channel: number; message: number; id: string | null; status: WallStatus | null; wallKind: WallKind | null; lines: string[]; offset: number };
 
 export type ViewKind = 'limits' | 'gc' | 'capacity' | 'hosts';
 
 export const VIEW_TITLES: Record<ViewKind, string> = { capacity: 'Capacity', limits: 'Limits', gc: 'Clean-up preview (agentctl gc)', hosts: 'Hosts (remote machines over SSH)' };
+
+type LimitValue = number | 'off' | null;
+type LimitChoice = { kind: 'provider'; agent: AgentName; limit: LimitValue } | { kind: 'profile'; name: string } | { kind: 'request'; id: string };
+interface LimitsPanel {
+  profile?: string;
+  choices: { line: number; action: LimitChoice }[];
+  selected: number;
+  draft?: number | 'off';
+}
 
 export interface CohortOption {
   label: string;
@@ -178,6 +193,7 @@ export interface CohortOption {
 
 export interface BoardState {
   rows: BoardRow[];
+  limitPending?: number;
   pulledExpanded?: string[];
   pulledCollapseAfter?: number;
   now?: number;
@@ -249,6 +265,7 @@ export type BoardEffect =
   | { type: 'queue-up'; task: string }
   | { type: 'queue-rm'; task: string }
   | { type: 'cancel'; task: string; reason?: string }
+  | { type: 'host-toggle'; host: string }
   | { type: 'queue-pause'; paused: boolean }
   /** `R`: resume every task listed under "Do wznowienia" (agentctl resume). */
   | { type: 'resume' }
@@ -261,6 +278,9 @@ export type BoardEffect =
   | { type: 'log' }
   /** `L`, `G`, `H`: load the lines of a view. */
   | { type: 'view'; what: ViewKind }
+  | { type: 'limit-set'; agent: AgentName; before: LimitValue; limit: number | 'off'; profile?: string }
+  | { type: 'limit-profile'; name: string }
+  | { type: 'limit-decision'; id: string; decision: 'approved' | 'rejected' }
   /** `W`: (re)load the WALL data; Enter on a message: its lines; the owner's read marks (local). */
   | { type: 'wall-load' }
   | { type: 'wall-message'; id: string }
@@ -277,6 +297,7 @@ export interface KeyPress {
   rightArrow?: boolean;
   pageUp?: boolean;
   pageDown?: boolean;
+  end?: boolean;
   return?: boolean;
   escape?: boolean;
   backspace?: boolean;
@@ -327,7 +348,9 @@ function groupOrder(state: BoardState): { key: string; name: string | null }[] {
 
 /** The rows of the active section, in list order (grouped by cohort when there are cohorts), including the ones of folded groups. */
 function activeAll(state: BoardState): BoardRow[] {
-  const rows = state.rows.filter((r) => !r.closed && !r.cancelled && (!r.finished || r.state === 'report-ready') && !collapsedPulled(state, r) && (state.showHidden || !r.hidden) && passes(state, r.cohort));
+  const visible = state.rows.filter(r => (state.showHidden || !r.hidden) && passes(state, r.cohort));
+  const facts = accountTasks(visible);
+  const rows = [...facts.active, ...facts.reports];
   const ordered = isGrouped(state) ? groupOrder(state).flatMap(g => priorityRows(rows.filter(r => groupOf(r.cohort) === g.key))) : priorityRows(rows);
   return [...ordered.filter(needsPull), ...ordered.filter(r => !needsPull(r))];
 }
@@ -339,7 +362,11 @@ export function activeRows(state: BoardState): BoardRow[] {
 
 /** The active rows the cursor can reach: the ones in a folded group are not among them. */
 export function reachableRows(state: BoardState): BoardRow[] {
-  return activeAll(state).filter((r) => !state.folded.includes(groupOf(r.cohort)));
+  return [...activeAll(state), ...recentPulledRows(state)].filter(r => !state.folded.includes(groupOf(r.cohort)));
+}
+
+function recentPulledRows(state: BoardState): BoardRow[] {
+  return state.rows.filter(r => pulledOpen(r) && !collapsedPulled(state, r) && (state.showHidden || !r.hidden) && passes(state, r.cohort));
 }
 
 /** The queue as the board lists it: the cohort filter applies; a task that already has a window (its start waits on a dialog) has its task row and no separate queue row (P42). */
@@ -350,7 +377,7 @@ export function queueViews(state: BoardState): QueueView[] {
 
 /** Finished tasks other than report-ready, which has its own priority/pulled sections. */
 export function finishedRows(state: BoardState): BoardRow[] {
-  return state.rows.filter((r) => !r.closed && !r.cancelled && r.finished && r.state !== 'report-ready' && !collapsedPulled(state, r) && (state.showHidden || !r.hidden) && passes(state, r.cohort));
+  return state.rows.filter((r) => !r.closed && !r.cancelled && (r.finished || r.window === 'gone' || r.state === 'dead') && r.state !== 'report-ready' && !collapsedPulled(state, r) && (state.showHidden || !r.hidden) && passes(state, r.cohort));
 }
 
 /** Tasks closed with `agentctl close` (or archived): their own section, only while the `a` key lists hidden tasks. */
@@ -370,10 +397,11 @@ export function displayRows(state: BoardState): BoardRow[] {
 
 /** Cursor order: unpulled reports, active rows, queue, pulled cohort headers/rows, then history sections. */
 export function navTasks(state: BoardState): string[] {
-  const active = reachableRows(state).map((r) => r.task);
+  const active = activeAll(state).filter(r => !state.folded.includes(groupOf(r.cohort))).map(r => r.task);
+  const recent = recentPulledRows(state).filter(r => !state.folded.includes(groupOf(r.cohort))).map(r => r.task);
   const rest = [...(state.showFinished ? finishedRows(state) : []), ...closedRows(state), ...cancelledRows(state)].map(r => r.task);
   const pulled = pulledGroups(state).flatMap(g => [pulledId(g.key), ...(state.pulledExpanded?.includes(g.key) ? g.rows.map(r => r.task) : [])]);
-  return [...(managerListed(state) ? [MANAGER_SELECT] : []), ...active, ...queueViews(state).map((v) => v.entry.task), ...pulled, ...rest];
+  return [...(managerListed(state) ? [MANAGER_SELECT] : []), ...active, ...queueViews(state).map((v) => v.entry.task), ...recent, ...pulled, ...rest];
 }
 
 /** The manager line is on the board and can be selected: its window exists. */
@@ -430,10 +458,11 @@ function listKey(state: BoardState, input: string, key: KeyPress, previewRoom: n
 
   // k is the cohort filter now; the arrow up moves up (j still moves down).
   const move = key.upArrow ? -1 : key.downArrow || input === 'j' ? 1 : 0;
-  if (move !== 0) {
+  const jumpToEnd = key.end || (input === 'G' && !key.ctrl && !key.meta);
+  if (move !== 0 || jumpToEnd) {
     const listed = navTasks(state);
     if (listed.length === 0) return stay();
-    const next = Math.min(listed.length - 1, Math.max(0, Math.max(state.selected === null ? -1 : listed.indexOf(state.selected), 0) + move));
+    const next = jumpToEnd ? listed.length - 1 : Math.min(listed.length - 1, Math.max(0, listed.indexOf(state.selected ?? '') + move));
     const task = listed[next] as string;
     if (task === state.selected) return stay();
     return stay({ ...state, selected: task, notice: null }, [{ type: 'refresh' }]);
@@ -454,7 +483,7 @@ function listKey(state: BoardState, input: string, key: KeyPress, previewRoom: n
   }
   if (input === '?') return stay({ ...state, mode: { kind: 'help' } });
   if (input === 'l') return stay({ ...state, notice: null, mode: { kind: 'log', lines: ['Loading…'], offset: 0 } }, [{ type: 'log' }]);
-  const view: ViewKind | null = input === 'C' ? 'capacity' : input === 'L' ? 'limits' : input === 'G' ? 'gc' : input === 'H' ? 'hosts' : null;
+  const view: ViewKind | null = input === 'C' ? 'capacity' : input === 'L' ? 'limits' : input === 'D' ? 'gc' : input === 'H' ? 'hosts' : null;
   if (view) return stay({ ...state, notice: null, mode: { kind: 'view', what: view, lines: ['Loading…'], offset: 0 } }, [{ type: 'view', what: view }]);
   // o / p / f: how a finished task turned out. `p` is also the queue's pause: it marks only while a finished task is selected.
   const result = input === 'o' ? 'ok' : input === 'p' ? 'partial' : input === 'f' ? 'fail' : null;
@@ -507,7 +536,7 @@ function listKey(state: BoardState, input: string, key: KeyPress, previewRoom: n
     const group = groupOf(cohort);
     const folded = state.folded.includes(group) ? state.folded.filter((g) => g !== group) : [...state.folded, group];
     const next = keepSelection({ ...state, notice: null, folded });
-    return stay(withNotice(next, 'info', folded.includes(group) ? `${cohort ?? 'bez kohorty'}: folded (G opens all groups).` : `${cohort ?? 'bez kohorty'}: open.`), next.selected !== state.selected ? [{ type: 'refresh' }] : []);
+    return stay(withNotice(next, 'info', folded.includes(group) ? `${cohort ?? 'bez kohorty'}: folded (E opens all groups).` : `${cohort ?? 'bez kohorty'}: open.`), next.selected !== state.selected ? [{ type: 'refresh' }] : []);
   }
   if (input === 'X') {
     const target = queued ?? selectedRow(state);
@@ -729,9 +758,38 @@ export function handleKey(state: BoardState, input: string, key: KeyPress, previ
 }
 
 function viewKey(state: BoardState, mode: Extract<BoardMode, { kind: 'view' }>, input: string, key: KeyPress): KeyResult {
-  const opener = mode.what === 'limits' ? 'L' : 'G';
+  const opener = mode.what === 'limits' ? 'L' : mode.what === 'hosts' ? 'H' : mode.what === 'capacity' ? 'C' : 'G';
+  if (mode.what === 'hosts' && /^[1-9]$/.test(input)) {
+    const host = ['local', ...(state.hosts ?? []).filter(h => h.name !== 'local').map(h => h.name)][Number(input) - 1];
+    if (host) return { state: toList(state), effects: [{ type: 'host-toggle', host }] };
+  }
   if (key.escape || input === 'q' || input === opener || (key.ctrl && input === 'c')) return { state: toList(state), effects: [] };
   const step = key.upArrow || input === 'k' ? -1 : key.downArrow || input === 'j' ? 1 : 0;
+  const panel = mode.limits;
+  const choice = panel?.choices[panel.selected]?.action;
+  if (panel && choice) {
+    if (step || key.pageDown || key.pageUp) {
+      const jump = key.pageDown ? 1 : key.pageUp ? -1 : step;
+      const selected = Math.max(0, Math.min(panel.choices.length - 1, panel.selected + jump));
+      return { state: { ...state, mode: { ...mode, offset: 0, limits: { ...panel, selected, draft: undefined } } }, effects: [] };
+    }
+    if (choice.kind === 'provider' && (input === '+' || input === '=' || input === '-')) {
+      const current = panel.draft ?? choice.limit;
+      const value = typeof current === 'number' ? current : 0;
+      const next = input === '-' ? Math.max(0, value - 1) : Math.min(Number.MAX_SAFE_INTEGER, value + 1);
+      return { state: { ...state, mode: { ...mode, limits: { ...panel, draft: next || 'off' } } }, effects: [] };
+    }
+    if (choice.kind === 'provider' && key.return && panel.draft !== undefined) {
+      return { state: { ...state, mode: { ...mode, limits: { ...panel, draft: undefined } } }, effects: [{ type: 'limit-set', agent: choice.agent, before: choice.limit, limit: panel.draft, profile: panel.profile }] };
+    }
+    if (choice.kind === 'profile' && key.return) return { state, effects: [{ type: 'limit-profile', name: choice.name }] };
+    if (choice.kind === 'request' && (input === 'a' || input === 'r')) return { state, effects: [{ type: 'limit-decision', id: choice.id, decision: input === 'a' ? 'approved' : 'rejected' }] };
+    if (key.rightArrow || key.leftArrow) {
+      const offset = Math.max(0, Math.min(mode.lines.length - 1, mode.offset + (key.rightArrow ? 1 : -1)));
+      return { state: { ...state, mode: { ...mode, offset } }, effects: [] };
+    }
+    return { state, effects: [] };
+  }
   if (step === 0) return { state, effects: [] };
   return { state: { ...state, mode: { ...mode, offset: Math.max(0, Math.min(Math.max(0, mode.lines.length - 1), mode.offset + step)) } }, effects: [] };
 }
@@ -922,6 +980,25 @@ export async function runBoardEffect(runner: Runner, config: GlobalConfig, effec
   const ctx = new Context(runner, config, (l) => lines.push(l));
   try {
     switch (effect.type) {
+      case 'limit-set':
+      case 'limit-profile':
+      case 'limit-decision': {
+        const fresh = loadGlobalConfig(path.dirname(config.path), runner.now());
+        if (taskShell(fresh, process.env, process.cwd())) return { level: 'error', text: 'Zmiana limitów wymaga tablicy właściciela.' };
+        ctx.setConfig(fresh);
+        if (effect.type === 'limit-decision') {
+          const request = await decideLimitRequest(ctx, effect.id, effect.decision, 'tablica właściciela');
+          const label = { approved: 'zatwierdzono', rejected: 'odrzucono', expired: 'wniosek wygasł', superseded: 'konfiguracja się zmieniła', pending: 'oczekuje' };
+          return { level: request.status === effect.decision ? 'info' : 'error', text: `${request.id}: ${label[request.status]}` };
+        }
+        if (effect.type === 'limit-set' && ((fresh.limits[effect.agent] ?? null) !== effect.before || fresh.limitRuntime.profile !== effect.profile)) {
+          return { level: 'error', text: 'Limit się zmienił. Ustaw go ponownie.' };
+        }
+        const plan = planSetLimits(fresh, effect.type === 'limit-set' ? { [effect.agent]: effect.limit } : {}, undefined, undefined, runner.now(), undefined,
+          effect.type === 'limit-profile' ? { profile: effect.name } : {});
+        await applySetLimits(ctx, plan, 'tablica właściciela');
+        return { level: 'info', text: effect.type === 'limit-profile' ? `Aktywny profil: ${effect.name}` : `${effect.agent}: ${effect.limit}` };
+      }
       case 'switch':
         const remote = readTaskRecord(config, effect.window);
         if (remote?.host) return { level: 'info', text: remoteAttachHint(config, remote)! };
@@ -986,6 +1063,8 @@ export async function runBoardEffect(runner: Runner, config: GlobalConfig, effec
         const { state } = await setAway(ctx, effect.on, 'board');
         return { level: 'info', text: `away ${state.on ? 'on' : 'off'}${state.on && !config.notify.ntfy?.topic ? ' - but no phone is set up yet (agentctl ntfy-setup)' : ''}` };
       }
+      case 'host-toggle':
+        return { level: 'info', text: await setHostPause(ctx, effect.host, !hostManuallyPaused(ctx.config, effect.host, ctx.runner.now())) };
       case 'queue-pause':
         await setPaused(ctx, effect.paused);
         return { level: 'info', text: effect.paused ? 'Queue paused: nothing new starts (p resumes).' : 'Queue resumed.' };
@@ -1100,7 +1179,7 @@ export function rowCells(row: StatusRow, selected: boolean, cols: BoardColumns, 
   const quiet = !ready && (row.finished || row.hidden);
   const cells: BoardCell[] = [
     { key: 'marker', text: row.collide.length > 0 ? '⚠' : selected ? '▸' : row.hidden ? '·' : '', width: cols.marker, bold: true, ...(row.collide.length > 0 ? { color: 'yellow' } : {}) },
-    { key: 'task', text: `${row.host ? `[${row.host}] ` : ''}${row.pin ? '📌 ' : ''}${row.task}${row.owner ? ` · ${row.owner}` : ''}`, width: cols.task, bold: ready, ...(ready ? { color: 'green' } : {}) },
+    { key: 'task', text: `${row.host || row.placementReason ? `[${row.host ?? 'local'}] ` : ''}${row.pin ? '📌 ' : ''}${row.task}${row.owner ? ` · ${row.owner}` : ''}`, width: cols.task, bold: ready, ...(ready ? { color: 'green' } : {}) },
     { key: 'who', text: `${providerLabel(row.agent)} ${(PROVIDERS[row.agent as keyof typeof PROVIDERS]?.models.label ?? modelLabel)(row.model, row.effort, row.tokens?.observed?.model, versions)}`, width: cols.who },
     { key: 'state', text: `${icon} ${row.state}${row.question?.includes("zwinięte") ? " (zw.)" : ""}`, width: cols.state, color: STATE_COLOR[row.state] },
     { key: 'time', text: row.duration, width: cols.time },
@@ -1116,20 +1195,61 @@ export function rowCells(row: StatusRow, selected: boolean, cols: BoardColumns, 
 /** The lines of the log view: the history of the tasks, newest first. */
 export const loadLogLines = (ctx: Context): string[] => logLines(ctx);
 
+export async function loadLimitsPanel(ctx: Context): Promise<{ lines: string[]; limits: LimitsPanel }> {
+  const config = ctx.config;
+  const now = ctx.runner.now();
+  const { profile, nextSwitch, timed } = config.limitRuntime;
+  const requests = pendingLimitRequests(config, now);
+  const timezone = config.limitSettings.schedule?.timezone;
+  const nextTime = nextSwitch ? new Intl.DateTimeFormat('pl-PL', { timeZone: timezone, dateStyle: 'short', timeStyle: 'short' }).format(nextSwitch.at) : '';
+  const lines = [`Profil: ${profile ?? 'bazowy'}${nextSwitch ? ` · następny: ${nextSwitch.profile} · ${nextTime} (${timezone})` : ''}`];
+  const choices: LimitsPanel['choices'] = [];
+  for (const request of requests) {
+    choices.push({ line: lines.length, action: { kind: 'request', id: request.id } });
+    lines.push(`${request.id} · ${request.by} · do ${formatLocalTime(new Date(request.expires).toISOString())}`, `  Powód: ${request.reason}`, ...request.difference.split('\n').map(line => `  ${line}`));
+  }
+  const rows = await collectStatus(ctx, {progress: false, cachedOnly: true, shallowClosed: true});
+  const report = collectLimits(config, await liveWindows(ctx, rows), now, true, rows);
+  for (const provider of report.providers) {
+    choices.push({ line: lines.length, action: { kind: 'provider', agent: provider.agent, limit: provider.limit } });
+    const until = timed[provider.agent]?.until;
+    lines.push(`${provider.agent} · ${provider.used}/${provider.limit ?? '∞'}${taskNames(provider.slotTasks ?? [])}${until ? ` · limit do ${formatLocalTime(until)}` : ''}${provider.providerHold ? ` · ${providerHoldText(provider.agent, provider.providerHold)}` : ''}${provider.plan ? ` · ${provider.plan}` : ''}`);
+    for (const chat of provider.chats ?? []) lines.push(`  ${renderChatLoad(chat)}`);
+  }
+  for (const name of Object.keys(config.limitSettings.profiles)) {
+    choices.push({ line: lines.length, action: { kind: 'profile', name } });
+    lines.push(`Profil ${name}${name === profile ? ' (aktywny)' : ''}`);
+  }
+  return { lines, limits: { profile, choices, selected: 0 } };
+}
+
+export function updateLimitsPanel(mode: Extract<BoardMode, { kind: 'view' }>, data: Awaited<ReturnType<typeof loadLimitsPanel>>): typeof mode {
+  const previous = mode.limits;
+  const action = previous?.choices[previous.selected]?.action;
+  const selected = data.limits.choices.findIndex(choice => JSON.stringify(choice.action) === JSON.stringify(action));
+  return { ...mode, ...data, offset: selected < 0 ? 0 : mode.offset,
+    limits: { ...data.limits, selected: Math.max(0, selected), draft: selected >= 0 && data.limits.profile === previous?.profile ? previous?.draft : undefined } };
+}
+
 /** The lines of a view: the same text the command prints. */
 export async function loadViewLines(ctx: Context, what: ViewKind): Promise<string[]> {
   if (what === 'capacity') return renderCapacity(await collectCapacity(ctx));
-  if (what === 'limits') return renderLimits(collectLimits(ctx.config, await liveWindows(ctx)));
+  if (what === 'limits') {
+    const rows = await collectStatus(ctx, {progress: false, cachedOnly: true, shallowClosed: true});
+    return renderLimits(collectLimits(ctx.config, await liveWindows(ctx, rows), ctx.runner.now(), true, rows));
+  }
   if (what === 'hosts') {
-    const cache = Object.keys(ctx.config.hosts).length === 0 ? undefined : readHostsCache();
-    const health = Object.keys(ctx.config.hosts).map(name => ctx.hosts.connection(name).unreachable ? {name, state: 'unreachable' as const, probedAt: '', detail: ctx.hosts.connection(name).detail} : cache?.hosts.find(h => h.name === name) ?? { name, state: 'unreachable' as const, probedAt: '', detail: 'not probed yet; run agentctl hosts --refresh' });
+    const cache = readHostsCache();
+    const health = ['local', ...Object.keys(ctx.config.hosts)].map(name => name !== 'local' && ctx.hosts.connection(name).unreachable ? {name, state: 'unreachable' as const, probedAt: '', detail: ctx.hosts.connection(name).detail} : cache?.hosts.find(h => h.name === name) ?? { name, state: 'unreachable' as const, probedAt: '', detail: 'not probed yet; run agentctl hosts --refresh' });
     const rows = await collectStatus(ctx, { cachedOnly: true, progress: false, shallowClosed: true });
     const loads = collectLimits(ctx.config, await liveWindows(ctx, rows));
-    const lines = hostsViewLines(health, cache?.writtenAt);
-    for (const host of Object.keys(ctx.config.hosts)) {
-      lines.push(`Host ${host} tasks:`);
+    const lines = ['1–9: przełącz ręczną rezerwację hosta', ...hostsViewLines(health, cache?.writtenAt)];
+    const stats = await hostPlacementStats(ctx, health);
+    for (const [index, stat] of stats.entries()) {
+      const host = stat.name;
+      lines.push(`${index + 1}. [${host}] ${stat.availability} · ${stat.running}/${stat.max_total ?? '∞'}${stat.perf ? ` · perf ${stat.perf}` : ''}${stat.waiting_perf.length ? ` · perf oczekuje: ${stat.waiting_perf.join(', ')}` : ''}`);
       for (const p of loads.hosts?.find(h => h.host === host)?.providers ?? []) lines.push(`  ${p.agent}: ${p.used}/${p.limit ?? 'unbounded'}, free ${p.free ?? 'unbounded'} (account limits/holds also apply)`);
-      for (const row of rows.filter(r => r.host === host)) lines.push(`  [${host}] ${row.task}: ${row.state}`, `    ${remoteAttachHint(ctx.config, {host, window: row.windowName})}`);
+      for (const row of rows.filter(r => (r.host ?? 'local') === host)) lines.push(`  [${host}] ${row.task}: ${row.state}`, ...(row.host ? [`    ${remoteAttachHint(ctx.config, {host, window: row.windowName})}`] : []));
       for (const e of readQueue(ctx.config).filter(e => e.host === host)) lines.push(`  [${host}] ${e.task}: ${e.status}`);
     }
     return lines;
@@ -1163,6 +1283,7 @@ export function usagePanel(plans: ProviderValues<PlanState> | null, usage: Usage
     // usage.queue_hold of the provider, when one is set (changed live by set_limits / limits set / a hand edit).
     const timedHold = holds[provider] ? `  ${providerHoldText(provider, holds[provider]!)}` : '';
     const hold = usage.queueHold[provider] === undefined ? '' : `  hold ${usage.queueHold[provider]}%`;
+    if (plan.expired && plan.readAt !== null) return { provider, text: `${name} ${stalePlanLabel(now - plan.readAt)}${timedHold}${hold}`, color: 'yellow' };
     if (!plan.available) return { provider, text: `${name} n/d${timedHold}${plan.note ? ` – ${plan.note}` : ''}${hold}` };
     const parts = plan.windows.map((w) => `${w.label} ${usageBar(w.usedPercent)} ${Math.round(w.usedPercent)}%${w.resetsAt === null ? '' : ` ↻${formatReset(w.resetsAt, now)}`}`);
     const worst = plan.maxPercent ?? 0;
@@ -1198,7 +1319,7 @@ export function pulledTitle(item: Extract<ListItem, { kind: 'pulled' }>): string
 /** Header of a cohort group: `- sprint-1 (4) 2⚙ 1✓ 1⧗`; `+` while it is folded. The last group is "bez kohorty". */
 export function groupTitle(item: Extract<ListItem, { kind: 'group' }>, icons: Record<TaskState, string> | null = null): string {
   const counts = countsLine(item.rows, item.queued, icons ?? DEFAULT_WINDOW_ICONS);
-  return `${item.folded ? '+' : '-'} ${item.name ?? 'bez kohorty'}${item.note ? ` · ${item.note}` : ''} (${item.rows.length + item.queued})${counts ? ` ${counts}` : ''}${item.folded ? ' – g opens, G opens all' : ''}`;
+  return `${item.folded ? '+' : '-'} ${item.name ?? 'bez kohorty'}${item.note ? ` · ${item.note}` : ''} (${item.rows.length + item.queued})${counts ? ` ${counts}` : ''}${item.folded ? ' – E opens all' : ''}`;
 }
 
 /** `Queue (3)` title under the active tasks. */
@@ -1259,6 +1380,7 @@ export function listItems(state: BoardState): ListItem[] {
     ...(ready.length ? [{ kind: 'ready-title', count: ready.length } as ListItem, ...sectionItems(ready, 'ready'), ...(ordinary.length + queue.length ? [{ kind: 'active-title', count: ordinary.length + queue.length } as ListItem] : [])] : []),
     ...sectionItems(ordinary),
     ...(queue.length > 0 ? [{ kind: 'queue-title', count: queue.length, paused: state.queuePaused } as ListItem, ...queue.map((view): ListItem => ({ kind: 'queue', view }))] : []),
+    ...recentPulledRows(state).filter(r => !state.folded.includes(groupOf(r.cohort))).map((row): ListItem => ({ kind: 'row', row })),
     ...pulledGroups(state).flatMap((g): ListItem[] => [{ kind: 'pulled', key: g.key, count: g.rows.length, expanded: Boolean(state.pulledExpanded?.includes(g.key)) }, ...(state.pulledExpanded?.includes(g.key) ? g.rows.map((row): ListItem => ({ kind: 'row', row })) : [])]),
     ...(state.resumable.length > 0 ? [{ kind: 'resume-title', count: state.resumable.length } as ListItem, ...state.resumable.map((task): ListItem => ({ kind: 'resume', task }))] : []),
     ...(finished.length > 0 ? [{ kind: 'finished', count: finished.length, expanded: state.showFinished } as ListItem] : []),
@@ -1292,7 +1414,7 @@ export function visibleRows(state: BoardState, capacity: number): { rows: BoardR
 
 // ---- texts
 
-export const KEY_HINTS = 'B zamknij odebrane m/M i c/r x X cancel k cohort h l L C G H W R w u/d/p z/a ?';
+export const KEY_HINTS = 'B zamknij odebrane m/M i c/r x X cancel k cohort h l L C D H W R w u/d/p z/a ?';
 
 export const HELP_LINES: string[] = [
   'agentctl board',
@@ -1326,9 +1448,10 @@ export const HELP_LINES: string[] = [
   '              newest first; "starsze…" opens the rest',
   '              "bez kohorty" = the tasks that are in no cohort',
   '  g / E       fold the cohort group of the selected task / open all groups',
-  '  L           the limits per provider and what uses them (agentctl limits)',
+  '  L           limity, profile i decyzje o zmianach (+/−, Enter, a/r)',
   '  C           current capacity (plans, pace, slots, stats, estimates)',
-  '  G           preview of the clean-up (agentctl gc): what would be freed',
+  '  End / G     jump to the last selectable row',
+  '  D           preview of the clean-up (agentctl gc): what would be freed',
   '  R           resume the tasks under "Do wznowienia" (asks first)',
   '  w           away on or off (asks first): notifications to the phone',
   '  h           hide the task (or show a hidden one); nothing is closed or removed',

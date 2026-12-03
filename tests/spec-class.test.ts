@@ -17,7 +17,7 @@ describe('spec key class:', () => {
     const claude = resolve({ task: 'CL-1', agent: 'claude', class: 'report' });
     assert.deepEqual([claude.agent, claude.model, claude.effort, claude.class], ['claude', 'claude-haiku-5-5', 'low', 'report']);
     const codex = resolve({ task: 'CL-2', agent: 'codex', class: 'bugfix' });
-    assert.deepEqual([codex.agent, codex.model, codex.effort], ['codex', 'gpt-6.1-sol', 'medium']);
+    assert.deepEqual([codex.agent, codex.model, codex.effort], ['codex', 'gpt-6.2-sol', 'medium']);
     const kimi = resolve({ task: 'CL-3', agent: 'kimi', class: 'hard' });
     assert.deepEqual([kimi.agent, kimi.model, kimi.effort], ['kimi', 'k3', 'max']);
   });
@@ -60,9 +60,10 @@ describe('spec key class:', () => {
   it('an explicit-only class may dispatch its restricted models (the class IS the explicit request)', () => {
     const kimi = resolve({ task: 'CL-9', agent: 'kimi', class: 'escalate' });
     assert.deepEqual([kimi.model, kimi.effort], ['k3.1-pro', 'max']);
+    // MODEL-MATRIX v1.9: codex visual runs gpt-6.2-sol/high, escalate gpt-6.2-astra/high.
     const codex = resolve({ task: 'CL-10', agent: 'codex', class: 'visual' });
-    assert.deepEqual([codex.model, codex.effort], ['gpt-6.1-sol', 'high']);
+    assert.deepEqual([codex.model, codex.effort], ['gpt-6.2-sol', 'high']);
     const escalateCodex = resolve({ task: 'CL-11', agent: 'codex', class: 'escalate' });
-    assert.deepEqual([escalateCodex.model, escalateCodex.effort], ['gpt-6-astra', 'high']);
+    assert.deepEqual([escalateCodex.model, escalateCodex.effort], ['gpt-6.2-astra', 'high']);
   });
 });

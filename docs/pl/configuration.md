@@ -13,7 +13,16 @@ Typy/domysły sprawdzono z [config.ts](../../src/core/config.ts), [spec.ts](../.
 | Key | Typ / domyślne / warstwy | Znaczenie |
 |---|---|---|
 | `hosts` | mapping · `{}` · g | Nazwane hosty SSH: ssh, port, identity_file, work_dir, repos, providers, limits, env. [Pełny config hostów](hosts.md). |
+| `perf` | mapa · 30m, 2048 MiB · g | Czas oczekiwania na wyłączność hosta i limit rozmiaru artefaktów. |
+| `placement` | mapa · local · g | Wybór hosta, preferencje, czas przełączenia i reguły czatów i kohort. |
 | `host` | nazwa · brak · s | Uruchom zadanie na skonfigurowanym hoście; lokalna kopia raportu oraz limity konta i hosta. |
+| `on_pass` | kohorta lub wzorzec · brak · s | Czekaj na PASS pasującej integracji. |
+| `at` | HH:MM · brak · s | Najbliższa wskazana godzina czasu lokalnego dla zlecenia. |
+| `start_after` | znacznik ISO · brak · s | Najwcześniejszy start pomiaru. |
+| `results` | ścieżka względna · brak · s | Katalog wyników perf do skopiowania na Maca. |
+| `artifacts` | lista · [] · s | Katalogi buildów do przesłania z Maca przed pomiarem. |
+| `reuse_worktree` | ID zadania · brak · s | Użyj worktree zamkniętego zadania na jego hoście. |
+| `base_task` | ID zadania · brak · s | Użyj wyniku lub gałęzi wskazanego zadania jako bazy. |
 
 ## Warstwy i instancja
 
@@ -33,7 +42,7 @@ Typy/domysły sprawdzono z [config.ts](../../src/core/config.ts), [spec.ts](../.
 | `setup.from_task` | ID zadania · brak · s | Alias `link-from`. Próbuje sklonować `node_modules` metodą copy-on-write z odpowiadającego repozytorium lokalnego zadania. |
 | `setup.node_modules` | `clone` lub `off` · `off` · g p | Klonuje zgodne instalacje npm z `<AGENTCTL_HOME>/nm-store` w obrębie tego samego systemu plików. Repozytorium może zmienić ustawienie globalne. |
 | `close` | mapowanie · `{}` · g p | Ustawienia stosowane po zamknięciu zadania. |
-| `close.cleanup` | lista ścieżek względnych lub globów · `[]` · g p | Po zamknięciu zadania przenosi pasujące pliki ignorowane przez Git do kosza. Glob dopasowuje jeden segment ścieżki. Lista projektu zastępuje globalną. |
+| `close.cleanup` | lista ścieżek względnych lub globów · `[]` · g p | Po zamknięciu zadania usuwa pasujące pliki ignorowane przez Git zgodnie z `gc.delete_mode`. Glob dopasowuje jeden segment ścieżki. Lista projektu zastępuje globalną. |
 | `defaults` | mapping · `{}` · g p | Domyślne pola pominiętego zamówienia. |
 | `defaults.agent` | active provider · none · g p | Domyślny aktywny dostawca. |
 | `defaults.model` | string · `default` · g p | Domyślny model; default bez flagi. |
@@ -43,8 +52,16 @@ Typy/domysły sprawdzono z [config.ts](../../src/core/config.ts), [spec.ts](../.
 | `providers_config` | mapping · `{}` · g | Nadpisania startu GLM. |
 | `providers_config.glm.command` | string · `claude-glm` · g | Jedna nazwa/ścieżka wrappera bez argumentów. |
 | `providers_config.glm.env` | mapping · `{CLAUDE_CODE_AUTO_MODE_SERVER: "0"}` · g | Środowisko GLM: domyślnie CLAUDE_CODE_AUTO_MODE_SERVER=0; endpoint/token odrzucone, agents/spec env wygrywa. |
+| `providers_config.<p>.enforce_matrix` | boolean · `true` dla codex, inaczej `false` · g | Spec spoza komórki macierzy dla swojej klasy (jawnej lub wywnioskowanej z nazwy zadania) dostaje model/effort z macierzy; podgląd pokazuje `rewritten: X → Y (matrix)`. |
+| `providers_config.<p>.banned_models` | lista wzorców · `[]` (0.27.7: zakaz gpt-6.2 cofnięty) · g | Identyfikatory modeli, które nigdy nie są uruchamiane (`*`, `?`). Zakazany model jest zastępowany komórką macierzy dla klasy (feature, gdy klasa jej nie ma), także przy `model_pin: true` i `enforce_matrix: false`; podgląd pokazuje `rewritten: X → Y (banned)`, `resume` i `move` też go zastępują, a każde uruchomienie go odrzuca. `[]` niczego nie zakazuje. Komórka `model_matrix` z zakazanym modelem to błąd konfiguracji. |
+| `providers_config.<p>.allowed_speeds` | lista · `[standard]` dla codex · g | Dozwolone szybkości. Codex startuje z `-c service_tier="default" -c features.fast_mode=false -c features.ultrafast_mode=false`; odczyt Fast/Ultrafast (tylko prawdziwy wiersz stopki Codexa `<model> <effort> · <szybkość>` albo `service_tier` z logu sesji; nigdy tekst promptu, preambuły ani agenta) daje zadaniu needs-attention (`speed fast, expected standard`) i wstrzymuje starty Codexa na tym hoście do odczytu Standard (`agentctl speed`). Wpisy w `~/.codex/config.toml`: `service_tier = "default"` oraz w `[features]` `fast_mode = false`, `ultrafast_mode = false`. |
+| `providers_config.<p>.prompt_preamble` | string · codex: bramka szybkości · g | Akapit przed każdym promptem zadania dostawcy (nad `Model: …`). Domyślnie dla Codexa: ``Run on the default Codex service tier only. If the Codex footer shows another tier, stop and report `Werdykt: BLOCKED – speed <tier>`.``; `""` go wyłącza. |
+| `providers_config.codex.hooks` | boolean · `false` · g | Hooki Codexa (SessionStart, UserPromptSubmit, PermissionRequest, Stop) z jednym stałym poleceniem; działają po jednorazowym zaufaniu w Codex `/hooks` (bez obchodzenia zaufania); `doctor` pokazuje `trustStatus`. |
+| `model_matrix` | mapping · MODEL-MATRIX v1.9 · g | `{<klasa>: {<dostawca>: {model, effort}}}` nad macierzą. v1.9 Codex: report `gpt-6-luna/low`; simple/smoke `gpt-6-luna/medium`; gate `gpt-6.2-sol/low`; visual-compare `gpt-6.1-terra/medium`; feature/bugfix/merge/creative/review `gpt-6.2-sol/medium`; hard/sim/visual/design `gpt-6.2-sol/high`; escalate `gpt-6.2-astra/high`. Klasa bez `class:`: z nazwy (-REVIEW → review, -FIX-n → bugfix, MERGE-TRAIN/INTEGRATION → merge, PERF → gate…) albo feature. |
 | `start_failure` | mapping · `{keep_window: true}` · g | Zachowanie po nieudanym starcie. |
 | `start_failure.keep_window` | boolean · `true` · g | Zachowaj okno diagnostyczne; zapis ekranu powstaje też przy false. Dialog człowieka nigdy nie jest zamykany. |
+| `launch` | mapping · `{grace_s: 120}` · g | Automatyczne wznowienie zakończonego okna agenta. |
+| `launch.grace_s` | sekundy od zera · `120` · g | Watch ponawia start raz po wyjściu przed potwierdzeniem polecenia albo w tym przedziale. |
 | `cache` | path · ~/Projects/cache · g | Raporty w podkatalogach zadań; domyślnie ~/Projects/cache. |
 | `state_dir` | path · `<config dir>/tasks` · g | Wewnętrzny stan zadań; archive obok, raporty poza nim. |
 | `tmux` | mapping · socket unset · g | Opcjonalny osobny serwer tmux. |
@@ -70,6 +87,9 @@ Typy/domysły sprawdzono z [config.ts](../../src/core/config.ts), [spec.ts](../.
 | `task` | string · required · s | ID: litera, wielkie litery/cyfry/-/_, do 40; okno małe litery. |
 | `agent` | active claude/codex/kimi/glm · `defaults.agent` · s | Aktywny dostawca. |
 | `class` | one of the matrix classes · none · s | Klasa macierzy model/effort; jawne pola wygrywają, none odmawia. |
+| `model_pin` | boolean · `false` · s | Zachowaj `model`/`effort` spoza macierzy modeli dostawcy, który ją egzekwuje (domyślnie codex). |
+| `effort_pin` | boolean · `false` · s | Z `effort_pin_reason`: zachowaj effort Codexa powyżej high (`xhigh`, `max`); bez niego `xhigh`/`max`/`ultra` działają jako `high`, a podgląd pokazuje `rewritten: codex effort xhigh → high (no effort_pin)`. `ultra` nie da się przypiąć. |
+| `effort_pin_reason` | string · — · s | Jedna linia (≤ 200 znaków): dlaczego zadanie potrzebuje więcej niż high; wymagana przy `effort_pin: true`. |
 | `model` | string · `defaults.model`, else `default` · s | Alias; default pomija flagę. |
 | `effort` | `low` `medium` `high` `xhigh` `max` · `defaults.effort`, else `high` · s | Poziom adaptera: Codex bez max, Kimi low/high/max. |
 | `repos` | list · required · s | Niepusta lista; agent startuje w pierwszym worktree. |
@@ -77,6 +97,7 @@ Typy/domysły sprawdzono z [config.ts](../../src/core/config.ts), [spec.ts](../.
 | `repos[].worktree` | path · `<worktree_root>/<repo>-<task>` · s | Docelowy checkout różny od path; fallback worktree_root. |
 | `repos[].setup` | list of strings · none · s | Setup tego repo, fallback jego configu; MCP spec zabroniony. |
 | `repos[].base` | git ref · none · s | Ref Git lub task:<ID>, zamrażany do commitu przy starcie. |
+| `repos[].base_task` | ID zadania · brak · s | Wyznacz bazę jednego repozytorium z wyniku zadania. |
 | `repos[].branch` | string · none · s | Gałąź; brak oznacza detached. |
 | `review_of` | task ID or list · none · s | ID/lista recenzowanych zadań; inny agent/model, wspólny provider ostrzega. |
 | `review.mode` | `readonly-on-author` · własne worktree · s | Korzysta z worktree zatrzymanego lokalnego autora. Osobny raport i dowody są pod `cache`. Wymaga jednego `review_of`. |
@@ -95,6 +116,8 @@ Typy/domysły sprawdzono z [config.ts](../../src/core/config.ts), [spec.ts](../.
 | `report.settle_s` | — | Stabilizacja po końcu tury; 0 wyłącza zwłokę, nie walidację próby. |
 | `report.path` | — | Kanoniczna ścieżka mapping. |
 | `report.paths` | — | Pierwsza kanoniczna, reszta kandydatami. |
+| `cohorts` | mapping · brak · g | Stały tekst promptów per nazwa kohorty (niżej). |
+| `cohorts.<name>.preamble` / `.report_template` | string · brak · g | Akapit nad nagłówkiem `Model: …` / tekst przed protokołem raportu każdego promptu zadania kohorty. Podgląd pokazuje rozmiar promptu samego speca. |
 | `cohort.done_grace_s` | `300` | Cisza przed zdarzeniem ukończenia kohorty. |
 | `review` | disabled · global, project, spec | auto/false albo mapping polityki przeglądu. |
 | `review.default` | `false` · global, project | Domyślnie auto lub false. |
@@ -122,7 +145,7 @@ Typy/domysły sprawdzono z [config.ts](../../src/core/config.ts), [spec.ts](../.
 | `usage` | mapping · see below · g | Tokeny i progi planu. |
 | `usage.warn` | percentage or mapping · `80` · g | Próg procentowy wspólny lub na dostawcę. |
 | `usage.critical` | percentage or mapping · `95` · g | Próg krytyczny, >= warn. |
-| `usage.queue_hold` | percentage, mapping or `false` · `false` · g · The queue does not start a task of a provider whose plan is above this percentage (in any window); `queue list` says so. `false`: the plan never holds the queue. Set live with MCP `set_limits` `queue_hold` or `agentctl limits set queue_hold=90 · off | Próg znanego okna blokujący start kolejki; procent/mapping/false, CLI/MCP off wyłącza. |
+| `usage.queue_hold` | percentage, mapping or `false` · `false` · g · The queue does not start a task of a provider whose plan is above this percentage (in any window); `queue list` says so. `false`: the plan never holds the queue. Request through MCP `set_limits` `queue_hold` or apply from the owner CLI `agentctl limits set queue_hold=90 · off | Próg znanego okna blokujący start kolejki; procent/mapping/false, CLI/MCP off wyłącza. |
 | `usage.status_line` | boolean · `true` · g | Procenty planu w status barze. |
 | `usage.claude_tap` | boolean · `true` · g | Task-scoped statusLine zbiera plan i przekazuje istniejącą komendę. |
 | `usage.claude_dir` | path · `$CLAUDE_CONFIG_DIR`, else `~/.claude` · g | Korzeń transkryptów Claude. |
@@ -131,7 +154,7 @@ Typy/domysły sprawdzono z [config.ts](../../src/core/config.ts), [spec.ts](../.
 | `agents.<agent>.flags` | list of strings · `[]` · g | Dodatkowe flagi; auto-accept zabronione. |
 | `agents.<agent>.effort_args` | list of strings · claude `['--effort', '{effort}']`, codex `['-c', 'model_reasoning_effort={effort}']` · g | Argumenty effort z {effort}; [] nic nie dodaje, Kimi używa konfiguracji natywnej. |
 | `agents.<agent>.ready_pattern` | regex · see below · g | Regex pola; geometria composera nadal sprawdzana. |
-| `agents.<agent>.ready_timeout` | seconds · `60` · g | Sekundy oczekiwania na gotowość. |
+| `agents.<agent>.ready_timeout` | seconds · `60` · g | Sekundy oczekiwania na gotowość (wartość bazowa; nadpisuje ją `providers_config.<p>.ready_timeout_s`, obie rosną z load1/rdzenie do 180 s). |
 | `agents.<agent>.trust_pattern` | regex · see below · g | Regex trust; nigdy automatycznie akceptowany. |
 | `agents.<agent>.dialog_pattern` | regex · claude and glm: the first-run onboarding screens (see below), codex `'Update available\|Skip until next version'` · g | Onboarding/update modal czekający na człowieka. |
 | `agents.<agent>.trust_timeout` | seconds · `600` · g | Sekundy oczekiwania na trust. |
@@ -144,7 +167,7 @@ Typy/domysły sprawdzono z [config.ts](../../src/core/config.ts), [spec.ts](../.
 | `agents.<agent>.limit_patterns` | list of regexes · see below · g | Regexy wyczerpania limitu. |
 | `agents.<agent>.background_patterns` | list of regexes · see below · g | Regexy własnych zadań tła. |
 | `capacity` | mapping · see below · g | Odczyty planu, estymacje i sondy. |
-| `capacity.load_threshold` | positive number · 3 × logical CPUs · g | Próg load 1-min; domyślnie 3 × logiczne CPU. |
+| `capacity.load_threshold` | liczba dodatnia · 3 × logiczne CPU dla alertów · g | Próg obciążenia z jednej minuty. Próg wstrzymuje przyjmowanie z kolejki po włączeniu `queue.hold_on_load: true`. |
 | `capacity.snapshot` | boolean · true · g | Snapshot przy zlecaniu; MCP stopki opcjonalne. |
 | `capacity.stale_minutes` | integer 1–10080 · 30 · g | Wiek ustawiający stale. |
 | `capacity.sample_limit` | integer 2–10000 · 2048 · g | Limit zapisanych odczytów. |
@@ -176,24 +199,31 @@ Typy/domysły sprawdzono z [config.ts](../../src/core/config.ts), [spec.ts](../.
 
 ## Kwoty czatów
 
-| Klucz globalny | Wartość domyślna | Działanie |
+| Klucz globalny | Domyślnie | Działanie |
 | --- | --- | --- |
-| `quotas` | brak | Włącza kwoty czatów. Bez tej sekcji kolejka stosuje dotychczasowe limity dostawców. |
-| `quotas.chats.<nazwa>.<dostawca>` | dziedziczy `quotas.default.<dostawca>` | Maksymalna liczba równoległych zadań czatu. Nieujemna liczba całkowita. `0` blokuje starty dla danego czatu i dostawcy. |
-| `quotas.default.<dostawca>` | bez dodatkowego ograniczenia w ramach limitu globalnego | Wspólna kwota dla właścicieli bez skonfigurowanego czatu i starszych zadań bez właściciela. Nazwane czaty dziedziczą brakujące wartości dostawców. |
-| `quotas.floor.<dostawca>` | `1` dla nazwanego czatu z dodatnią, skończoną kwotą, w pozostałych wypadkach `0` | Pierwszeństwo dla gotowych zadań czatu działającego poniżej minimum. Minimum nie przekracza kwoty. Gdy suma minimów przekracza limit dostawcy, agentctl ogranicza je według nazw czatów, z pulą domyślną na końcu. |
-| `quotas.overprovision` | `1.5` | Mnożnik budżetu, co najmniej `1`. `doctor` i MCP `config_show` ostrzegają przy przekroczeniu budżetu kwot lub limitu przez sumę minimów. Właściciel może zapisać kwoty przekraczające budżet. |
-| `quotas.cohorts.<kohorta>` | brak | Zapasowy właściciel kohorty. Wielkość liter w nazwie kohorty jest pomijana. Wartość to nazwa czatu lub `chat:<nazwa>`. |
-| `quotas.per_host` | `false` | `true` liczy kwotę osobno dla hostów SSH i lokalnej maszyny. Limit dostawcy i wykorzystanie minimum pozostają globalne. |
-| `quotas.self_service` | `off` | `within_overprovision` pozwala czatowi WALL zmienić własne kwoty, jeśli zmienione sumy mieszczą się w budżecie. |
+| `limits.change_policy` | `owner-approve` | MCP `set_limits` składa wniosek. Właściciel ma dwie godziny na decyzję przez `L` na tablicy lub `agentctl limits approve ID` / `reject ID`. `direct` przywraca wcześniejsze uprawnienia MCP oraz podgląd i potwierdzenie. |
+| `limits.profiles.<nazwa>` | brak | Limity dostawców (`0` oznacza brak pułapu, `off` wyłącza dostawcę). Opcjonalne `shares: {nc: 40}` zmienia udziały w aktywnym profilu. Pominięte klucze dziedziczą ustawienia bazowe. |
+| `limits.schedule` | brak | Codzienne przełączenia profilu. `timezone` wskazuje strefę IANA, a `switches` przypisuje nazwy profili do lokalnych godzin `HH:MM` w cudzysłowie. Wiosną brakującą godzinę przesuwa różnica czasu, jesienią obowiązuje pierwsze wystąpienie godziny. |
+| `limits.active_profile`, `limits.timed_overrides` | brak | Agentctl zapisuje tu ręczny wybór profilu i limity czasowe. Ustawiaj je z tablicy lub CLI. |
+| `quotas` | brak | Włącza przydział miejsc według czatu. |
+| `quotas.chats.<nazwa>.share` | brak | Udział od 0 do 100%. Dodatni udział daje pułap `max(podłoga, round(limit globalny × overprovision × udział / 100))`. Udział 0 lub dostawca `off` daje zero miejsc. Dodatni udział dostawcy bez limitu jest bez pułapu. |
+| `quotas.chats.<nazwa>.<dostawca>` | dziedziczenie | Liczba całkowita od zera zastępuje obliczany pułap tego dostawcy. |
+| `quotas.default.<dostawca>` | bez pułapu w granicach limitu globalnego | Wspólny pułap dla czatów bez osobnej konfiguracji i starszych zadań bez właściciela. Nazwane czaty sięgają po niego, jeśli brak udziału i nadpisania dostawcy. |
+| `quotas.floor` | `1` dla nazwanego czatu z dodatnim pułapem | Liczba całkowita od zera ustala podłogę kwot procentowych. Dotychczasowe mapowanie per dostawca pozostaje obsługiwane. Kolejka rozdziela priorytet podłogi w kolejności nazw czatów do wysokości globalnego limitu, z domyślnym koszykiem na końcu. |
+| `quotas.overprovision` | `1.5` | Mnożnik co najmniej 1. Doctor i MCP `config_show` ostrzegają o przekroczeniu budżetu i podłóg. Starty nadal ogranicza pułap globalny. |
+| `quotas.cohorts.<kohorta>` | brak | Zastępczy właściciel kohorty, bez rozróżniania wielkości liter. Wartość to nazwa czatu, `chat:<nazwa>` lub `default`. |
+| `quotas.per_host` | `false` | Przy `true` użycie pułapu jest liczone osobno na każdym hoście. Limit i użycie podłogi pozostają globalne. |
+| `quotas.self_service` | `off` | W trybie `direct` wartość `within_overprovision` pozwala czatowi zmienić własną kwotę w ramach budżetu. |
 
-Właściciel jest zapisywany przy rejestracji w kolejności MCP `as: "chat:<nazwa>"`, mapowanie `wall.chats.<nazwa>.clients`, `owner:` w specu, `quotas.cohorts`, następnie pula domyślna. Spec przyjmuje nazwę czatu, `chat:<nazwa>` lub `default`. Starsze zadania bez właściciela trafiają do puli domyślnej.
+Dyspozytor ustala właściciela przy rejestracji według `as: "chat:<nazwa>"` z MCP, mapy `wall.chats.<nazwa>.clients`, `owner:` ze specyfikacji, `quotas.cohorts` oraz domyślnego koszyka. Kolejka najpierw obsługuje uprawnione czaty poniżej podłogi, potem według najniższego stosunku użycia do pułapu, a następnie priorytetu i kolejności. Rezerwacje i liczone sesje zewnętrzne zajmują miejsca globalne. `limits.count_report_ready` steruje liczeniem okien z gotowym raportem w obu limitach.
 
-Start wymaga wolnego miejsca u dostawcy oraz w kwocie czatu. Kolejka obsługuje najpierw czaty poniżej minimum, potem najniższy stosunek użycia do kwoty, a przy remisie stosuje priorytet i kolejność wpisów. Minimum działa dla gotowych zadań w kolejce i nie przerywa pracy. Ręczne rezerwacje i wliczane sesje zewnętrzne zajmują miejsca globalne. `limits.count_report_ready` decyduje, czy gotowe raporty zajmują miejsca w obu licznikach.
+`agentctl limits set quota.nc.share=40` ustawia udział, a `quota.nc.claude=4` sztywny pułap. Zmiana stała zapisuje się w aktywnym profilu, jeśli profil ma dane ustawienie, a w pozostałych przypadkach w bazie. `agentctl limits profile night` przełącza profil do następnej zmiany z harmonogramu, a bez harmonogramu do ręcznej zmiany. `agentctl limits set claude=10 --until 23:00` czasowo nadpisuje pułap bazowy i profilowy. Po wygaśnięciu zaczyna obowiązywać aktualny profil. `HH:MM` oznacza lokalny czas dyspozytora. Polecenie przyjmuje też czas ISO lub okres, np. `3h`.
 
-Właściciel zmienia ustawienia przez `agentctl limits set quota.nc.claude=4 overprovision=1.5` lub MCP `set_limits` ze swoim `as: "chat:agentctl"`, `quota: {chat: nc, claude: 4}` albo `overprovision`. Ustaw `wall.chats.agentctl.clients` i przypisz pozostałe klienty do ich czatów, by porównywać deklaracje z nazwą klienta MCP. Tożsamości i nazwy klientów WALL są przeznaczone dla zaufanych klientów wspólnej instancji. Watch zapisuje zdarzenie `limits-changed` i jeden wpis `info` na kanale WALL `agentctl` dla każdej zmiany kwoty lub limitu globalnego. Wpis zawiera stare i nowe wartości oraz źródło, czyli tożsamość czatu MCP albo `config edit`.
+Tablica, CLI i MCP `limits` oraz `capacity` pokazują obliczone pułapy. MCP `config_show` podaje je w `effective_chat_ceilings`. Po każdej zastosowanej zmianie ustawień na kanale `agentctl` pojawia się jedno WALL info ze źródłem, porównaniem wartości oraz efektywnymi kwotami. Oryginalny wniosek zmienia status po zatwierdzeniu, odrzuceniu lub wygaśnięciu. Czasowe wstrzymanie dostawcy (`hold`) i blokada szczytu GLM działają bez decyzji właściciela. Działający watch stosuje zmiany czasowe w kolejce i zapisuje zdarzenia. Migrację opisuje poradnik [Limity dla kilku czatów](tutorial.md#limity-dla-kilku-czatów).
 
 ## Watch, board i powiadomienia
+
+Tablica, limity i doctor pokazują czas pierwszego odrzucenia edycji konfiguracji oraz datę wersji nadal używanej. Odpowiedź narzędzia z serwera MCP starszego niż działający watch zawiera ostrzeżenie o wersji. Watch odświeża pomiary worktree partiami i zapisuje wykryte zmiany do późniejszego odtworzenia, jeśli etap dziennika się opóźni. `events_since` wymienia nieodebrane raporty w zakresie danego czatu i w granicach limitu odpowiedzi.
 
 | Key | Typ / domyślne / warstwy | Znaczenie |
 |---|---|---|
@@ -207,6 +237,7 @@ Właściciel zmienia ustawienia przez `agentctl limits set quota.nc.claude=4 ove
 | `watch.waiting_after` | seconds · `120` · g | Czas idle bez raportu przed powiadomieniem. |
 | `watch.window_icons` | `true`, `false` or mapping · `true` · g | Ikony stanów; null wyłącza. |
 | `watch.status_line` | boolean · `true` · g | Zbiorczy stan zadań w tej sesji tmux. |
+| `watch.native_state` | boolean · `true` · g | Stan pracujących i bezczynnych okien z plików agentów (rejestr sesji i transkrypt Claude, rollout Codexa) zamiast zrzutu ekranu przy każdym odczycie; ekran zostaje ostatnią deską ratunku. `false`: zrzut każdego okna (jak przed 0.27.5). |
 | `notify.backend` | `auto`, `terminal-notifier`, `osascript` · `auto` · g | auto: terminal-notifier, fallback osascript. |
 | `notify.events` | boolean · `true` · g | Obsługa hooków zdarzeń. |
 | `notify.turn_end` | boolean · `true` · g | Polityka powiadomienia końca tury. |
@@ -261,10 +292,12 @@ Zaznaczenie pokrywa całą szerokość panelu listy, łącznie z przerwami międ
 | `wall.chats` | mapping · `nc` (`nc`, `agentctl`, `shared:*`), `hems` (`hems`, `agentctl`, `shared:*`), `agentctl` (`agentctl`, `shared:*`) · g | Znane czaty; nieznany czyta tylko agentctl i nie publikuje. |
 | `wall.chats.<name>.channels` | list · `[agentctl]` · g | Czytane kanały/wzorce; publikowanie wymaga też authors. |
 | `wall.chats.<name>.clients` | list · `[]` · g | Nazwy klientów initialize rozpoznawane bez as. |
+| `wall.chats.<name>.preamble` | string · brak · g | Akapit nad nagłówkiem `Model: …` każdego zadania zleconego przez ten czat (owner `chat:<name>`). |
 | `wall.subscriptions` | mapping · own channel + `agentctl` + `shared:*` · g | Kanały zdarzeń na czat/klienta w granicach odczytu. |
 | `wall.ref_roots` | list · `[~/Projects/cache]` · g | Dozwolone korzenie ścieżek refs; bez czytania i załączników. |
 | `queue.enabled` | boolean · `true` · g | Automatyczne starty przez watch. |
 | `queue.parallel_starts` | positive integer · `2` · g | Maksymalna liczba równoległych startów/setup. |
+| `queue.hold_on_load` | bool · `false` · g | Po włączeniu watch wstrzymuje kolejkę powyżej jawnego `capacity.load_threshold` i podaje powód. |
 | `cancel.grace` | seconds (0 or more) · `5` · g | Sekundy po przerwaniu przed zamknięciem. |
 | `collisions.enabled` | boolean · `true` · g | Wykrywanie wspólnych plików. |
 | `collisions.interval` | positive number · `300` · g | Odstęp kontroli. |
@@ -277,11 +310,66 @@ Zaznaczenie pokrywa całą szerokość panelu listy, łącznie z przerwami międ
 | `disk.workers` | `2` | Wspólny limit workerów pomiarowych 1–8. |
 | `disk.measurement_timeout_s` | `600` | Deadline pomiaru; błąd zachowuje poprzednią wartość. |
 | `git` | mapping | Limity czasu startu. |
-| `git.timeout_s` | `600` | Timeout worktree add i każdego setup. |
+| `git.timeout_s` | `600` | Dodatni limit czasu etapu checkoutu Git w sekundach. |
+| `start_lock_stale_s` | `180` | Czas w sekundach przed odzyskaniem blokady bez właściciela. Blokadę po zakończonym PID można odzyskać od razu. |
+| `setup.timeout_s` | `900` | Łączny limit setupu zadania w sekundach. Ustaw go w globalnej mapie `setup`. Dotychczasowy zapis listy poleceń nadal działa. |
+| `gc.delete_mode` | `delete` | Usuwa wybrane pliki cache, stare node_modules i wyniki sprzątania po zamknięciu od razu. `trash` zapisuje ścieżkę po przeniesieniu do kosza systemowego i usuwa wskazany element. Git wymusza usunięcie wyłącznie dla jawnie zatwierdzonych zadań ze zmianami. |
 | `gc` | mapowanie | Ustawienia sprzątania po integracji. |
 | `gc.after_integration` | `propose` | `propose` tworzy plan GC z identyfikatorem żądania po przesunięciu lokalnego `main`/`master` i przekazuje wiadomość WALL każdemu czatowi będącemu właścicielem zadań. `off` wyłącza propozycje. |
 | `mcp.client` | — | Opcjonalny wspólny sufiks kursora; domyślnie sesje niezależne. |
 | `mcp.max_response_kb` | `8` | Budżet KiB; kontynuacje przez response_page. |
+| `mcp.response_budget_s` | `8` | Budżet MCP w sekundach (>0–50), domyślnie 8. Na mocno obciążonym hoście zalecane 25. Bezpośredni odczyt raportów omija ten wspólny budżet. |
+
+## Zarządzanie dyskiem
+
+Progi są podawane w GiB. `disk.warn_gb` (50) i `disk.critical_gb` (20) określają poziom wolnego miejsca osobno dla każdego woluminu. `disk.min_free_start_gb` (30) wstrzymuje lokalne starty i starty z kolejki poniżej progu lub bez świeżego pomiaru. Gdy automatyczne GC jest włączone, brak miejsca przy starcie zleca też przebieg GC, co widać w powodzie wstrzymania.
+
+Właściciel włącza automatyczne GC w `config.yaml`. Dodaj poniższe ustawienia do istniejącej sekcji `disk`. To zalecany bezpieczny start (0.26.4): przez pierwsze 24 godziny zostaw `dry_run: true`. W tym trybie watch tylko publikuje plan (`Automatyczne GC — plan`) na kanale WALL `agentctl` i w dzienniku. Przejrzyj te plany i czas przebiegu (`czas … s`) w każdym wpisie, a potem ustaw `dry_run: false`.
+
+~~~yaml
+disk:
+  auto_gc:
+    enabled: true
+    dry_run: true            # pierwsze 24 h: tylko plan na WALL; potem false
+    trigger_free_gb: 50
+    target_free_gb: 60
+    older_than: 2d
+    categories: [own_trash, stale_node_modules, closed_clean_worktrees, closed_task_cache]
+    max_per_run_gb: 50
+    max_run_s: 300
+    report_every: 12h
+    ignored_ok: [node_modules, .cache/vite, dist, coverage, .turbo]
+    cohorts_exclude: []
+~~~
+
+Automatyczne GC jest domyślnie wyłączone. Wartości domyślne:
+
+- próg uruchomienia to `disk.warn_gb`;
+- cel to najwyższy z progów uruchomienia, ostrzeżenia i startu;
+- limit to 50 GiB szacowanych danych na przebieg;
+- `max_run_s` (domyślnie 300) to limit czasu jednego przebiegu;
+- `report_every` (domyślnie `12h`) określa, po jakim czasie WALL powtórzy niezmieniony plan. Zmiany są publikowane po ukończeniu planu. Plan wstrzymany przez limit czasu jest wznawiany przy kolejnym przebiegu w tym samym procesie watch. Pominięte kategorie pokazują zmierzone GiB, wiek pomiarów i liczbę brakujących odczytów. Wiersze `pinned` liczą osobne zadania i podają działania dla właściciela.
+- `ignored_ok` to lista ścieżek ignorowanych przez git, z którymi worktree nadal może zostać usunięte. Sama nazwa, np. `node_modules`, pasuje na każdej głębokości. Ścieżka z `/`, np. `.cache/vite`, liczy się od katalogu głównego worktree.
+
+Watch sprawdza osobno dysk wewnętrzny i skonfigurowane woluminy zewnętrzne. Przechodzi kategorie w podanej kolejności i sprawdza pozycję dopiero wtedy, gdy jest potrzebna jako następna. Po każdym usunięciu sprawdza wolne bloki. Kończy po osiągnięciu celu, limitu danych, `max_run_s` albo wyczerpaniu pozycji. Jeden przebieg korzysta z jednego spisu zadań, jednego indeksu linków i dowiązań symbolicznych oraz jednego odczytu raportów. W `node_modules` czyta dowiązania tylko na poziomie pakietów. Każde przeglądanie katalogów oddaje sterowanie pętli zdarzeń, więc tick watch nie jest blokowany.
+
+Usunąć można tylko dane, których właściciela w agentctl da się potwierdzić. Zostają:
+
+- przypięte i aktywne zadania, lokalne i niewysłane zmiany, linki, główne gałęzie i `keep_cache`;
+- raporty i wykluczone kohorty;
+- worktree z plikami ignorowanymi spoza `ignored_ok` (np. `.env` lub `.cache/evidence`);
+- worktree, których ignorowane pliki są wskazane w raporcie;
+- wszystko, czego potrzebuje zadanie w kolejce, w trakcie startu albo wymagające uwagi: zadania z `review_of`, `after` i `base: "@TASK"`, samo zadanie (ponowienie używa jego worktree) oraz ścieżki z jego specyfikacji lub promptu.
+
+Przed usunięciem watch zajmuje ścieżkę tak samo jak start, pod blokadą startu. Następnie ponownie sprawdza kolejkę, własność, wiek i granice woluminu. Start, który potrzebuje tej samej ścieżki, czeka na koniec usuwania. Zajęcie ścieżki zapisuje swój czas i czas startu procesu, więc ponownie użyty PID jej nie blokuje.
+
+Automatyczne GC uruchamia tylko watch. Gdy start z CLI lub MCP trafi na brak miejsca, zostawia `auto-gc-kick.json` dla następnego ticku watch i sam niczego nie usuwa. Ctrl-C w watch pozwala dokończyć bieżącą pozycję i zatrzymuje przebieg przed następną. Przeładowanie konfiguracji przerywa przebieg tylko wtedy, gdy zmieniły się ustawienia `disk.auto_gc`.
+
+Zmieniony plan albo wynik trafia do dziennika i kanału WALL `agentctl`. Wpis zawiera czas przebiegu i odzyskane bajty według `statfs`.
+
+Użyj `agentctl gc --purge-trash`, aby obejrzeć podgląd, a następnie `--apply`, aby zatwierdzić. W MCP wywołaj `gc` z `purge_trash: true`, pobierz token podglądu (przez `request_id`, gdy plan przygotowuje watch) i potwierdź tym tokenem. Zapis przeniesienia wskazuje konkretny element. Starsze pozycje pojawiają się osobno i wymagają znacznika własności agentctl. Faktyczny odzysk jest mierzony według wolnych bloków każdego woluminu. Właściciel może jawnie zatwierdzić usunięcie wskazanych worktree ze zmianami przez `--force-dirty TASK` lub MCP `force_dirty: [TASK]`. Zgoda trafia do dziennika.
+
+Zapis przez MCP wymaga `gc` w `mcp.allow`. `mcp.gc_scope` przyjmuje `all` (domyślnie), `own-cohort` (czat wykonuje tylko plany dla kohort, których jest jedynym właścicielem) i `owner` (wykonanie dla właściciela przez terminal). Przy `own-cohort` podaj `as: "chat:<nazwa>"` lub użyj klienta przypisanego w `wall.chats`. Watch ponownie sprawdza zakres za każdym razem przed wykonaniem.
 
 ## Przykład
 
@@ -386,6 +474,7 @@ Wpisy integrate w `agentctl-outputs` przyjmują opcjonalne `base` obok repo/bran
 | Klucz | Domyślnie | Znaczenie |
 |---|---|---|
 | `disk.min_free_start_gb` | `30` | Minimalne wolne GiB przed startem z kolejki. |
+| `disk.min_free_state_gb` | `5` | Minimalne wolne GiB na każdym woluminie stanu i cache. |
 | `queue.max_parallel_setups` | `2` | Maksymalna liczba równoległych faz worktree/setup. |
 | `notify.attention_after_min` | `15` | Minuty do jednokrotnej eskalacji desktop/telefon/WALL. |
 | `providers_config.<p>.peak` | `glm: Singapore 14:00–18:00 mon-fri` | Okna {days, from, to, tz}; strefa IANA, peak: [] wyłącza. |

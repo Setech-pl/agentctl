@@ -119,6 +119,10 @@
             "minLength": 1,
             "maxLength": 60
           },
+          "all": {
+            "description": "true: include task and cohort events from other chats; WALL subscriptions still apply.",
+            "type": "boolean"
+          },
           "cursor": {
             "type": "string",
             "maxLength": 2048
@@ -167,7 +171,7 @@
       "name": "gc_preview",
       "kind": "read",
       "title": "Preview of the clean-up",
-      "description": "What \"agentctl gc\" would free now, without doing anything: git worktrees of closed, cancelled and archived tasks without uncommitted changes, only with owner-confirmed include_cache: true, old unreferenced cache entries (keep_cache tasks stay); state folders to archive, merged branches (merged: true), each with its size, and what is skipped and why. Use the separately allowed gc tool to apply this protected plan with preview and confirm: true (branches default false). Use when the user needs this operation. CLI: agentctl gc. With \"agentctl watch\" running, confirm records the request and returns at once; the watcher checks the preview's scope again and applies it at its next tick (events_since: MCP WYKONANE, or MCP BŁĄD with the reason and a notification). Every response is bounded by mcp.max_response_kb (default 8 KiB). A truncated JSON envelope gives response_id and next_response_offset; call response_page with only those continuation fields to retrieve the next fragment without executing again. Concatenate fragment values to recover the original text/JSON.",
+      "description": "What \"agentctl gc\" would free now, without doing anything: git worktrees of closed, cancelled and archived tasks without uncommitted changes, only with owner-confirmed include_cache: true, old unreferenced cache entries (keep_cache tasks stay); state folders to archive, merged branches (merged: true), each with its size, and what is skipped and why. Use purge_trash: true to list previously trashed agentctl items. Use the separately allowed gc tool to apply the preview with confirm: true (branches default false). Use when the user needs this operation. CLI: agentctl gc. With \"agentctl watch\" running, confirm records the request and returns at once; the watcher checks the preview's scope again and applies it at its next tick (events_since: MCP WYKONANE, or MCP BŁĄD with the reason and a notification). Every response is bounded by mcp.max_response_kb (default 8 KiB). A truncated JSON envelope gives response_id and next_response_offset; call response_page with only those continuation fields to retrieve the next fragment without executing again. Concatenate fragment values to recover the original text/JSON.",
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -176,6 +180,10 @@
             "description": "Caller identity for WALL/events; accepted and ignored elsewhere.",
             "type": "string",
             "maxLength": 81
+          },
+          "purge_trash": {
+            "description": "Select Trash items with receipts and separately listed, ownership-marked legacy items.",
+            "type": "boolean"
           },
           "include_cache": {
             "description": "Explicit owner confirmation to delete old unreferenced cache entries; default false.",
@@ -276,8 +284,8 @@
     {
       "name": "set_limits",
       "kind": "write",
-      "title": "Change the limits",
-      "description": "WRITE, off unless the user put \"set_limits\" in mcp.allow. Sets the most simultaneous agents per provider in config.yaml (0 removes a limit, \"off\" disables the provider: no windows of it start), and the queue hold usage.queue_hold; comments in the file stay, a copy is kept as config.yaml.bak. It takes effect at once, without restarting watch (watch reloads config.yaml when it changes, also after a hand edit). Timed provider hold: hold: {glm: \"21:50\"}, ISO timestamp, duration \"3h\", or \"off\"; every active provider is supported. Holds block starts even with plan n/d, appear in limits/capacity/board/queue_list and expire with an event. queue_hold format, exactly: a whole percentage 1-100 for every active provider (queue_hold: 90), \"off\" for no hold at all (queue_hold: \"off\"), or per provider {claude: 90, codex: \"off\"} (only the named providers change; \"off\" removes that provider's hold). Above that percentage of its plan, in any window, the queue starts no task of the provider; queue_list shows \"wstrzymane: … > usage.queue_hold N%\"; limits, capacity and config_show show the current hold. Use as: \"chat:agentctl\" for owner changes. quota: {chat: \"nc\", claude: 4} sets ceilings; overprovision sets the share budget multiplier. A chat may edit its own share with quotas.self_service enabled. The FIRST call (confirm omitted) only describes the change; show it to the user, then call again with confirm: true. Use when the user needs this operation. CLI: agentctl limits set. Two steps are mandatory: preview, then confirm: true with identical arguments — or with preview_token only (plus the same optional as identity), which executes the stored arguments (for new/queue the spec need not be resent). A changed scope requires a new preview. Every response is bounded by mcp.max_response_kb (default 8 KiB). A truncated JSON envelope gives response_id and next_response_offset; call response_page with only those continuation fields to retrieve the next fragment without executing again. Concatenate fragment values to recover the original text/JSON.",
+      "title": "Request or change limits",
+      "description": "WRITE, off unless the user put \"set_limits\" in mcp.allow. With the default owner-approve policy, request a change and include a reason. The owner decides within two hours from the board or owner CLI. A chat confirmation cannot apply the change. Use 0 for no provider ceiling and \"off\" to disable a provider. Timed provider hold: hold: {glm: \"21:50\"}, ISO timestamp, duration \"3h\", or \"off\"; every active provider is supported. Holds block starts even with plan n/d, appear in limits/capacity/board/queue_list and expire with an event. queue_hold format, exactly: a whole percentage 1-100 for every active provider (queue_hold: 90), \"off\" for no hold at all (queue_hold: \"off\"), or per provider {claude: 90, codex: \"off\"} (only the named providers change; \"off\" removes that provider's hold). Above that percentage of its plan, in any window, the queue starts no task of the provider; queue_list shows \"wstrzymane: … > usage.queue_hold N%\"; limits, capacity and config_show show the current hold. Use quota: {chat: \"nc\", share: 40} for a percentage or quota: {chat: \"nc\", claude: 4} for an absolute provider override (0 blocks starts, off or null removes that provider quota). profile names a configured profile. Under direct policy the previous permissions and preview/confirm flow apply. A timed provider hold always uses direct preview/confirm. Use when the user needs this operation. CLI: agentctl limits set. For direct edits and timed provider holds, preview first. Then call confirm: true with the same arguments or the preview_token. Every response is bounded by mcp.max_response_kb (default 8 KiB). A truncated JSON envelope gives response_id and next_response_offset; call response_page with only those continuation fields to retrieve the next fragment without executing again. Concatenate fragment values to recover the original text/JSON.",
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -296,25 +304,74 @@
                 "minLength": 1,
                 "maxLength": 60
               },
-              "claude": {
-                "type": "integer",
+              "share": {
+                "type": "number",
                 "minimum": 0,
-                "maximum": 9007199254740991
+                "maximum": 100
+              },
+              "claude": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "string",
+                    "const": "off"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "codex": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 9007199254740991
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "string",
+                    "const": "off"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "kimi": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 9007199254740991
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "string",
+                    "const": "off"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               },
               "glm": {
-                "type": "integer",
-                "minimum": 0,
-                "maximum": 9007199254740991
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "string",
+                    "const": "off"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -325,6 +382,15 @@
           "overprovision": {
             "type": "number",
             "minimum": 1
+          },
+          "profile": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "reason": {
+            "type": "string",
+            "maxLength": 500
           },
           "claude": {
             "description": "New limit for Claude; 0 = no limit, \"off\" = disabled. Omit to leave it.",
@@ -546,6 +612,11 @@
             "description": "What the place is for (shown by limits).",
             "type": "string",
             "maxLength": 100
+          },
+          "until": {
+            "description": "Expiration cue: local HH:MM, ISO timestamp or duration (3h).",
+            "type": "string",
+            "maxLength": 40
           },
           "release": {
             "description": "true: give the places back instead of reserving.",
@@ -911,6 +982,34 @@
       }
     },
     {
+      "name": "ctx_audit",
+      "kind": "read",
+      "title": "Context budget of a repository or task",
+      "description": "CTX0278: always-loaded files (CLAUDE.md with @ imports, parent CLAUDE.md, AGENTS.md) and must-read docs named by \"read … before\" rules, with KB, estimated tokens and warnings (> 12 KB always, > 20 KB must-read, > 30 KB one doc). repo: a folder path; task: the worktrees of a task. CLI: agentctl ctx audit. Every response is bounded by mcp.max_response_kb (default 8 KiB). A truncated JSON envelope gives response_id and next_response_offset; call response_page with only those continuation fields to retrieve the next fragment without executing again. Concatenate fragment values to recover the original text/JSON.",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "as": {
+            "description": "Caller identity for WALL/events; accepted and ignored elsewhere.",
+            "type": "string",
+            "maxLength": 81
+          },
+          "repo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "task": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "capacity",
       "kind": "read",
       "title": "Current capacity",
@@ -952,7 +1051,7 @@
       "name": "usage",
       "kind": "read",
       "title": "Token usage and plan limits",
-      "description": "How many tokens the tasks used and how close the plans are to their limits. Per active provider (Claude, Codex, Kimi when enabled): the available plan windows (5 hour, weekly or monthly) with the percentage used and when it resets (windows: [] and available: false means n/d - the provider did not say; never guess a number), the tokens today and in the period; per task (the active ones first) and per cohort the tokens; per model and per day. Use it BEFORE the user orders more tasks (\"do we have room?\"), when they ask what a task cost, or which provider has room. since: how far back the token columns go (12h, 7d, 2w; default 7d); cohort limits it to one cohort. Use when the user needs this operation. CLI: agentctl usage. Every response is bounded by mcp.max_response_kb (default 8 KiB). A truncated JSON envelope gives response_id and next_response_offset; call response_page with only those continuation fields to retrieve the next fragment without executing again. Concatenate fragment values to recover the original text/JSON.",
+      "description": "How many tokens the tasks used and how close the plans are to their limits. Per active provider (Claude, Codex, Kimi when enabled): the available plan windows (5 hour, weekly or monthly) with the percentage used and when it resets (windows: [] and available: false means n/d - the provider did not say; never guess a number), the tokens today and in the period; per task (the active ones first) and per cohort the tokens; per model and per day. With a running watch the answer comes from its usage snapshot (first line: its age; tokens refreshed at most every 2 min, plans from the watch readings); without one it is read now. Use it BEFORE the user orders more tasks (\"do we have room?\"), when they ask what a task cost, or which provider has room. since: how far back the token columns go (12h, 7d, 2w; default 7d); cohort limits it to one cohort. Use when the user needs this operation. CLI: agentctl usage. Every response is bounded by mcp.max_response_kb (default 8 KiB). A truncated JSON envelope gives response_id and next_response_offset; call response_page with only those continuation fields to retrieve the next fragment without executing again. Concatenate fragment values to recover the original text/JSON.",
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -1785,8 +1884,8 @@
     {
       "name": "config_show",
       "kind": "read",
-      "title": "Read effective configuration with secrets masked; queue_hold (first) is usage.queue_hold per active provider",
-      "description": "Read effective configuration with secrets masked; queue_hold (first) is usage.queue_hold per active provider. CLI: agentctl doctor. Use when you need these facts; no mcp.allow required. Every response is bounded by mcp.max_response_kb (default 8 KiB). A truncated JSON envelope gives response_id and next_response_offset; call response_page with only those continuation fields to retrieve the next fragment without executing again. Concatenate fragment values to recover the original text/JSON.",
+      "title": "Read effective configuration, queue holds and chat ceilings with secrets masked",
+      "description": "Read effective configuration, queue holds and chat ceilings with secrets masked. CLI: agentctl doctor. Use when you need these facts; no mcp.allow required. Every response is bounded by mcp.max_response_kb (default 8 KiB). A truncated JSON envelope gives response_id and next_response_offset; call response_page with only those continuation fields to retrieve the next fragment without executing again. Concatenate fragment values to recover the original text/JSON.",
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -1803,8 +1902,8 @@
     {
       "name": "hosts",
       "kind": "read",
-      "title": "Read remote host health over SSH: per host the state (reachable / unreachable / auth-failed / host-key-*), latency, GPU (nvidia-smi, null when absent), free disk in work_dir, tmux, each provider CLI (present, version, best-effort logged in/out) and repo clones (HEAD, origin). Cached ~60s by \"agentctl hosts\"; refresh: true probes now. A spec with \"host: <name>\" starts the task remotely, with a local report mirror",
-      "description": "Read remote host health over SSH: per host the state (reachable / unreachable / auth-failed / host-key-*), latency, GPU (nvidia-smi, null when absent), free disk in work_dir, tmux, each provider CLI (present, version, best-effort logged in/out) and repo clones (HEAD, origin). Cached ~60s by \"agentctl hosts\"; refresh: true probes now. A spec with \"host: <name>\" starts the task remotely, with a local report mirror. CLI: agentctl hosts. Use when you need these facts; no mcp.allow required. Every response is bounded by mcp.max_response_kb (default 8 KiB). A truncated JSON envelope gives response_id and next_response_offset; call response_page with only those continuation fields to retrieve the next fragment without executing again. Concatenate fragment values to recover the original text/JSON.",
+      "title": "Read host health, placement slots, availability and perf reservations. Prefer host: auto for routine tasks. Pin pc for GPU or Windows and local for Mac-only tools such as Keychain",
+      "description": "Read host health, placement slots, availability and perf reservations. Prefer host: auto for routine tasks. Pin pc for GPU or Windows and local for Mac-only tools such as Keychain. CLI: agentctl hosts. Use when you need these facts; no mcp.allow required. Every response is bounded by mcp.max_response_kb (default 8 KiB). A truncated JSON envelope gives response_id and next_response_offset; call response_page with only those continuation fields to retrieve the next fragment without executing again. Concatenate fragment values to recover the original text/JSON.",
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
@@ -1816,6 +1915,73 @@
           },
           "refresh": {
             "type": "boolean"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "hosts_pause",
+      "kind": "write",
+      "title": "Reserve a host for the owner",
+      "description": "WRITE, off unless the user put \"hosts_pause\" in mcp.allow. Reserve a host for the owner. CLI: agentctl hosts pause <HOST> [--until <TIME>]. Use only for work the user requested. Requires hosts_pause in mcp.allow; preview then confirm: true with identical arguments. Every execution is audited and journaled; desktop notices follow notify.mcp_writes. Two steps are mandatory: preview, then confirm: true with identical arguments — or with preview_token only (plus the same optional as identity), which executes the stored arguments (for new/queue the spec need not be resent). A changed scope requires a new preview. Every response is bounded by mcp.max_response_kb (default 8 KiB). A truncated JSON envelope gives response_id and next_response_offset; call response_page with only those continuation fields to retrieve the next fragment without executing again. Concatenate fragment values to recover the original text/JSON.",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "as": {
+            "description": "Caller identity for WALL/events; accepted and ignored elsewhere.",
+            "type": "string",
+            "maxLength": 81
+          },
+          "host": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "until": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "confirm": {
+            "description": "First call previews. true executes only the unchanged preview in this server session.",
+            "type": "boolean"
+          },
+          "preview_token": {
+            "description": "Token returned by this preview. Independent previews can be confirmed in any order if their scope is unchanged. A confirm may carry only this token: the stored arguments then execute.",
+            "type": "string"
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
+      "name": "hosts_resume",
+      "kind": "write",
+      "title": "Clear the manual host reservation",
+      "description": "WRITE, off unless the user put \"hosts_resume\" in mcp.allow. Clear the manual host reservation. CLI: agentctl hosts resume <HOST>. Use only for work the user requested. Requires hosts_resume in mcp.allow; preview then confirm: true with identical arguments. Every execution is audited and journaled; desktop notices follow notify.mcp_writes. Two steps are mandatory: preview, then confirm: true with identical arguments — or with preview_token only (plus the same optional as identity), which executes the stored arguments (for new/queue the spec need not be resent). A changed scope requires a new preview. Every response is bounded by mcp.max_response_kb (default 8 KiB). A truncated JSON envelope gives response_id and next_response_offset; call response_page with only those continuation fields to retrieve the next fragment without executing again. Concatenate fragment values to recover the original text/JSON.",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "as": {
+            "description": "Caller identity for WALL/events; accepted and ignored elsewhere.",
+            "type": "string",
+            "maxLength": 81
+          },
+          "host": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 32
+          },
+          "confirm": {
+            "description": "First call previews. true executes only the unchanged preview in this server session.",
+            "type": "boolean"
+          },
+          "preview_token": {
+            "description": "Token returned by this preview. Independent previews can be confirmed in any order if their scope is unchanged. A confirm may carry only this token: the stored arguments then execute.",
+            "type": "string"
           }
         },
         "additionalProperties": false
@@ -2656,18 +2822,21 @@
       "name": "gc",
       "kind": "write",
       "title": "Reclaim disk space from finished tasks using the same protected plan as gc_preview. When watch accepts a plan request, poll gc with request_id to obtain the confirmation token",
-      "description": "WRITE, off unless the user put \"gc\" in mcp.allow. Reclaim disk space from finished tasks using the same protected plan as gc_preview. When watch accepts a plan request, poll gc with request_id to obtain the confirmation token. CLI: agentctl gc --apply [--cohort <NAME>] [--older-than <AGE>] [--branches]. Use only for work the user requested. Requires gc in mcp.allow; preview then confirm: true with identical arguments. Every execution is audited and journaled; desktop notices follow notify.mcp_writes. With \"agentctl watch\" running, confirm records the request and returns at once; the watcher checks the preview's scope again and applies it at its next tick (events_since: MCP WYKONANE, or MCP BŁĄD with the reason and a notification). Two steps are mandatory: preview, then confirm: true with identical arguments — or with preview_token only (plus the same optional as identity), which executes the stored arguments (for new/queue the spec need not be resent). A changed scope requires a new preview. Every response is bounded by mcp.max_response_kb (default 8 KiB). A truncated JSON envelope gives response_id and next_response_offset; call response_page with only those continuation fields to retrieve the next fragment without executing again. Concatenate fragment values to recover the original text/JSON.",
+      "description": "WRITE, off unless the user put \"gc\" in mcp.allow. Reclaim disk space from finished tasks using the same protected plan as gc_preview. When watch accepts a plan request, poll gc with request_id to obtain the confirmation token. CLI: agentctl gc --apply [--purge-trash] [--cohort <NAME>] [--older-than <AGE>] [--branches]. Use only for work the user requested. Requires gc in mcp.allow; preview then confirm: true with identical arguments. Every execution is audited and journaled; desktop notices follow notify.mcp_writes. With \"agentctl watch\" running, confirm records the request and returns at once; the watcher checks the preview's scope again and applies it at its next tick (events_since: MCP WYKONANE, or MCP BŁĄD with the reason and a notification). Two steps are mandatory: preview, then confirm: true with identical arguments — or with preview_token only (plus the same optional as identity), which executes the stored arguments (for new/queue the spec need not be resent). A changed scope requires a new preview. Every response is bounded by mcp.max_response_kb (default 8 KiB). A truncated JSON envelope gives response_id and next_response_offset; call response_page with only those continuation fields to retrieve the next fragment without executing again. Concatenate fragment values to recover the original text/JSON.",
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "properties": {
           "as": {
-            "description": "Caller identity for WALL/events; accepted and ignored elsewhere.",
-            "type": "string",
-            "maxLength": 81
+            "description": "Your chat identity, e.g. chat:project.",
+            "type": "string"
           },
           "request_id": {
             "type": "string"
+          },
+          "purge_trash": {
+            "description": "Select Trash items with receipts and separately listed, ownership-marked legacy items.",
+            "type": "boolean"
           },
           "include_cache": {
             "type": "boolean"
