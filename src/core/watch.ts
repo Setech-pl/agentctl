@@ -1,3 +1,4 @@
+import { wallNoteChanged } from './wall-dedupe.ts';
 import { type CwdOps, currentDir, enterStableDir } from './stable-cwd.ts';
 import { reconcileHostYield } from './host-yield.ts';
 import { answerBenignDialogs } from './benign-dialogs.ts';
@@ -767,7 +768,9 @@ async function watchLoop(ctx: Context, notifier: Notifier, opts: WatchOptions): 
         if (stalled.some(name => !incident.includes(name))) {
           saveIncident([...new Set([...incident, ...stalled])]);
           await recordJournal(ctx, {kind: 'watch-stage-restarted', owner: 'owner', text});
-          await postMessage(ctx, OWNER_IDENTITY, {kind: 'info', channel: 'agentctl', to: 'owner', subject: 'Watch wznowił pętlę etapów', body: text}).catch(error => ctx.out(errorMessage(error)));
+          // WALLNOISE0279: the same stalled stages again (a stage that stalls, recovers and stalls) stay in the journal only.
+          const stages = [...new Set([...incident])].sort().join(',');
+          if (wallNoteChanged(ctx, 'watch-stage-restarted', stages)) await postMessage(ctx, OWNER_IDENTITY, {kind: 'info', channel: 'agentctl', to: 'owner', subject: 'Watch wznowił pętlę etapów', body: text}).catch(error => ctx.out(errorMessage(error)));
         } else {
           await ctx.runner.appendFile(watchLogPath(ctx), `${new Date(ctx.runner.now()).toISOString()}  ${text} (same incident, owner already told)\n`);
         }

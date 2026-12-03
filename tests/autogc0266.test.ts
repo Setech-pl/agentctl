@@ -377,7 +377,45 @@ it('FIELD0268-AUTOGC: unchanged plans repeat only after the report interval and 
   assert.equal(count(), 1);
   await w.runner.sleep(12 * 3600_000);
   await runAutoGc(w.ctx, volume(w));
-  assert.equal(count(), 2);
+  // WALLNOISE0279: the repeated unchanged plan is an event again (report_every), not a new WALL note.
+  assert.equal(readJournal(w.config).filter(e => e.kind === 'disk-auto-gc').length, 2);
+  assert.equal(count(), 1);
+});
+
+it('WALLNOISE0279: an auto-GC plan is posted to WALL only when it changes materially; byte drift is an event only', async t => {
+  const w = world('wall-noise', `
+    enabled: true
+    dry_run: true
+    trigger_free_gb: 30
+    target_free_gb: 40
+    report_every: 1m
+    categories: [closed_clean_worktrees]`);
+  const first = addWorktree(w, 'NOISE-ONE');
+  seed(w, 'NOISE-ONE', [first]);
+  const payload = path.join(first, 'node_modules', 'payload');
+  fs.mkdirSync(path.dirname(payload), { recursive: true });
+  fs.writeFileSync(payload, '');
+  fs.truncateSync(payload, 5 * GiB);
+  await w.runner.sleep(3 * 86400_000);
+  freeSpace(t, () => 20 * GiB);
+  const { runAutoGc } = await import('../src/core/auto-gc.ts');
+  const { readWall, OWNER_IDENTITY } = await import('../src/core/wall.ts');
+  const plans = () => readWall(w.ctx, OWNER_IDENTITY, {channel: 'agentctl', archive: true}).messages.filter(message => message.subject === 'Automatyczne GC — plan').length;
+  const events = () => readJournal(w.config).filter(e => e.kind === 'disk-auto-gc').length;
+  await runAutoGc(w.ctx, volume(w));
+  assert.deepEqual([events(), plans()], [1, 1]);
+  for (const size of [5.1, 5.2, 5.3]) {
+    fs.truncateSync(payload, Math.round(size * GiB));
+    await w.runner.sleep(5 * 60_000);
+    await runAutoGc(w.ctx, volume(w));
+  }
+  assert.equal(events(), 4, 'every changed plan is an event');
+  assert.equal(plans(), 1, 'byte drift of the same plan is not a new WALL note');
+  const second = addWorktree(w, 'NOISE-TWO');
+  seed(w, 'NOISE-TWO', [second]);
+  await w.runner.sleep(5 * 60_000);
+  await runAutoGc(w.ctx, volume(w));
+  assert.equal(plans(), 2, 'a new candidate changes the plan materially');
 });
 
 it('FIELD0268-AUTOGC: after a dry-run deadline the next slice resumes the same inventory and candidate', async t => {

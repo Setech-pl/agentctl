@@ -4,6 +4,7 @@ import { appendStartLog, startLogPath } from './boardstart.ts';
 import { recordJournal } from './journal.ts';
 import { WATCH_IO_THREADS, WATCH_STALL_MS } from './watch-steps.ts';
 import { OWNER_IDENTITY, postMessage } from './wall.ts';
+import { wallNoteChanged } from './wall-dedupe.ts';
 
 const MAX_RESTARTS = 5;
 const RESTART_WINDOW_MS = 600_000;
@@ -26,7 +27,7 @@ export async function superviseWatch(ctx: Context, worker: () => Promise<string>
     if (reason === 'event loop unresponsive for 10 minutes') {
       const text = 'Watch: pętla zdarzeń nie odpowiadała przez 10 minut. Proces nadrzędny zatrzymał i wznawia watch.';
       await recordJournal(ctx, {kind: 'watch-stage-restarted', owner: 'owner', text}).catch(() => undefined);
-      await postMessage(ctx, OWNER_IDENTITY, {kind: 'info', channel: 'agentctl', to: 'owner', subject: 'Watch wznowiony', body: text}).catch(() => undefined);
+      if (wallNoteChanged(ctx, 'watch-supervisor-restart', reason)) await postMessage(ctx, OWNER_IDENTITY, {kind: 'info', channel: 'agentctl', to: 'owner', subject: 'Watch wznowiony', body: text}).catch(() => undefined);
     }
     const now = ctx.runner.now();
     while (restarts.length && restarts[0]! <= now - RESTART_WINDOW_MS) restarts.shift();

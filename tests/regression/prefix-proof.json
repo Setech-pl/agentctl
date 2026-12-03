@@ -2936,6 +2936,19 @@
       "tests/wall-lifecycle.test.ts"
     ]
   },
+  "WALLNOISE0279": {
+    "rev": "v0.27.8",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "WALLNOISE0279: a stage that stalls, recovers and stalls again is an event each time but one WALL note a day",
+      "WATCHSTALL0278: a held consultation is not a stalled stage; one notice per stall incident",
+      "WALLNOISE0279: a stage that stalls, recovers and stalls again is an event each time but one WALL note a day",
+      "WALLNOISE0279: an auto-GC plan is posted to WALL only when it changes materially; byte drift is an event only",
+      "WALLNOISE0279: an auto-GC plan is posted to WALL only when it changes materially; byte drift is an event only"
+    ]
+  },
   "WATCHCWD0279": {
     "rev": "v0.27.8",
     "outcome": "IMPORT-ERROR",
