@@ -1,4 +1,5 @@
 import { deliverReportFields } from './report-delivery.ts';
+import { metricsHeaderLine } from './task-metrics.ts';
 import { readReportText } from './report-path.ts';
 import { journalOutputs } from './outputs.ts';
 import { reportFingerprint } from './report-state.ts';
@@ -130,7 +131,7 @@ export function joinReports(rows: StatusRow[], ctx?: Context): { text: string; p
   for (const row of rows) {
     const record = ctx ? readTaskRecord(ctx.config, row.windowName) : undefined;
     const body = (ctx ? readReportText(ctx.config, { repos: record?.repos ?? [] }, row.reportPath) : fs.readFileSync(row.reportPath, 'utf8')).trimEnd();
-    sections.push(`=== ${row.task} (${row.agent} ${row.model}/${row.effort}) ===\n${body}\n`);
+    sections.push(`=== ${row.task} (${row.agent} ${row.model}/${row.effort}) ===\n${ctx ? metricsHeaderLine(ctx.config, record, ctx.runner.now()) : ''}${body}\n`);
     pulled.push({ task: row.task, who: `${row.agent} ${row.model}/${row.effort}`, bytes: Buffer.byteLength(body) });
   }
   return { text: sections.join('\n'), pulled };

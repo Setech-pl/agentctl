@@ -1,4 +1,5 @@
 import { hostPlacementStats } from './host-commands.ts';
+import { metricsHeaderLine } from './task-metrics.ts';
 import { ctxAuditTargets } from './ctx-audit.ts';
 import { assertHost, manualHostPause, hostPauseUntil, setHostPause } from './host-availability.ts';
 import { probeLocalHost } from './host-health.ts';
@@ -903,7 +904,7 @@ async function runGetReport(deps: McpDeps, args: { task: string; section?: strin
   const parsed = directOutputs(ctx, record, full);
   await deliverReportOutputs(ctx, record, full, parsed, deps.budgetClock).catch(() => undefined);
   if (!args.detail && args.mode !== 'full' && args.section === undefined && args.offset === undefined && args.byte_offset === undefined && args.limit === undefined) {
-    return { text: `=== ${record.task} (${record.agent} ${record.model}/${record.effort}) ===\n${conciseReport(full, parsed, record.reviewOf != null)}${warning ? `\n${JSON.stringify({ warning })}` : ''}`, ...(args.mark_pulled !== false ? { onDelivered: () => markRead(createHash('sha256').update(full).digest('hex')) } : {}) };
+    return { text: `=== ${record.task} (${record.agent} ${record.model}/${record.effort}) ===\n${metricsHeaderLine(ctx.config, record, ctx.runner.now())}${conciseReport(full, parsed, record.reviewOf != null)}${warning ? `\n${JSON.stringify({ warning })}` : ''}`, ...(args.mark_pulled !== false ? { onDelivered: () => markRead(createHash('sha256').update(full).digest('hex')) } : {}) };
   }
   const validated = parsed;
   const outputs = (args.detail || args.mode === 'full') && !(args.offset ?? 0) && !(args.byte_offset ?? 0) ? validated : validated.outputs_errors.length || validated.outputs_warnings?.length ? {outputs_errors: validated.outputs_errors, outputs_warnings: validated.outputs_warnings ?? []} : {};

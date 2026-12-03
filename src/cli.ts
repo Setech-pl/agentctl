@@ -55,7 +55,7 @@ import { moveTask } from './core/move.ts';
 import { peekTask, PEEK_LINES } from './core/peek.ts';
 import { listTargets, matchKnownTask, matchTask } from './core/resolve.ts';
 import type { TaskTarget } from './core/resolve.ts';
-import { migrateLegacyState } from './core/taskstore.ts';
+import { migrateLegacyState, readTaskRecord } from './core/taskstore.ts';
 import { newTasks } from './core/new.ts';
 import { blockEntryReview, blockEntryVolume, commitQueueAdd, describeQueue, isPaused, moveToFront, planQueueAdd, readQueue, queueStatusLines, registerDirectStart, removeFromQueue, renderQueueList, retryEntry, setPaused, unblockEntry, waiting } from './core/queue.ts';
 import { ReviewBlocked } from './core/review-freshness.ts';
@@ -97,6 +97,7 @@ import type { Result } from './core/history.ts';
 import { clearSpeedHold, readSpeedHolds } from './core/speed.ts';
 import { ctxAuditTargets, renderCtxAudit } from './core/ctx-audit.ts';
 import { contextBudgetLines } from './core/prompt-extras.ts';
+import { metricsLine, taskMetrics } from './core/task-metrics.ts';
 import { usageSummaryLines } from './core/usage-limits.ts';
 import { usageFromSnapshot, snapshotUsageNote } from './core/usage-snapshot.ts';
 import { collectUsage, renderUsage, usageMarkdown } from './core/usage-report.ts';
@@ -931,6 +932,8 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
           return;
         }
         for (const l of renderStatusTable(rows)) line(l);
+        // METRICS0278: per-task context metrics from the session files of the visible local tasks.
+        if (opts.detail) for (const r of rows) { const rec = readTaskRecord(ctx.config, r.windowName); const m = rec ? taskMetrics(ctx.config, rec, ctx.runner.now()) : undefined; if (m?.turns) line(`${r.task}: ${metricsLine(m)}`); }
         const counts = accountTasks(rows);
         line(`${counts.active.length} aktywne${taskNames(counts.active.map(r => r.task))} · ${counts.working.length} pracuje${taskNames(counts.working.map(r => r.task))} · ${counts.reports.length} do pobrania${taskNames(counts.reports.map(r => r.task))}`);
         for (const l of renderStatusHints(rows)) line(`hint: ${l}`);

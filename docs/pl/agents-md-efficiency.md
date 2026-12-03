@@ -33,3 +33,8 @@ zwięzłe podsumowania.
 
 Stały tekst należy do konfiguracji, a nie do każdego speca: `cohorts.<name>.preamble` i `cohorts.<name>.report_template` dla jednej
 partii pracy, `wall.chats.<chat>.preamble` dla każdego zadania zleconego przez czat.
+
+Metryki zadania pochodzą z jego własnych plików sesji (bez inferencji): tury modelu, średni i maksymalny kontekst tury, udział odczytu
+z cache promptu i wyniki narzędzi powyżej 2k tokenów. `agentctl status --detail` pokazuje je per zadanie, `stats` dodaje kolumnę
+CONTEXT (mediana średniego / maksymalny kontekst, udział cache, duże wyniki narzędzi), a nagłówek raportu w `pull` / `get_report`
+zawiera wiersz `metrics:`.

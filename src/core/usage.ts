@@ -309,3 +309,11 @@ export function taskTokenMap(config: GlobalConfig, now: number, records: readonl
 export { formatTokens };
 
 const fresh = (t: Tokens): string => formatTokens(freshTokens(t));
+
+/** METRICS0278: the session logs of one task (explicit ones, else those that started within its lifetime), related files included. */
+export function taskSessionFiles(config: GlobalConfig, reader: UsageReader, record: TaskRecord, now: number): { file: string; provider: AgentName }[] {
+  const started = Date.parse(record.started), end = endOf(record, new Map());
+  return candidates(config, reader, record, now, new Map())
+    .filter((c) => c.explicit || (!Number.isNaN(started) && c.firstAt !== null && c.firstAt >= started - START_SLACK_MS && c.firstAt < end))
+    .flatMap((c) => [c.file, ...(adapter(c.provider).usage.related?.(reader, c.file) ?? [])].map((file) => ({ file, provider: c.provider })));
+}

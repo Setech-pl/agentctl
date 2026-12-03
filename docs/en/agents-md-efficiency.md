@@ -27,3 +27,8 @@ that a "read … before" / "przeczytaj … przed" rule names, each with KB and e
 
 Standing text belongs in the configuration rather than in every spec: `cohorts.<name>.preamble` and `cohorts.<name>.report_template`
 for one batch of work, `wall.chats.<chat>.preamble` for every task a chat orders.
+
+Per-task metrics come from the task's own session files (no inference): model turns, mean and max context per turn, the share
+read from the prompt cache and tool results above 2k tokens. `agentctl status --detail` prints them per task, `stats` adds a
+CONTEXT column (median mean / max context, cache-read share, big tool results) and the report header of `pull` / `get_report`
+carries a `metrics:` line.
