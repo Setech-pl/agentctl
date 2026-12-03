@@ -99,7 +99,9 @@ function switchTo(spec: ResolvedSpec, to: Order, by: 'flag' | 'limit'): Resolved
 export async function planBatch(ctx: Context, specs: ResolvedSpec[], opts: PlanOptions = {}): Promise<ResolvedSpec[]> {
   const { config } = ctx;
   const p = new Problems();
-  const live = ctx.runner.dryRun || opts.previewOnly ? [] : await liveWindows(ctx, undefined, opts.queueReservation, true);
+  // REMOTESTART0279: the kept window of a failed remote start of a task in this batch is closed by the start itself (startTasks).
+  const restarting = new Set(specs.filter(s => s.host).map(s => readTaskRecord(ctx.config, s.window)).filter(r => r?.host && !r.deliveryStartedAt && ['needs-attention', 'launching'].includes(r.promptDelivery ?? '')).map(r => r!.window));
+  const live = ctx.runner.dryRun || opts.previewOnly ? [] : (await liveWindows(ctx, undefined, opts.queueReservation, true)).filter(w => !restarting.has(w.window));
   // `after` belongs to the queue: `new` starts a task now, so what it waits for must be done already.
   if (!opts.previewOnly && !opts.skipAfter && !ctx.runner.dryRun && specs.some((s) => s.after.length > 0)) {
     const rows = opts.afterRows ?? await collectStatus(ctx, { progress: false, cachedOnly: true, archived: true });

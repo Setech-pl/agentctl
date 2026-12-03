@@ -3,7 +3,7 @@ import { resolveBorrowedWorktree } from './borrow-worktree.ts';
 import { hostAvailability } from './host-availability.ts';
 import { readHostsCache } from './hosts.ts';
 import { claimStartPaths } from './start-paths.ts';
-import { prepareRemoteTask, installRemoteHooks } from './host-task.ts';
+import { prepareRemoteTask, installRemoteHooks, removeRemoteWorktrees } from './host-task.ts';
 import { remoteAttachHint } from './host-runtime.ts';
 import { refreshExpiredStartPlan } from './usage-limits.ts';
 import { providerHolds, providerHoldText } from './provider-hold.ts';
@@ -33,7 +33,7 @@ import { applyLinks, checkLinkTargets, planLinks } from './links.ts';
 import { planBatch } from './plan.ts';
 import type { PlanOptions } from './plan.ts';
 import { scaledReadyTimeout, waitForReady } from './ready.ts';
-import { LaunchExited, launchExitText, saveLaunchTail, saveStartFailureScreen, storeLaunchExit, trackLaunch } from './start-failure.ts';
+import { closeFailedStartWindow, LaunchExited, launchExitText, saveLaunchTail, saveStartFailureScreen, storeLaunchExit, trackLaunch } from './start-failure.ts';
 import { RC_CONFIRM, RC_FIRST_TIME } from './remote-control.ts';
 import type { ResolvedSpec } from './spec.ts';
 import { recordFromSpec, renderTaskMd, readTaskRecord, setHeaderField, setHeaderFields, taskDir, taskFile } from './taskstore.ts';
@@ -229,7 +229,13 @@ async function startTasks(ctx: Context, requested: ResolvedSpec[], opts: NewOpti
   const prepared = new Map<string, ResolvedSpec['repos']>();
   let sessionUp = await tmux.hasSession();
   for (const [index, original] of specs.entries()) {
+    // REMOTESTART0279: a remote start that fails before its TASK.md removes the checkouts it made on the host (see removeRemoteWorktrees).
+    let current: ResolvedSpec | undefined, committed = false;
+    try {
+    // A failed earlier start of the same task keeps its window on the host (start_failure.keep_window): it goes before the new one opens.
+    if (original.host && !runner.dryRun && !opts.noAgent) await closeFailedStartWindow(ctx, original.task).catch(() => false);
     let spec = original.host ? await withCommandStage(config.git.timeoutS * 1000, opts.signal, () => prepareRemoteTask(ctx, original, opts.reuse || Boolean(original.reuseWorktree))) : original;
+    current = spec;
     if (spec.reviewMode) {
       const repos = await readonlyReviewRepos(ctx, spec);
       const evidence = readonlyReviewEvidence(ctx, spec.window);
@@ -336,6 +342,7 @@ async function startTasks(ctx: Context, requested: ResolvedSpec[], opts: NewOpti
       if (spec.host) await ctx.hosts.trackHost(spec.host);
       await queuePrompt(ctx, record, promptWithHeader({ ...spec, report: spec.remoteReport ?? spec.report, ...promptExtras(config, spec) }, record.attemptId, wallContext), 'launching');
     }, spec.task, opts.signal);
+    committed = true;
     // The agent's own folder: only the report goes there (agentctl's state is in state_dir).
     await runner.mkdir(path.dirname(spec.report));
 
@@ -436,7 +443,7 @@ async function startTasks(ctx: Context, requested: ResolvedSpec[], opts: NewOpti
       );
     }
     if (ready.dialog) {
-      const capture = await saveStartFailureScreen(ctx, spec.window, windowId);
+      const capture = await saveStartFailureScreen(ctx, spec.window, windowId, ready.screen);
       const seen = capture ? ` (screen: ${capture})` : '';
       if (spec.agent === 'codex') {
         const which = ' ("Update available": choose "Skip until next version")';
@@ -456,7 +463,7 @@ async function startTasks(ctx: Context, requested: ResolvedSpec[], opts: NewOpti
       );
     }
     if (!ready.ready) {
-      const capture = await saveStartFailureScreen(ctx, spec.window, windowId);
+      const capture = await saveStartFailureScreen(ctx, spec.window, windowId, ready.screen);
       const seen = capture ? `; last screen: ${capture}` : '';
       await setHeaderFields(runner, taskFile(config, spec.window), { prompt_delivery: 'needs-attention', prompt_error: `${spec.agent} did not become ready; original prompt remains in TASK.md${seen}` });
       throw new AgentctlError(
@@ -481,6 +488,10 @@ async function startTasks(ctx: Context, requested: ResolvedSpec[], opts: NewOpti
     };
     if (spec.switchedBy) result.switchedBy = spec.switchedBy;
     results.push(result);
+    } catch (error) {
+      if (current?.host && current.remoteCreated && !committed) await removeRemoteWorktrees(ctx, current.host, current.remoteCreated);
+      throw error;
+    }
   }
   if (!opts.noAgent && specs.some(s => !s.host)) ctx.info(`attach with: ${attachHint(config)}`);
   return results;

@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| REMOTESTART0279 | After a failed remote start a retry or a replacement with another agent and the same task id failed on "remote worktree already exists" or "task window already exists". | `tests/host-tasks.test.ts` (`^REMOTESTART0279:`) | 0.27.9 | fails on v0.27.8 (2 failing of 2) |
 | REMOTEENV0279 | A remote Codex task got CODEX_HOME (and other provider homes) of the Mac in its launch script, so the CLI on the host used a Mac directory. | `tests/host-tasks.test.ts` (`^REMOTEENV0279:`) | 0.27.9 | fails on v0.27.8 (1 failing of 1) |
 | UPDATE0278-REF | agentctl-update with a ref that was not pushed went on to backup and checkout and failed late with a git error instead of saying the ref is missing on origin. | `tests/update.test.ts` (`^UPDATE0278-REF:`) | 0.27.8 | fails on v0.27.7 (1 failing of 1) |
 | UPDATE0278-LINKS | A failing optional project-link check in the candidate doctor rolled the whole agentctl update back. | `tests/update.test.ts` (`^UPDATE0278-LINKS:`) | 0.27.8 | fails on v0.27.7 (1 failing of 1) |

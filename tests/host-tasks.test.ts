@@ -75,6 +75,7 @@ function world(agent = 'claude', extra = '') {
   tmux.newWindowScreen = TRUST;
   const commands: string[][] = [], sshCalls: string[][] = [], envs: Record<string, string>[] = [], keys: string[] = [], pastes: string[] = [];
   let branchCreated = false;
+  const worktrees = new Set<string>();
   let offline = false, buffer = '', pasted = false, baseMissing = false, reportWrites = 0;
   const remoteRecords = () => fs.existsSync(config.stateDir) ? fs.readdirSync(config.stateDir).flatMap(name => { const r = readTaskRecord(config, name); return r?.host ? [r] : []; }) : [];
   const result = (code = 0, stdout = '', stderr = ''): ExecResult => ({ code, stdout, stderr });
@@ -106,8 +107,11 @@ function world(agent = 'claude', extra = '') {
           const wt = at >= 0 ? rest[at + 2]! : rest[2] === '--detach' ? rest[3]! : rest[2]!;
           fs.mkdirSync(wt, { recursive: true });
           fs.copyFileSync(path.join(clone, '.agentctl.yaml'), path.join(wt, '.agentctl.yaml'));
+          worktrees.add(wt);
           return result();
         }
+        if (rest[0] === 'worktree' && rest[1] === 'remove') { fs.rmSync(rest.at(-1)!, { recursive: true, force: true }); worktrees.delete(rest.at(-1)!); return result(); }
+        if (rest[0] === 'worktree' && rest[1] === 'list') return result(0, [...worktrees].map(wt => `worktree ${wt}\n`).join('\n'));
         if (rest[0] === 'show-ref') return result(branchCreated ? 0 : 1);
         if (rest[0] === 'symbolic-ref') return rest.at(-1) === 'refs/remotes/origin/HEAD' ? result(0, 'origin/remote-default\n') : result(0, 'remote-feature\n');
         if (rest[0] === 'rev-parse') return baseMissing ? result(1) : result(0, SHA);
@@ -650,4 +654,37 @@ it('REMOTEENV0279: Mac provider homes are never forwarded to a host; hosts.<h>.e
   const warn = checks.find(c => c.name === 'host pc env');
   assert.equal(warn?.status, 'warn', JSON.stringify(checks.filter(c => c.name.startsWith('host'))));
   assert.match(warn!.detail, /CODEX_HOME=\/Users\/owner\/\.codex points at a Mac path/);
+});
+
+/*
+ * REMOTESTART0279 (agentctl-692): a remote start that failed (readiness timeout, or a host check before TASK.md) left its checkout and its
+ * window on the host. A retry or a replacement with another agent and the same task id then failed on "remote worktree … already exists"
+ * or "task window already exists". The failed start's window goes, its checkout is taken over or removed.
+ */
+const claudeSpec = (w: ReturnType<typeof world>) => resolveSpec(splitSpecs(`---\ntask: R-1\nhost: pc\nagent: claude\nmodel: opus\neffort: high\nrepos: [{path: app, base: origin/main, branch: remote-feature}]\n---\nRun a deterministic remote task.`)[0]!, { config: w.config });
+it('REMOTESTART0279: after a readiness failure on the host, the same task id starts again with another agent', async () => {
+  const w = world('codex', 'providers_config:\n  codex: {ready_timeout_s: 1}\n');
+  w.tmux.newWindowScreen = 'Loading codex...\n';
+  await assert.rejects(newTasks(w.ctx, [w.spec()], { waitTrust: false }), /did not show its input prompt/);
+  assert.equal(w.record().promptDelivery, 'needs-attention');
+  assert.match(fs.readFileSync(path.join(w.config.stateDir, 'r-1', 'start-failure-screen.txt'), 'utf8'), /Loading codex/);
+  w.tmux.newWindowScreen = TRUST;
+  await assert.rejects(newTasks(w.ctx, [claudeSpec(w)], { waitTrust: false }), /waits for folder trust/);
+  assert.equal(w.record().agent, 'claude');
+  assert.equal(w.tmux.windows.length, 1, 'the failed start window is closed before the new one opens');
+  assert.equal((await peekTask(w.ctx, 'R-1')).task, 'R-1');
+});
+it('REMOTESTART0279: a remote start that fails before TASK.md removes the checkout it created', async () => {
+  const w = world('codex');
+  const exec = w.runner.exec.bind(w.runner);
+  let broken = true;
+  w.runner.exec = (cmd, args, opts) => broken && cmd === 'ssh' && /codex'? --version/.test(args.at(-1) ?? '') ? Promise.resolve({ code: 127, stdout: '', stderr: 'codex: not found' }) : exec(cmd, args, opts);
+  await assert.rejects(newTasks(w.ctx, [w.spec()], { waitTrust: false }), /codex/);
+  const worktree = path.join(w.work, 'app-r-1');
+  assert.ok(w.commands.some(c => c[0] === 'git' && c.includes('worktree') && c.includes('remove')), JSON.stringify(w.commands.filter(c => c[0] === 'git')));
+  assert.equal(fs.existsSync(path.join(worktree, '.agentctl.yaml')) && !w.commands.some(c => c.includes('remove')), false);
+  broken = false;
+  w.tmux.newWindowScreen = TRUST;
+  await assert.rejects(newTasks(w.ctx, [claudeSpec(w)], { waitTrust: false }), /waits for folder trust/);
+  assert.equal(w.record().agent, 'claude');
 });

@@ -123,6 +123,8 @@ export interface ResolvedSpec {
   remoteReport?: string;
   remoteDir?: string;
   remoteCwd?: string;
+  /** REMOTESTART0279: worktrees (and branches) this start created on the host: removed again when the start fails before TASK.md. */
+  remoteCreated?: { path: string; worktree: string; branch?: string }[];
   /** The order as written in the spec; agent/model/effort above are the effective values. */
   requested: Order;
   /** Why the effective order differs from the requested one. */

@@ -2452,6 +2452,18 @@
       "REMOTEENV0279: Mac provider homes are never forwarded to a host; hosts.<h>.env homes are; doctor warns on a Mac path in a host env"
     ]
   },
+  "REMOTESTART0279": {
+    "rev": "v0.27.8",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "REMOTESTART0279: after a readiness failure on the host, the same task id starts again with another agent",
+      "REMOTESTART0279: a remote start that fails before TASK.md removes the checkout it created",
+      "REMOTESTART0279: after a readiness failure on the host, the same task id starts again with another agent",
+      "REMOTESTART0279: a remote start that fails before TASK.md removes the checkout it created"
+    ]
+  },
   "REVIEW0256-DOWNGRADE": {
     "rev": "v0.27.1",
     "outcome": "FAILS",
