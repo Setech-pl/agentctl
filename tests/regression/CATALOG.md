@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| PLANWAIT0279 | VS65 tasks waiting on an exhausted provider plan showed only limited/queued: status and board said neither why nor until when, nor that they would continue after the reset. | `tests/field0230-providers.test.ts` (`^PLANWAIT0279:`) | 0.27.9 | cannot run on v0.27.8: the code under test did not exist there (import error) |
 | WALLNOISE0279 | WALL got dozens of "Watch wznowił pętlę etapów" and "Automatyczne GC — plan" notes a day for the same stalled stage or a plan whose only change was a few bytes. | `tests/watchstall0278.test.ts` (`^WALLNOISE0279:`)<br>`tests/autogc0266.test.ts` (`^WALLNOISE0279:`) | 0.27.9 | fails on v0.27.8 (2 failing of 2) |
 | GCINSTANCE0279 | GC removed what a running instance used: the dev instance lost node_modules/yaml and could not start; nothing protected the install, cwd or devtest worktree of an instance. | `tests/field0279-gc.test.ts` (`^GCINSTANCE0279:`) | 0.27.9 | cannot run on v0.27.8: the code under test did not exist there (import error) |
 | WATCHCWD0279 | Queued PC starts and a cohort queue failed on "current directory no longer exists (removed by gc?)": watch kept working in the directory it was launched from after gc removed it. | `tests/watch-snapshot.test.ts` (`^WATCHCWD0279:`) | 0.27.9 | cannot run on v0.27.8: the code under test did not exist there (import error) |

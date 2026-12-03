@@ -1757,6 +1757,16 @@
       "PERF0279: the perf holder is shown with its state, said once after holder_wait_max, freed by its report; exclusive: false shares the host"
     ]
   },
+  "PLANWAIT0279": {
+    "rev": "v0.27.8",
+    "outcome": "IMPORT-ERROR",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "PLANWAIT0279: tasks waiting on an exhausted plan show the reason, the reset time and the waiting tasks in status and board; after the reset watch continues them by itself",
+      "PLANWAIT0279: tasks waiting on an exhausted plan show the reason, the reset time and the waiting tasks in status and board; after the reset watch continues them by itself"
+    ]
+  },
   "POLL0276-WARN": {
     "rev": "v0.27.5",
     "outcome": "FAILS",

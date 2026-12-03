@@ -182,7 +182,7 @@ Typy/domysły sprawdzono z [config.ts](../../src/core/config.ts), [spec.ts](../.
 | `overload.give_up_after` | — | Maksymalny czas epizodu także gdy retry niebezpieczne. |
 | `overload.reset_after_s` | — | Ciągła praca do wyzerowania epizodu. |
 | `limited` | see below · global | Kontynuacja na tym samym dostawcy po odzyskaniu planu. |
-| `limited.auto_resume` | `true` · global | Bezpieczna kontynuacja po znanym resecie lub świeżym odczycie. |
+| `limited.auto_resume` | `true` · global | Bezpieczna kontynuacja po znanym resecie lub świeżym odczycie. | Od 0.27.9 `status` (CLI i MCP) oraz tablica pokazują jedną linię na wyczerpany plan dostawcy: powód, czas resetu, czekające zadania (okna limited i kolejka) i co stanie się po resecie.
 | `limited.resume_above_percent` | `5` · global | Wymagany pozostały procent, ściśle powyżej progu. |
 | `limited.message` | `kontynuuj` · global | Tekst kontynuacji. |
 | `agents.<agent>.accepts_busy_prompt` | `true` · global | Czy można dostarczać podczas pracy; Kimi domyślnie false. |

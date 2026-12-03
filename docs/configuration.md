@@ -597,7 +597,7 @@ PL: `ui.instance_name` nadpisuje automatyczną etykietę `agentctl` / `agentctl-
 | `review.prompt_template` | built-in | global, project, spec | Template path. Placeholders: `{task}`, `{report}`, `{delta}`. |
 | `review.rerun` | `false` | global, project, spec | A new author report schedules `TASK-REV2`, then `REV3`, etc.; the previous scheduled review SHA becomes the next delta base. |
 | `limited` | see below | global | Recovery of windows stopped at a provider usage limit; never changes provider or model. |
-| `limited.auto_resume` | `true` | global | Send `limited.message` after confirmed recovery at an idle, empty composer. |
+| `limited.auto_resume` | `true` | global | Send `limited.message` after confirmed recovery at an idle, empty composer. | Since 0.27.9 `status` (CLI and MCP) and the board show one line per exhausted provider plan: the reason, the reset time, the waiting tasks (limited windows and queued tasks) and what happens after the reset.
 | `limited.resume_above_percent` | `5` | global | Remaining percentage must be strictly above this threshold (0–<100), from a fresh reading since the episode; a known elapsed reset also permits recovery. Unknown/stale readings do not imply recovery. |
 | `limited.message` | `kontynuuj` | global | Recovery message. Uses overload retry delay, maximum attempts, give-up interval and sustained recovery duration. |
 | `agents.<agent>.accepts_busy_prompt` | `true` | global | Claude/Codex accept follow-ups while working. Set `false` for an adapter that needs idle; messages remain in a durable FIFO, visible in status/peek. |

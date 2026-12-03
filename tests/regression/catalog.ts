@@ -28,6 +28,7 @@ export interface BugEntry {
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'PLANWAIT0279', fixedIn: '0.27.9', symptom: 'VS65 tasks waiting on an exhausted provider plan showed only limited/queued: status and board said neither why nor until when, nor that they would continue after the reset.', scenarios: [s('field0230-providers.test.ts', '^PLANWAIT0279:')] },
   { id: 'WALLNOISE0279', fixedIn: '0.27.9', symptom: 'WALL got dozens of "Watch wznowił pętlę etapów" and "Automatyczne GC — plan" notes a day for the same stalled stage or a plan whose only change was a few bytes.', scenarios: [s('watchstall0278.test.ts', '^WALLNOISE0279:'), s('autogc0266.test.ts', '^WALLNOISE0279:')] },
   { id: 'GCINSTANCE0279', fixedIn: '0.27.9', symptom: 'GC removed what a running instance used: the dev instance lost node_modules/yaml and could not start; nothing protected the install, cwd or devtest worktree of an instance.', scenarios: [s('field0279-gc.test.ts', '^GCINSTANCE0279:')] },
   { id: 'WATCHCWD0279', fixedIn: '0.27.9', symptom: 'Queued PC starts and a cohort queue failed on "current directory no longer exists (removed by gc?)": watch kept working in the directory it was launched from after gc removed it.', scenarios: [s('watch-snapshot.test.ts', '^WATCHCWD0279:')] },
