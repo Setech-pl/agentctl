@@ -288,6 +288,16 @@
       "D6: away also supports preview and token-only confirmation without a preview side effect"
     ]
   },
+  "DIALOG0278-BENIGN": {
+    "rev": "v0.27.7",
+    "outcome": "IMPORT-ERROR",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "tests/dialog0278.test.ts",
+      "tests/dialog0278.test.ts"
+    ]
+  },
   "DISK0248-CLOSE": {
     "rev": "v0.23.3",
     "outcome": "FAILS",
@@ -326,6 +336,16 @@
     "failing": [
       "DISK0248-VOLUME: unmounted worktree stays blocked once, then unblock checks that volume and resumes",
       "DISK0248-VOLUME: unmounted worktree stays blocked once, then unblock checks that volume and resumes"
+    ]
+  },
+  "DOCTOR0278-COLLAPSE": {
+    "rev": "v0.27.7",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "DOCTOR0278-COLLAPSE: tasks without a report fold into one count line; verbose lists each",
+      "DOCTOR0278-COLLAPSE: tasks without a report fold into one count line; verbose lists each"
     ]
   },
   "EFFORT0277-PIN": {
@@ -1034,6 +1054,16 @@
     "failing": [
       "tests/host-boundaries.test.ts",
       "tests/host-boundaries.test.ts"
+    ]
+  },
+  "HOSTCLI0278-VERSION": {
+    "rev": "v0.27.7",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "HOSTCLI0278-VERSION: the CLI version probe never reports a tag line as the version",
+      "HOSTCLI0278-VERSION: the CLI version probe never reports a tag line as the version"
     ]
   },
   "HOTFIX0263-DISK": {
@@ -2392,6 +2422,26 @@
       "REVIEW0256-EVENTS: scoped events reuse headers and respect recorded chat ownership"
     ]
   },
+  "REMOTE0278-LOST": {
+    "rev": "v0.27.7",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "REMOTE0278-LOST: a remote window that vanished at a startup dialog is dead, not needs-input",
+      "REMOTE0278-LOST: a remote window that vanished at a startup dialog is dead, not needs-input"
+    ]
+  },
+  "REMOTE0278-RESUME": {
+    "rev": "v0.27.7",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "REMOTE0278-RESUME: remote resume planning checks the worktrees with one SSH command per host",
+      "REMOTE0278-RESUME: remote resume planning checks the worktrees with one SSH command per host"
+    ]
+  },
   "REVIEW0256-DOWNGRADE": {
     "rev": "v0.27.1",
     "outcome": "FAILS",
@@ -2553,6 +2603,28 @@
       "STATUS0275-FSYNC: a working window keeps the same idle-observation.json file across collections",
       "STATUS0275-FSYNC: an unchanged idle observation is not rewritten on every collection",
       "STATUS0275-FSYNC: a working window keeps the same idle-observation.json file across collections"
+    ]
+  },
+  "UPDATE0278-LINKS": {
+    "rev": "v0.27.7",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "UPDATE0278-LINKS: a failing optional project-link check warns and does not roll the update back",
+      "agentctl-update: a real run against mocked git, npm and tmux",
+      "UPDATE0278-LINKS: a failing optional project-link check warns and does not roll the update back"
+    ]
+  },
+  "UPDATE0278-REF": {
+    "rev": "v0.27.7",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "UPDATE0278-REF: a ref missing on origin after fetch fails early with \"push it first\", before any checkout or npm step",
+      "agentctl-update: a real run against mocked git, npm and tmux",
+      "UPDATE0278-REF: a ref missing on origin after fetch fails early with \"push it first\", before any checkout or npm step"
     ]
   },
   "UPGRADE0272": {
@@ -2801,6 +2873,16 @@
       "WATCHSTALL0278: a held consultation is not a stalled stage; one notice per stall incident",
       "WATCHSTALL0278: a consultation that cannot post finishes the stage, is said once and does not restart the loop",
       "WATCHSTALL0278: a stall that outlives the supervisor restart tells the owner once; a new incident after recovery tells again"
+    ]
+  },
+  "WORKTREE0278-ERROR": {
+    "rev": "v0.27.7",
+    "outcome": "IMPORT-ERROR",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "tests/worktree0278-error.test.ts",
+      "tests/worktree0278-error.test.ts"
     ]
   },
   "X1": {
