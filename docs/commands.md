@@ -356,6 +356,7 @@ agentctl queue task-42.md                # summary, y/N, then the tasks wait for
 agentctl queue --clip -y               # spec from the clipboard, no question
 agentctl queue --agent codex task-42.md  # run them on Codex (through the equivalents table)
 agentctl queue --cohort sprint-1 task-42.md   # the tasks of the file join the cohort
+agentctl queue audit-7.md                # read_only: true spec: detached worktree (repo without branch:), no setup, commits refused (docs/examples/spec.md)
 ```
 
 ## agentctl queue list

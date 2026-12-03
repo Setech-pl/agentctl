@@ -129,7 +129,7 @@ Types/defaults below are cross-checked with [config.ts](../../src/core/config.ts
 | `review.prompt_template` | built-in · global, project, spec | Template path. Placeholders: `{task}`, `{report}`, `{delta}`. |
 | `review.rerun` | `false` · global, project, spec | A new author report schedules `TASK-REV2`, then `REV3`, etc.; the previous scheduled review SHA becomes the next delta base. |
 | `review.prefer` | provider IDs · `providers` order | First active installed mappable provider other than the author. Inactive IDs are skipped. |
-| `read_only` | — | Task spec boolean: detached worktrees only; skip setup and links, install a task-scoped commit-refusing Git hook, retain a HEAD baseline for CONSULT report findings. This is a cooperative guard, not an OS sandbox. |
+| `read_only` | — | Task spec boolean: detached worktrees only; skip setup and links, install a task-scoped commit-refusing Git hook, retain a HEAD baseline for CONSULT report findings. This is a cooperative guard, not an OS sandbox. Example (a repo entry without `branch:`): [docs/examples/spec.md](../examples/spec.md#read-only-task-in-a-detached-worktree), `agentctl spec example`. |
 | `report.clean_worktree_cache` | boolean · true · g | Remove eligible per-worktree .cache after a current sentinel report settles and its turn ends; shared checkouts, escaping symlinks and reports inside cache are protected. Does not remove node_modules. |
 
 ## Providers and limits

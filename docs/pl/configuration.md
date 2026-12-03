@@ -129,7 +129,7 @@ Typy/domysły sprawdzono z [config.ts](../../src/core/config.ts), [spec.ts](../.
 | `review.prompt_template` | built-in · global, project, spec | Alias template. |
 | `review.rerun` | `false` · global, project, spec | Nowy przegląd delty kolejnej próby. |
 | `review.prefer` | provider IDs · `providers` order | Kolejność innego aktywnego dostępnego mapowalnego dostawcy. |
-| `read_only` | — | Detached bez setup/linków, commit guard i baza HEAD; ochrona umowna, nie sandbox. |
+| `read_only` | — | Detached bez setup/linków, commit guard i baza HEAD; ochrona umowna, nie sandbox. Przykład (wpis repo bez `branch:`): [docs/examples/spec.md](../examples/spec.md#read-only-task-in-a-detached-worktree), `agentctl spec example`. |
 | `report.clean_worktree_cache` | boolean · true · g | Usuń dozwolone .cache worktree po stabilizacji bieżącego raportu z markerem i końcu tury; wspólny checkout, symlinki poza worktree i raport wewnątrz cache są chronione. Nie usuwa node_modules. |
 
 ## Dostawcy i limity
@@ -183,7 +183,7 @@ Typy/domysły sprawdzono z [config.ts](../../src/core/config.ts), [spec.ts](../.
 | `overload.give_up_after` | — | Maksymalny czas epizodu także gdy retry niebezpieczne. |
 | `overload.reset_after_s` | — | Ciągła praca do wyzerowania epizodu. |
 | `limited` | see below · global | Kontynuacja na tym samym dostawcy po odzyskaniu planu. |
-| `limited.auto_resume` | `true` · global | Bezpieczna kontynuacja po znanym resecie lub świeżym odczycie. | Od 0.27.9 `status` (CLI i MCP) oraz tablica pokazują jedną linię na wyczerpany plan dostawcy: powód, czas resetu, czekające zadania (okna limited i kolejka) i co stanie się po resecie.
+| `limited.auto_resume` | `true` · global | Bezpieczna kontynuacja po znanym resecie lub świeżym odczycie. Od 0.27.9 `status` (CLI i MCP) oraz tablica pokazują jedną linię na wyczerpany plan dostawcy: powód, czas resetu, czekające zadania (okna limited i kolejka) i co stanie się po resecie. |
 | `limited.resume_above_percent` | `5` · global | Wymagany pozostały procent, ściśle powyżej progu. |
 | `limited.message` | `kontynuuj` · global | Tekst kontynuacji. |
 | `agents.<agent>.accepts_busy_prompt` | `true` · global | Czy można dostarczać podczas pracy; Kimi domyślnie false. |

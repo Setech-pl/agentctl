@@ -5,9 +5,9 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { main } from '../src/cli.ts';
 import type { CliDeps } from '../src/cli.ts';
-import { EXAMPLE_SPEC } from '../src/core/example.ts';
+import { EXAMPLE_SPEC, READ_ONLY_EXAMPLE } from '../src/core/example.ts';
 import { RecordingRunner } from '../src/core/runner.ts';
-import { splitSpecs } from '../src/core/spec.ts';
+import { resolveSpec, splitSpecs } from '../src/core/spec.ts';
 import { REPO_ROOT, makeConfig, useScratch } from './helpers.ts';
 
 const scratch = useScratch();
@@ -140,6 +140,24 @@ describe('spec example', () => {
     assert.equal(splitSpecs(EXAMPLE_SPEC)[0]?.header.task, 'TASK-42');
     const readme = fs.readFileSync(path.join(REPO_ROOT, 'docs/examples/spec.md'), 'utf8');
     assert.ok(readme.includes(EXAMPLE_SPEC), 'docs/examples/spec.md must contain the example spec verbatim (see src/example.ts)');
+  });
+
+  it('READONLY0279: the read-only examples (spec example comment and docs/examples/spec.md) resolve to a detached read-only task', () => {
+    const config = makeConfig(path.join(scratch.dir, 'readonly-example'));
+    // The commented block of the spec example, uncommented in place of the branch repo and the links.
+    const header = EXAMPLE_SPEC.split('---')[1]!;
+    const block = header.split('\n').filter(l => /^# (read_only|repos|  - path|    worktree|    base)/.test(l)).map(l => l.slice(2)).join('\n');
+    assert.match(block, /^read_only: true\nrepos:\n  - path: ~\/src\/sample-app\n    worktree: \S+\n    base: main$/);
+    const fromExample = resolveSpec(splitSpecs(`---\ntask: RO-1\nagent: claude\n${block}\n---\nAudit.`)[0]!, { config, loadProject: () => undefined });
+    assert.equal(fromExample.readOnly, true);
+    assert.deepEqual(fromExample.links, []);
+    assert.ok(fromExample.repos.every(r => !r.branch), 'detached: no branch');
+    const doc = fs.readFileSync(path.join(REPO_ROOT, 'docs/examples/spec.md'), 'utf8');
+    assert.ok(doc.includes(READ_ONLY_EXAMPLE), 'docs/examples/spec.md has the read-only example verbatim (npm run docs)');
+    const audit = READ_ONLY_EXAMPLE;
+    const resolved = resolveSpec(splitSpecs(audit!)[0]!, { config, loadProject: () => undefined });
+    assert.equal(resolved.readOnly, true);
+    assert.throws(() => resolveSpec(splitSpecs(audit!.replace('    base: main', '    base: main\n    branch: audit-7'))[0]!, { config, loadProject: () => undefined }), /read_only requires detached worktrees/);
   });
 
   it('the example on codex: new --dry-run --agent codex translates claude-opus-5-5/high to gpt-6.1-sol/high', () => {

@@ -26,5 +26,5 @@ fs.writeFileSync(path.join(root, 'docs/examples/outputs-v1.schema.json'), `${JSO
 
 await import('./docs-reference.ts');
 
-const { EXAMPLE_SPEC } = await import('../src/core/example.ts');
-fs.writeFileSync(path.join(root, 'docs/examples/spec.md'), '# Canonical CLI spec example\n\n' + String.fromCharCode(96).repeat(3) + 'yaml\n' + EXAMPLE_SPEC + String.fromCharCode(96).repeat(3) + '\n');
+const { EXAMPLE_SPEC, READ_ONLY_EXAMPLE, READ_ONLY_EXAMPLE_DOC } = await import('../src/core/example.ts');
+fs.writeFileSync(path.join(root, 'docs/examples/spec.md'), '# Canonical CLI spec example\n\n' + String.fromCharCode(96).repeat(3) + 'yaml\n' + EXAMPLE_SPEC + String.fromCharCode(96).repeat(3) + '\n\n' + READ_ONLY_EXAMPLE_DOC + '\n' + String.fromCharCode(96).repeat(3) + 'yaml\n' + READ_ONLY_EXAMPLE + String.fromCharCode(96).repeat(3) + '\n');

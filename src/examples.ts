@@ -28,6 +28,7 @@ export const COMMAND_EXAMPLES: Record<string, string[]> = {
     'agentctl queue --clip -y               # spec from the clipboard, no question',
     'agentctl queue --agent codex task-42.md  # run them on Codex (through the equivalents table)',
     'agentctl queue --cohort sprint-1 task-42.md   # the tasks of the file join the cohort',
+    'agentctl queue audit-7.md                # read_only: true spec: detached worktree (repo without branch:), no setup, commits refused (docs/examples/spec.md)',
   ],
   'queue show': ['agentctl queue show TASK-42'],
   'queue list': ['agentctl queue list', 'agentctl queue list --json', 'agentctl queue list --cohort sprint-1'],
