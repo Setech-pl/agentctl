@@ -17,7 +17,7 @@ hosts:
     # env: {PATH: /home/owner/.local/bin:/usr/local/bin:/usr/bin:/bin}
 ```
 
-Wpisz tylko dostawców zainstalowanych i zalogowanych na hoście. `env.PATH` udostępnia CLI spoza PATH nieinteraktywnej powłoki SSH. Opcjonalne `identity_file` wskazuje **lokalny** plik klucza. Nie zapisuj tu danych logowania; logowanie dostawcy zostaje na hoście. Dla Windows/WSL podaj adres i przekierowany port SSH WSL, np. `ssh: owner@192.168.2.64`, `port: 2222`.
+Wpisz tylko dostawców zainstalowanych i zalogowanych na hoście. `env.PATH` udostępnia CLI spoza PATH nieinteraktywnej powłoki SSH. Opcjonalne `identity_file` wskazuje **lokalny** plik klucza. Nie zapisuj tu danych logowania; logowanie dostawcy zostaje na hoście. Dla Windows/WSL podaj adres i przekierowany port SSH WSL, np. `ssh: owner@192.168.2.64`, `port: 2222`. Katalogi domowe dostawców z Maca (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `KIMI_CODE_HOME`, z `env:`, `agents.<p>.env`, `usage.*_dir` lub speca) nigdy nie trafiają na host: zadanie zdalne używa `hosts.<h>.env`, `.agentctl.yaml` projektu na hoście albo domyślnej wartości CLI; `doctor` ostrzega, gdy env hosta wskazuje ścieżkę Maca (`/Users/…`).
 
 Pierwszy klucz zaakceptuj raz we własnym terminalu — `agentctl doctor` wypisuje dokładną komendę — potem sprawdź `agentctl hosts --refresh`. Stałe opcje `BatchMode=yes` i `StrictHostKeyChecking=yes` wykluczają pytania SSH i automatyczne akceptowanie kluczy. Połączenia na hosta są multipleksowane. Każde wywołanie przekazuje skonfigurowaną nazwę hosta; agentctl nie pamięta starego IP.
 

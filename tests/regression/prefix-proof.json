@@ -2442,6 +2442,16 @@
       "REMOTE0278-RESUME: remote resume planning checks the worktrees with one SSH command per host"
     ]
   },
+  "REMOTEENV0279": {
+    "rev": "v0.27.8",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "REMOTEENV0279: Mac provider homes are never forwarded to a host; hosts.<h>.env homes are; doctor warns on a Mac path in a host env",
+      "REMOTEENV0279: Mac provider homes are never forwarded to a host; hosts.<h>.env homes are; doctor warns on a Mac path in a host env"
+    ]
+  },
   "REVIEW0256-DOWNGRADE": {
     "rev": "v0.27.1",
     "outcome": "FAILS",

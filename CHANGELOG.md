@@ -4,6 +4,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- REMOTEENV0279 (agentctl-692): provider homes of the Mac (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `KIMI_CODE_HOME`) are no longer forwarded to remote hosts; the host uses `hosts.<h>.env` or the CLI default, and `doctor` warns about a host env pointing at a Mac path. / Katalogi domowe dostawców z Maca nie są już przekazywane na hosty zdalne; host używa `hosts.<h>.env` lub domyślnej wartości CLI, a `doctor` ostrzega o env hosta ze ścieżką Maca.
 
 - Live release checks follow the 0.27.4 config-rejection wording and replay deferred report acknowledgements through watch before asserting them. / Testy live wydania sprawdzają nowy komunikat o odrzuconej konfiguracji i przed asercją odtwarzają przez watch odroczone potwierdzenia raportów.
 

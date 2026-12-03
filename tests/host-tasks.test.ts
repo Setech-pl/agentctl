@@ -625,3 +625,29 @@ it('REMOTE0278-RESUME: remote resume planning checks the worktrees with one SSH 
   const checks = w.commands.slice(before).filter(c => c[0] === 'test' || (c[0] === 'sh' && c.includes('agentctl-resume')));
   assert.deepEqual(checks.map(c => c[0]), ['sh'], JSON.stringify(checks));
 });
+
+/*
+ * REMOTEENV0279 (agentctl-692): a remote Codex task got CODEX_HOME of the Mac (usage.codex_dir, agents.codex.env, env:) in its launch
+ * script, so codex on the host looked for its sessions and config in a Mac directory. The host keeps hosts.<h>.env or the CLI default.
+ */
+it('REMOTEENV0279: Mac provider homes are never forwarded to a host; hosts.<h>.env homes are; doctor warns on a Mac path in a host env', async () => {
+  const mac = '/Users/owner';
+  const w = world('codex', `env: {CLAUDE_CONFIG_DIR: ${mac}/.claude}\nagents:\n  codex:\n    env: {CODEX_HOME: ${mac}/.codex, CODEX_MARKER: kept}\n`);
+  await startAtTrust(w);
+  const script = fs.readFileSync(path.join(w.record().remoteDir!, 'start.sh'), 'utf8');
+  assert.doesNotMatch(script, /CODEX_HOME|CLAUDE_CONFIG_DIR/, script);
+  assert.match(script, /CODEX_MARKER=/);
+  assert.equal(w.record().env.CODEX_HOME, undefined);
+  assert.equal(w.record().env.CLAUDE_CONFIG_DIR, undefined);
+  const own = world('codex', '');
+  own.config.hosts.pc!.env = { ...own.config.hosts.pc!.env, CODEX_HOME: '~/.codex-pc' };
+  await startAtTrust(own);
+  const ownScript = fs.readFileSync(path.join(own.record().remoteDir!, 'start.sh'), 'utf8');
+  assert.match(ownScript, new RegExp(`CODEX_HOME='?${own.remoteHome}/\\.codex-pc`), ownScript);
+  own.config.hosts.pc!.env = { CODEX_HOME: `${mac}/.codex` };
+  const { runDoctor } = await import('../src/core/doctor.ts');
+  const checks = await runDoctor(own.runner, () => own.config, null, undefined, undefined, mac, { AGENTCTL_HOME: path.dirname(own.config.path) }, { cachedOnly: true });
+  const warn = checks.find(c => c.name === 'host pc env');
+  assert.equal(warn?.status, 'warn', JSON.stringify(checks.filter(c => c.name.startsWith('host'))));
+  assert.match(warn!.detail, /CODEX_HOME=\/Users\/owner\/\.codex points at a Mac path/);
+});

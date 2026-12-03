@@ -17,7 +17,7 @@ hosts:
     # env: {PATH: /home/owner/.local/bin:/usr/local/bin:/usr/bin:/bin}
 ```
 
-List only installed/logged-in providers. `env.PATH` can expose CLIs installed outside the noninteractive SSH shell's PATH. `identity_file` is an optional **local** key path. Never put credentials in this config; provider login stays on the host. For Windows/WSL use the SSH endpoint and forwarded port of WSL, e.g. `ssh: owner@192.168.2.64`, `port: 2222`.
+List only installed/logged-in providers. `env.PATH` can expose CLIs installed outside the noninteractive SSH shell's PATH. `identity_file` is an optional **local** key path. Never put credentials in this config; provider login stays on the host. For Windows/WSL use the SSH endpoint and forwarded port of WSL, e.g. `ssh: owner@192.168.2.64`, `port: 2222`. Provider homes of the Mac (`CODEX_HOME`, `CLAUDE_CONFIG_DIR`, `KIMI_CODE_HOME`, from `env:`, `agents.<p>.env`, `usage.*_dir` or a spec) are never forwarded to a host: a host task uses `hosts.<h>.env`, the host project `.agentctl.yaml`, or the CLI default; `doctor` warns when a host env value points at a Mac path (`/Users/…`).
 
 Accept a first-time SSH key once in your own terminal (`agentctl doctor` prints the command), then check `agentctl hosts --refresh`. Agentctl fixes `BatchMode=yes` and `StrictHostKeyChecking=yes`; unknown, changed and unauthenticated hosts never prompt or auto-accept. Each host reuses one multiplexed SSH channel. The configured hostname is passed on every call, without an IP cache.
 

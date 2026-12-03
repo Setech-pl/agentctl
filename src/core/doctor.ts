@@ -33,6 +33,7 @@ import { findTerminalNotifier, notifierMemoryPath, readNotifierMemory } from './
 import { Tmux } from './tmux.ts';
 import { firstConnectCommand, readHostsCache } from './hosts.ts';
 import { probeHosts } from './host-health.ts';
+import { isMacPath } from './safety.ts';
 import { errorMessage, safeCwd } from './util.ts';
 
 export interface Check {
@@ -223,6 +224,11 @@ export async function runDoctor(
         else if (host.state === 'auth-failed') add(`host ${host.name}`, 'warn', `authentication failed: ${host.detail ?? ''}. Check identity_file/ssh-agent for ${config.hosts[host.name]!.ssh}`);
         else add(`host ${host.name}`, 'warn', `unreachable: ${host.detail ?? 'no answer'}${age}`);
       }
+    }
+    // REMOTEENV0279: a host env value that names a Mac directory (a copied CODEX_HOME, CLAUDE_CONFIG_DIR...) cannot exist on the host.
+    for (const name of names) {
+      const mac = Object.entries(config.hosts[name]!.env ?? {}).filter(([, value]) => isMacPath(value, home));
+      if (mac.length) add(`host ${name} env`, 'warn', `${mac.map(([key, value]) => `${key}=${value}`).join(', ')} points at a Mac path; remove it from hosts.${name}.env or use a path on the host (~/...)`);
     }
   }
 

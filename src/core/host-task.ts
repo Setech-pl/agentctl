@@ -14,6 +14,7 @@ import { parseTomlNotify, tomlArray } from './providers/codex-events.ts';
 import type { TaskRecord } from './taskstore.ts';
 import { AgentctlError, fillPlaceholders } from './util.ts';
 import { inferredWorktreeMount } from './worktree-volume.ts';
+import { PROVIDER_HOME_ENV, withoutProviderHomes } from './safety.ts';
 
 /** Resolve remote HOME on the host; never expand it with the dispatcher's home directory. */
 export function remotePath(value: string, home: string, root = home): string {
@@ -31,7 +32,8 @@ export async function prepareRemoteTask(ctx: Context, spec: ResolvedSpec, reuse 
   const home = homeResult.stdout.trim();
   if (!path.posix.isAbsolute(home)) throw new AgentctlError(`host ${spec.host}: could not resolve remote HOME`);
   if (spec.agent === 'kimi' && !runner.dryRun) {
-    const kimiHome = remotePath(spec.env.KIMI_CODE_HOME ?? host.env?.KIMI_CODE_HOME ?? ctx.config.agents.kimi.env?.KIMI_CODE_HOME ?? '~/.kimi-code', home);
+    // REMOTEENV0279: the host's Kimi home is hosts.<h>.env or the CLI default, never a Mac setting.
+    const kimiHome = remotePath(host.env?.KIMI_CODE_HOME ?? '~/.kimi-code', home);
     const file = path.posix.join(kimiHome, 'config.toml');
     const source = await runner.checked('sh', ['-c', 'if [ -f "$1" ]; then cat "$1"; fi', 'agentctl-kimi', file], { readOnly: true });
     const config = parseKimiConfigText(source.stdout, file), problem = kimiConfigProblem(config);
@@ -112,7 +114,12 @@ export async function prepareRemoteTask(ctx: Context, spec: ResolvedSpec, reuse 
   await runner.mkdir(dir);
   await runner.mkdir(path.posix.dirname(report));
   const remoteCwd = spec.perf ? await stagePerfArtifacts(ctx, { ...spec, remoteDir: dir }) : undefined;
-  return { ...spec, repos, ...(remoteCwd ? { remoteCwd } : {}), env: Object.fromEntries(Object.entries({ ...host.env, ...projectEnv, ...spec.env }).map(([k, v]) => [k, v === '~' || v.startsWith('~/') ? remotePath(v, home) : v])), links: links.map(l => ({ from: l.from, to: remotePath(l.to, home, repos[0]!.worktree) })), remoteReport: report, remoteDir: dir };
+  // REMOTEENV0279: provider homes come from hosts.<h>.env or the host's project config; one set on the Mac (env:, spec) is dropped.
+  const hostHomes = Object.fromEntries(PROVIDER_HOME_ENV.flatMap(key => (projectEnv[key] ?? host.env?.[key]) !== undefined ? [[key, projectEnv[key] ?? host.env![key]!]] : []));
+  const dropped = PROVIDER_HOME_ENV.filter(key => spec.env[key] !== undefined && spec.env[key] !== hostHomes[key] && !(key === 'KIMI_CODE_HOME' && spec.agent === 'kimi'));
+  if (dropped.length) ctx.info(`${spec.task}: ${dropped.join(', ')} of the Mac not forwarded to host ${spec.host}; set hosts.${spec.host}.env to choose a home there`);
+  const specEnv = { ...withoutProviderHomes(spec.env), ...(spec.agent === 'kimi' && spec.env.KIMI_CODE_HOME ? { KIMI_CODE_HOME: spec.env.KIMI_CODE_HOME } : {}) };
+  return { ...spec, repos, ...(remoteCwd ? { remoteCwd } : {}), env: Object.fromEntries(Object.entries({ ...host.env, ...projectEnv, ...specEnv, ...hostHomes, ...(specEnv.KIMI_CODE_HOME ? { KIMI_CODE_HOME: specEnv.KIMI_CODE_HOME } : {}) }).map(([k, v]) => [k, v === '~' || v.startsWith('~/') ? remotePath(v, home) : v])), links: links.map(l => ({ from: l.from, to: remotePath(l.to, home, repos[0]!.worktree) })), remoteReport: report, remoteDir: dir };
 }
 
 /** Task-owned settings merge with the owner's settings; repeated installs overwrite only our own files. */
