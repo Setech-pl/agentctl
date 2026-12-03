@@ -28,6 +28,7 @@ export interface BugEntry {
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'VANISHED0279', fixedIn: '0.27.9', symptom: 'Windows that vanished after a denied command or a session end (SessionEnd other) stayed needs-attention without the reason; the event did not say the Mac load at the moment of loss (03.12: load 50–127).', scenarios: [s('tmux-loss.test.ts', '^VANISHED0279:')] },
   { id: 'PLANWAIT0279', fixedIn: '0.27.9', symptom: 'VS65 tasks waiting on an exhausted provider plan showed only limited/queued: status and board said neither why nor until when, nor that they would continue after the reset.', scenarios: [s('field0230-providers.test.ts', '^PLANWAIT0279:')] },
   { id: 'WALLNOISE0279', fixedIn: '0.27.9', symptom: 'WALL got dozens of "Watch wznowił pętlę etapów" and "Automatyczne GC — plan" notes a day for the same stalled stage or a plan whose only change was a few bytes.', scenarios: [s('watchstall0278.test.ts', '^WALLNOISE0279:'), s('autogc0266.test.ts', '^WALLNOISE0279:')] },
   { id: 'GCINSTANCE0279', fixedIn: '0.27.9', symptom: 'GC removed what a running instance used: the dev instance lost node_modules/yaml and could not start; nothing protected the install, cwd or devtest worktree of an instance.', scenarios: [s('field0279-gc.test.ts', '^GCINSTANCE0279:')] },

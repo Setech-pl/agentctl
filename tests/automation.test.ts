@@ -584,7 +584,7 @@ describe('status --clip', () => {
       '|---|---|---|---|---|---|---|',
       `| NC-1 | claude/opus/high | report-ready | 1h 02m | ?c 0f | yes | yes (${formatLocalTime(new Date(runner.now()).toISOString())}) |`,
       '| NC-2 | codex/gpt-6/high | working | 1m 10s | ?c 0f | missing | - |',
-      '| NC-3 | claude/opus/high | needs-attention | - | ?c 0f | missing | - |',
+      '| NC-3 | claude/opus/high | dead | - | ?c 0f | missing | - |',
       '',
     ].join('\n'));
 

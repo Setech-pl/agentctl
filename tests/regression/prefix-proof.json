@@ -2768,6 +2768,16 @@
       "UX0228: queued selection closes its cohort and manager selection has no implicit cohort"
     ]
   },
+  "VANISHED0279": {
+    "rev": "v0.27.8",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "VANISHED0279: a window that vanished after a session end (SessionEnd other) is dead with a one-line resume hint; the event logs the Mac load at the moment of loss",
+      "VANISHED0279: a window that vanished after a session end (SessionEnd other) is dead with a one-line resume hint; the event logs the Mac load at the moment of loss"
+    ]
+  },
   "W102-VOLUME": {
     "rev": "v0.27.1",
     "outcome": "FAILS",

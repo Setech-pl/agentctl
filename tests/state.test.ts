@@ -134,7 +134,7 @@ describe('status states from mocked capture-pane', () => {
         ['NC-2', 'waiting'],
         ['NC-3', 'needs-trust'],
         ['NC-4', 'report-ready'], // window alive and idle, fresh report
-        ['NC-5', 'needs-attention'], // window gone, no report
+        ['NC-5', 'dead'], // window gone, no report (VANISHED0279: the session lives, only the window died)
         ['NC-6', 'waiting'], // an old report from before the start does not count
       ],
     );
@@ -145,7 +145,7 @@ describe('status states from mocked capture-pane', () => {
     const { ctx } = makeContext(config, { respond: (cmd, args) => (cmd === 'tmux' && args[0] === 'list-windows' ? { stdout: 'other\n' } : undefined) });
     const rows = await collectStatus(ctx);
     assert.equal(rows.find((r) => r.task === 'NC-4')?.state, 'report-ready');
-    assert.equal(rows.find((r) => r.task === 'NC-1')?.state, 'needs-attention');
+    assert.equal(rows.find((r) => r.task === 'NC-1')?.state, 'dead');
   });
 });
 
