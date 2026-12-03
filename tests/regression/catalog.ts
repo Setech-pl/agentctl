@@ -28,6 +28,7 @@ export interface BugEntry {
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'WATCHHOST0279', fixedIn: '0.27.9', symptom: 'After watch --restart status collection and host sampling were skipped for over 30 minutes ("brak świeżej próbki hosta", stale hosts cache) behind a slow host.', scenarios: [s('host-tasks.test.ts', '^WATCHHOST0279:')] },
   { id: 'QUEUEHOLD0279', fixedIn: '0.27.9', symptom: '"perf: przekroczono wait_max (queue retry)" was a dead end: the hold stayed for hours with the PC idle, queue_retry said "is queued, not failed" and queue_up did not clear it.', scenarios: [s('host-tasks.test.ts', '^QUEUEHOLD0279:')] },
   { id: 'REMOTEPEEK0279', fixedIn: '0.27.9', symptom: 'peek PC-SMOKE-1 said "no tmux window in session agentctl" for a live task on a remote host (a leftover window of the same name or a stale cached host listing).', scenarios: [s('host-tasks.test.ts', '^REMOTEPEEK0279:')] },
   { id: 'PERF0279', fixedIn: '0.27.9', symptom: 'A perf holder waited 1h38m for folder trust while 11 PC tasks queued behind it; nothing said who held the host, since when or why, and no spec could share the host.', scenarios: [s('host-tasks.test.ts', '^PERF0279:')] },

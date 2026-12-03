@@ -22,7 +22,7 @@ import { reviewTick } from './review.ts';
 import { journalOutputs } from './outputs.ts';
 import { deliverPendingPrompt } from './prompt-delivery.ts';
 import { overloadTick } from './overload.ts';
-import { collectDisk, diskTick } from './disk.ts';
+import { collectDisk, diskTick, refreshHostHealth } from './disk.ts';
 import { autoGcIdle, hostAutoGc } from './auto-gc.ts';
 import { WatchStalled, WatchSteps, type WatchStepObserver } from './watch-steps.ts';
 import { watchSnapshotPath, watchProgressPath, watchStallIncidentPath } from './watch-snapshot.ts';
@@ -513,6 +513,8 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
   stage('blocked queue', () => processed ? announceBlocked(ctx, notifier, processed, {self: options.self, log: startLog}) : Promise.resolve(), 'task delivery and reports');
   stage('cohorts', async () => { if (processed) await cohortTick(ctx, notifier, processed, startLog, (await inventory()).current); }, 'task delivery and reports');
   stage('collisions', () => collisionTick(ctx, memory.collisions, notifier, startLog));
+  // WATCHHOST0279: host sampling depends on no other stage (status collection, task inventory, disk), so a slow local stage never stops it.
+  stage('host sampling', () => refreshHostHealth(ctx));
   stage('machine load', () => recordMachineLoad(ctx));
   stage('disk alerts', async signal => diskTick(ctx, notifier, startLog, (await inventory()).all, disk, signal));
   stage('report deliveries', () => applyReportDeliveries(ctx));

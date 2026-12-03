@@ -149,7 +149,8 @@ export function taskTmux(local: Tmux, hosts: HostRuntime, config: GlobalConfig):
           if (host && key === 'capture' && !observing()) return Promise.resolve(result).then(async screen => {
             await hosts.rememberCapture(host, window, screen);
             const record = readTaskRecord(config, window);
-            if (record) await syncRemoteFiles({ runner: hosts.runner, config, hosts } as Context, record);
+            // WATCHHOST0279: a capture never waits longer than its budget for the task's mirror (a hung host held every capture).
+            if (record) await withinBudget(syncRemoteOnce({ runner: hosts.runner, config, hosts } as Context, record), CAPTURE_SYNC_BUDGET_MS);
             return screen;
           });
           return result;
@@ -202,6 +203,26 @@ async function syncRemoteReport(ctx: Context, record: TaskRecord, text: string |
     await ctx.runner.writeFile(record.report, text);
     return true;
   });
+}
+
+/** WATCHHOST0279: how long a status collection waits for the remote mirrors, and a single capture for its task's mirror. */
+export const REMOTE_SYNC_BUDGET_MS = 8000;
+export const CAPTURE_SYNC_BUDGET_MS = 2000;
+const remoteSyncs = new Map<string, Promise<unknown>>();
+/** One remote mirror read per task at a time: a caller joins a read still in flight instead of starting another. */
+export function syncRemoteOnce(ctx: Context, record: TaskRecord): Promise<unknown> {
+  const key = `${ctx.config.stateDir}\0${record.window}`;
+  let running = remoteSyncs.get(key);
+  if (!running) {
+    running = syncRemoteFiles(ctx, record).catch(() => false).finally(() => remoteSyncs.delete(key));
+    remoteSyncs.set(key, running);
+  }
+  return running;
+}
+async function withinBudget(work: Promise<unknown>, ms: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([work, new Promise(resolve => { timer = setTimeout(resolve, ms); timer.unref?.(); })]);
+  clearTimeout(timer);
 }
 
 /** Canonical report mirror and hook receipts. Missing files are normal; SSH loss is never a missing window. */

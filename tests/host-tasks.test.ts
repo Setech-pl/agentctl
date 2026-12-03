@@ -830,3 +830,36 @@ it('QUEUEHOLD0279: queue retry (CLI and MCP) accepts a held queued task and clea
   assert.equal(entry.holdNotified, undefined);
   assert.equal(entry.holdReason, undefined);
 });
+
+/*
+ * WATCHHOST0279 (agentctl-698): after `watch --restart` status collection and host sampling were skipped for > 30 min ("brak świeżej próbki
+ * hosta"): remote mirrors were read one task after another inside status collection, and a hung host probe kept the sampling guard set.
+ */
+it('WATCHHOST0279: a hung remote mirror does not hold status collection; a hung host probe does not block the next sample', { timeout: 60_000 }, async () => {
+  const w = world(); await startAtTrust(w); await acceptTrust(w);
+  const exec = w.runner.exec.bind(w.runner);
+  let hang = true;
+  w.runner.exec = (cmd, args, opts) => hang && cmd === 'ssh' && /node' -e|node -e/.test(args.at(-1) ?? '') && (args.at(-1) ?? '').includes('remote-transfers') === false && (args.at(-1) ?? '').includes('receipt.json')
+    ? new Promise(() => {}) : exec(cmd, args, opts);
+  // A ceiling, not a timing assertion: before the fix the collection never returned.
+  const ceiling = new Promise<never>((_, reject) => { const t = setTimeout(() => reject(Error('status collection waited on the hung host')), 20_000); t.unref(); });
+  const rows = await Promise.race([collectStatus(w.ctx, { progress: false, remoteSyncBudgetMs: 50 } as Parameters<typeof collectStatus>[1]), ceiling]);
+  assert.equal(rows[0]!.task, 'R-1');
+  const { refreshHostHealth } = await import('../src/core/disk.ts');
+  const { readHostsCache } = await import('../src/core/hosts.ts');
+  // The hosts cache is per AGENTCTL_HOME (shared by the tests of this file): start from an old sample.
+  await writeHostsCache(w.runner, [{ name: 'pc', state: 'reachable', probedAt: new Date(0).toISOString() } as never, { name: 'local', state: 'reachable', probedAt: new Date(0).toISOString() } as never]);
+  let probes = 0;
+  w.runner.exec = (cmd, args, opts) => {
+    if (cmd === 'ssh' && hang) { probes++; return new Promise(() => {}); }
+    return exec(cmd, args, opts);
+  };
+  void (refreshHostHealth as (ctx: unknown, force: boolean, budget: number) => Promise<void>)(w.ctx, true, 50);
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.ok(probes > 0, 'the first sample probes the host and hangs');
+  hang = false;
+  await w.runner.sleep(31_000);
+  await (refreshHostHealth as (ctx: unknown, force: boolean, budget: number) => Promise<void>)(w.ctx, true, 5000);
+  const cache = readHostsCache();
+  assert.ok(cache?.hosts.some(h => h.name === 'pc' && Date.parse(h.probedAt) > 0), 'a later sample writes the hosts cache although the first probe still hangs');
+});

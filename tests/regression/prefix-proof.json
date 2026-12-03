@@ -2926,6 +2926,16 @@
       "tests/wall-lifecycle.test.ts"
     ]
   },
+  "WATCHHOST0279": {
+    "rev": "v0.27.8",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WATCHHOST0279: a hung remote mirror does not hold status collection; a hung host probe does not block the next sample",
+      "WATCHHOST0279: a hung remote mirror does not hold status collection; a hung host probe does not block the next sample"
+    ]
+  },
   "WATCHSTALL0278": {
     "rev": "v0.27.6",
     "outcome": "FAILS",
