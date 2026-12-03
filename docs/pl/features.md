@@ -81,3 +81,23 @@ Identyfikatory baz i SHA outputs są tekstem YAML (cytuj SHA, również wygląda
 Confirm WALL zapisuje synchronicznie, bez obiegu przez watch. Zdarzenia używają kursora skonfigurowanego `as`, pokazują ograniczoną sekcję `WALL do Ciebie (open)` i oznaczają rzeczywiste własne wpisy `(yours)`; nieznane czaty dostają ostrzeżenie. [Semantyka MCP](mcp-tools.md) wyjaśnia wiek snapshotów i potwierdzanie raportów.
 
 Blokady dostawców, wiek statusu, zastępowanie kolejki i kolizje integracji: [opis 0.22.4](configuration.md#hotfix-0224-wstrzymania-dostawców-snapshoty-i-integracje).
+
+## Notatki operacyjne (przeniesione z README)
+
+GC sprawdza zmiany i niewysłane commity w każdym repo; cache domyślnie zostaje. Jawne `include_cache` nadal chroni pin/keep/keep_cache i artefakty raportów; zdalny GC nigdy nie wymusza usunięcia. [Bezpieczeństwo GC i konfiguracja](configuration.md).
+
+Token `answer` wiąże znormalizowane pytanie i etykiety opcji, niezależnie od przewijania menu, zaznaczenia, odstępów i odświeżenia ekranu. Przy potwierdzeniu wybrana opcja musi być widoczna z tą samą etykietą i pytaniem; zmienione menu, wygasły lub zużyty token i inne zadanie są odrzucane.
+
+Odziedziczone linki projektu do zamkniętych lub zarchiwizowanych zadań są błędem: użyj własnego worktree backendu lub links: []. Stare domyślne linki do repozytorium już podanego w specyfikacji również są pomijane. Jawne linki specyfikacji i placeholdery projektu `{worktree:repo}` pozostają świadomym wyborem.
+
+Każdy zapis MCP obsługuje `{preview_token, confirm: true}` po podglądzie, także `away`. Zapis WALL przyjmuje też `{as, preview_token, confirm: true}`, gdy `as` zgadza się z podglądem; channel/kind/subject/body i pozostałe argumenty są odtwarzane z tej sesji. Inny autor lub narzędzie, wygasły token i zmiana zakresu są odrzucane; ponowienie korzysta z potwierdzenia wykonania.
+
+Odebrane raporty w stanie report-ready zwijają się w kohortach do „odebrane, do zamknięcia (N)”, pod aktywnymi i czekającymi zadaniami. Enter rozwija wybrany wiersz; `B` pokazuje listę odebranych zadań kohorty i pyta o zamknięcie okien. Raporty, gałęzie i worktree pozostają. Nieodebrane raporty tworzą wyróżnioną sekcję na górze całej planszy, także bez okna.
+
+`board.pulled_collapse_after: 0` określa opóźnienie w minutach (domyślnie natychmiast). `board.pulled_auto_close_after: false` domyślnie wyłącza automatyczne zamykanie. Liczba nieujemna włącza zamykanie przez watch po tylu godzinach od odebrania bieżącego raportu report-ready; zdarzenie `pulled-auto-close` trafia do dziennika, worktree pozostają. Po zmianie uruchom watch/board ponownie.
+
+`agentctl status` i status MCP grupują odebrane raporty jako „odebrane, niezamknięte”; JSON zachowuje znacznik odbioru. `agentctl close --cohort NAZWA --pulled` pokazuje listę i pyta o zgodę (`--yes` wykonuje); MCP `close` przyjmuje `{cohort: "NAZWA", pulled: true}`, potem potwierdzenie tokenem podglądu. Nie można łączyć tego wyboru z identyfikatorami zadań ani usuwaniem worktree.
+
+Zamykanie odebranych zadań w CLI odrzuca zmianę listy lub raportu w trakcie potwierdzania. Uruchom podgląd ponownie, aby zatwierdzić aktualny zakres.
+
+[Cykl życia WALL: archiwum i przypomnienia](configuration.md#cykl-życia-wall-0227).

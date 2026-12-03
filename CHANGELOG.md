@@ -4,101 +4,6 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
-
-- Live release checks follow the 0.27.4 config-rejection wording and replay deferred report acknowledgements through watch before asserting them. / Testy live wydania sprawdzają nowy komunikat o odrzuconej konfiguracji i przed asercją odtwarzają przez watch odroczone potwierdzenia raportów.
-
-- Report reads measure the 100 ms local WALL publication window on the MCP request clock; tests freeze that clock instead of depending on fsync latency (WSL) or suite load. / Odczyt raportu mierzy 100 ms okno lokalnej publikacji WALL zegarem żądania MCP; testy zamrażają ten zegar zamiast zależeć od opóźnienia fsync (WSL) lub obciążenia.
-
-- REL0274-EVENTS-IO: Events count ready reports from the already indexed task headers instead of reopening every TASK.md. / Zdarzenia liczą gotowe raporty z już zindeksowanych nagłówków zadań zamiast ponownie otwierać każdy TASK.md.
-
-- Watch treats a vanished agentctl tmux session as empty on tmux 3.4 ("can't find window", "no current target") instead of failing status collection every tick; also for remote host GC. / Watch traktuje zniknięcie sesji tmux agentctl w tmux 3.4 ("can't find window", "no current target") jako pustą listę zamiast błędu odczytu stanu w każdym przebiegu; dotyczy też GC hostów zdalnych.
-- Watch again flags a configured report candidate (a `report:` pattern match) for open tasks such as needs-input, without a discovery walk for every row. / Watch ponownie oznacza kandydata raportu ze wzorca `report:` dla otwartych zadań, np. needs-input, bez przeszukiwania katalogów dla każdego wiersza.
-- MCP status serves a complete watch snapshot up to 60 s old (like limits and queue_list), with its age, instead of the slow fallback when a loaded watch cycle exceeds two intervals. / MCP status zwraca pełny snapshot watch do 60 s (jak limits i queue_list) wraz z jego wiekiem zamiast wolnego odczytu zastępczego, gdy obciążony cykl watch przekracza dwa interwały.
-- MCP limits and queue_list stay on the fresh watch snapshot when a provider hold or reservation changes after the tick; the parts that depend on them are derived again from the snapshot. / MCP limits i queue_list korzystają ze świeżego snapshotu watch także po zmianie blokady dostawcy lub rezerwacji po przebiegu; zależne od nich części są wyliczane ponownie ze snapshotu.
-- An unreachable remote host's state file is written only when its state changes, not on every window inventory. / Plik stanu nieosiągalnego hosta zdalnego jest zapisywany tylko przy zmianie stanu, a nie przy każdym odczycie okien.
-- Watch state writes and log appends fsync off the event loop, so a long admission round no longer stalls status and delivery under I/O pressure. / Zapisy stanu i dziennika watch wykonują fsync poza pętlą zdarzeń, więc długie przyjmowanie kolejki nie wstrzymuje już statusu i dostarczania przy obciążonym dysku.
-- The release gate reads `npm pack --json` from npm 12, which keys the result by package name. / Bramka wydania odczytuje `npm pack --json` z npm 12, który zwraca obiekt według nazwy pakietu.
-- `npm run gate` full/release run on Linux: Node 22.14.0 is provisioned for the host platform (verified against SHASUMS256) and Node 26 is the gate's own Node outside macOS, where Homebrew is not required. / `npm run gate` full/release działa na Linuksie: Node 22.14.0 jest pobierany dla platformy hosta (z weryfikacją SHASUMS256), a poza macOS Node 26 to Node uruchamiający bramkę, bez Homebrew.
-- `npm run gate` falls back to the newest reachable release tag, with a warning, when the default base tag `agentctl-0181-rc1` is missing in the clone. / `npm run gate` przy braku domyślnego tagu bazowego `agentctl-0181-rc1` używa najnowszego osiągalnego tagu wydania i wypisuje ostrzeżenie.
-- Live test harness runs on Linux hosts whose /usr/bin holds a real claude or codex: the sandbox PATH uses a masked copy of the system directories instead of refusing. / Środowisko testów live działa na Linuksie z prawdziwym claude lub codex w /usr/bin: PATH piaskownicy używa kopii katalogów systemowych bez agentów zamiast odmowy.
-- Cached file reads no longer trust a file changed within the last 100 ms. On Linux a same-size rewrite in one clock tick could reuse the inode, so a queue entry kept its old status. / Odczyty z pamięci podręcznej nie ufają plikom zmienionym w ostatnich 100 ms. Na Linuksie zapis tej samej długości w jednym takcie zegara mógł dostać ten sam i-węzeł, przez co wpis kolejki zachowywał stary status.
-- Watch preserves the last complete snapshot when its task inventory cannot be read. / Watch zachowuje ostatni pełny snapshot, gdy odczyt katalogu zadań kończy się błędem.
-- Watch checks unchanged queue entries by file version and continues reading task headers while one file is delayed. Writing watch progress no longer rechecks every active task. / Watch sprawdza niezmienione wpisy kolejki po wersji pliku i czyta kolejne nagłówki podczas opóźnionego odczytu. Zapis postępu nie powoduje ponownego sprawdzania aktywnych zadań.
-- Watch publishes complete rows before launching maintenance and shares its task inventory with usage sampling. The first tick still includes loading the initial inventory. / Watch publikuje pełne wiersze przed pracami pomocniczymi i używa wspólnego indeksu do odczytu zużycia. Pierwszy przebieg obejmuje początkowy odczyt indeksu.
-- Confirmed GC revalidates task headers asynchronously and keeps cohort summaries in the event stream. Trash purge carries measured results by volume. / Potwierdzone GC sprawdza nagłówki asynchronicznie i zachowuje podsumowania kohort w zdarzeniach. Opróżnianie kosza zwraca pomiary według woluminu.
-
-- Watch refreshes its index after a confirmed cancellation. Cached doctor and GC previews reuse asynchronous task inventories. / Watch odświeża indeks po potwierdzonym anulowaniu. Podglądy GC i skrócony doctor współdzielą asynchroniczny odczyt zadań.
-
-- Watch reuses indexed headers for launch and status, checks plan readings separately from token accounting, and runs admission independently of status. Legacy launches wait for a named resume without a duplicate window-loss alert. / Watch współdzieli indeks nagłówków, oddziela odczyt limitów od zliczania tokenów i uruchamia kolejkę niezależnie od odczytu stanu. Przerwane starty starszej wersji czekają na jawne wznowienie bez powielonego alertu o oknie.
-- MCP continues large responses by encoding one bounded fragment at a time. / MCP koduje każdą kolejną część dużej odpowiedzi osobno, zgodnie z limitem.
-- Journal writes append asynchronously and preserve the state of previous complete lines. / Dziennik dopisuje zdarzenia asynchronicznie i zachowuje wcześniejsze pełne wpisy.
-- Watch batches hold events and keeps diagnostic heartbeat writes off stage boundaries. / Watch zapisuje zdarzenia wstrzymania grupowo i ogranicza zapisy diagnostyczne między etapami.
-- Integration GC removes a worktree under its own Git timeout. Prompt delivery keeps the pending prompt queued when the admission deadline is close. / GC po integracji usuwa worktree z limitem Git. Dostarczanie odkłada wiadomość, gdy zbliża się koniec czasu operacji.
-- Admission locks retain the legacy PID format during upgrades and downgrades. / Blokady startu zachowują format PID podczas aktualizacji i powrotu do starszej wersji.
-- Accepted starts run slow validation outside the admission lock, and lock waiters can wait for the full short holder budget. / Przyjęte starty wykonują wolne sprawdzenia poza blokadą, a operacje mogą przeczekać pełny limit krótkiego uchwytu.
-- Watch shares task and disk inventories across stages and retains the last complete rows and their original timestamp after a collection failure. / Watch współdzieli odczyty zadań i dysków, a po błędzie zachowuje ostatnie pełne wiersze z ich oryginalną datą.
-- A setup retry checks all reused checkouts with one bounded process census. / Ponowienie setupu sprawdza wszystkie używane worktree jednym odczytem procesów z limitem czasu.
-- High load raises alerts. Queue admission holds only with `queue.hold_on_load: true` and an explicit `capacity.load_threshold`. / Wysokie obciążenie zgłasza alert. Kolejka wstrzymuje starty po ustawieniu `queue.hold_on_load: true` i jawnego `capacity.load_threshold`.
-- Launch retries run outside the watch tick with bounded commands. Legacy interrupted launches wait for a named resume. / Watch ponawia start w tle z limitami czasu, a stare przerwane starty czekają na jawne wznowienie zadania.
-- Watch rejects old MCP limit writes. Quit and reopen Claude with ⌘Q after updating. `agentctl config downgrade-check --to 0.26.x` checks manual rollback compatibility and prunes expired overrides. / Watch blokuje zmiany limitów ze starego MCP. Po aktualizacji zamknij Claude przez ⌘Q. Polecenie sprawdza konfigurację przed ręcznym powrotem i usuwa wygasłe limity czasowe.
-
-- Stable clone upgrades verify the installed version, watch progress, queue admission, MCP reads and the board. A failed check restores the previous runtime and configuration by default and posts an owner WALL info.
-
-- `agentctl canary --from <home> --minutes 30` replays a sanitized state inventory in a private fake-provider sandbox.
-
-- Release includes a production-shape gate with a fake-agent watcher under CPU and filesystem contention, an admission deadline, MCP read budgets, and queue/close/GC confirmation checks. Disk and provider limits are visible in the board header.
-- A missed nominal watch interval keeps full queue and limit data available from a recent complete snapshot.
-- Local GC leaves Git’s uncommitted-file protection in force for explicitly selected worktrees. / Lokalne GC zachowuje ochronę niezatwierdzonych plików Git również dla worktree wskazanych jawnie.
-- Watch checks idle delivery queues without taking the shared start lock. / Watch sprawdza puste kolejki wiadomości bez zajmowania wspólnej blokady startu.
-
-- Release gate results seal the candidate SHA and source/fixture contents at every step, and fail if those inputs change.
-
-- **WALL agentctl-102 (W102-VOLUME):** Admission checks each worktree volume and a configurable 5 GiB floor for state, and queue previews name the worktree volumes.
-
-- **WALL agentctl-110 (W110-A–I):** Promote stalled watch stages and restart a wedged watcher, verify missing tmux windows, recognize complete idle reports, explain terminal dependencies and ambiguous verdicts, and retry provider version-check failures. Report outputs accept deferred cells and namespaced extensions. Chat quotas can be cleared, and expired plan percentages are excluded.
-
-- Early task exits keep the CLI exit code, pane tail and log path. Watch retries once in the original worktree. Dead tasks can be resumed under the same ID and waiting dependencies show the cause. / Po wczesnym zakończeniu zadania zostają kod wyjścia, końcówka ekranu i ścieżka logu. Watch ponawia start w tym samym worktree. Martwe zadanie można wznowić pod tym samym ID, a zadania zależne pokazują przyczynę oczekiwania.
-- Exact task IDs take precedence across CLI and MCP, including closed tasks and queue entries. `task_spec` also returns queued-only specifications. / Dokładny identyfikator ma pierwszeństwo w CLI i MCP, także dla zamkniętych zadań i wpisów w kolejce. `task_spec` pokazuje też specyfikacje zadań czekających w kolejce.
-- Status, events, capacity, limits and the board share task accounting. Expired readings display their age. Named chats see their effective quota and global headroom. / Status, zdarzenia, pojemność, limity i tablica liczą zadania wspólnie. Nieaktualne odczyty pokazują swój wiek. Nazwany czat widzi własną kwotę i wolne miejsca globalne.
-- Watch records one hold event for a waiting order. Owner reservations appear in status and capacity and can expire at a chosen time. / Watch zapisuje jedno zdarzenie wstrzymania dla czekającego zlecenia. Rezerwacje właściciela widać w statusie i pojemności, można też ustawić ich czas wygaśnięcia.
-- Named chats get scoped events and one count of other chats’ events. GC records show a one-line result. GC accepts space- and comma-separated keep IDs and lists clean dead worktrees with no commits. / Nazwane czaty widzą swoje zdarzenia i jedną liczbę zdarzeń innych czatów. GC zapisuje wynik w jednym wierszu. Listę `--keep` można rozdzielić spacjami lub przecinkami, a podgląd obejmuje czyste worktree martwych zadań bez commitów.
-
-- Limit changes requested by MCP need the owner's approval by default. The board and CLI manage decisions, scheduled profiles and temporary limits, and WALL publishes the resulting ceilings. / Zmiany limitów z MCP domyślnie wymagają zgody właściciela. Tablica i CLI obsługują decyzje, harmonogram profili i limity czasowe, a WALL publikuje wynikowe pułapy.
-- Chat quotas can use percentages of each provider's global limit with absolute overrides. / Kwoty czatów mogą używać udziałów procentowych w globalnych limitach, z opcjonalnymi sztywnymi pułapami.
-
-- READY0263-COMPOSER: Codex 0.167+ starts recognise the ready composer when the footer shows a service tier (`GPT-6.2-Sol medium Fast · <dir>`), also with ANSI codes, CRLF or padding in the capture. / Start Codexa 0.167+ rozpoznaje gotowe pole wpisywania, gdy stopka pokazuje poziom usługi, także z kodami ANSI, CRLF i pustymi wierszami w zrzucie.
-- READY0263-RECAPTURE: The readiness wait takes one more capture after its deadline and its timeout scales with load1/cores up to 180 s (`providers_config.<p>.ready_timeout_s`, default 60). / Oczekiwanie na gotowość wykonuje jeszcze jeden zrzut po upływie limitu, a limit rośnie z load1/rdzenie do 180 s.
-- READY0263-RETRY: A readiness timeout of a queued start waits once more in the same window; only a second timeout sets needs-attention. / Start z kolejki po przekroczeniu limitu gotowości czeka jeszcze raz w tym samym oknie; dopiero drugie przekroczenie ustawia needs-attention.
-- READY0263-QUEUED: A follow-up sent to a busy agent stays "queued – unconfirmed" after `delivery_confirm_s` until a hook or transcript confirms it, instead of needs-attention. / Wiadomość wysłana do zajętego agenta pozostaje „w kolejce agenta – niepotwierdzone” do potwierdzenia przez hook lub transkrypt, zamiast needs-attention.
-- AUTOGC0266-SCALE: One automatic GC run shares one task inventory, one link/symlink index and one read of the reports, checks candidates lazily, yields to the event loop and stops at `disk.auto_gc.max_run_s` (default 300). / Jeden przebieg automatycznego GC korzysta z jednego spisu zadań, jednego indeksu linków i dowiązań oraz jednego odczytu raportów, sprawdza pozycje leniwie, oddaje pętlę zdarzeń i kończy po `max_run_s` (domyślnie 300).
-- AUTOGC0266-IGNORED: Automatic GC keeps worktrees with git-ignored files outside `disk.auto_gc.ignored_ok` (default `node_modules`, `.cache/vite`, `dist`, `coverage`, `.turbo`) and worktrees whose ignored files a report names. / Automatyczne GC zostawia worktree z plikami ignorowanymi spoza `ignored_ok` oraz takie, których ignorowane pliki wskazuje raport.
-- AUTOGC0266-QUEUE: Automatic GC keeps what queued, starting and needs-attention tasks need (`review_of`, `after`, `base: "@TASK"`, the task's own worktree and paths in the spec or prompt) and rechecks the queue under the start lock before it takes the path claim. / Automatyczne GC chroni to, czego potrzebują zadania w kolejce, w trakcie startu i wymagające uwagi, i sprawdza kolejkę ponownie pod blokadą startu.
-- AUTOGC0266-CLI: Only watch runs automatic GC; a CLI or MCP disk hold leaves a request for watch, and Ctrl-C on watch finishes the current item only. / Automatyczne GC uruchamia tylko watch; start z CLI lub MCP zostawia mu zlecenie, a Ctrl-C kończy tylko bieżącą pozycję.
-- AUTOGC0266-RELOAD: A config reload stops a run only when `disk.auto_gc` changed; path claims carry timestamps and the process start time; the journal records run duration and bytes freed (statfs). / Przeładowanie konfiguracji przerywa przebieg tylko po zmianie `disk.auto_gc`; zajęcia ścieżek mają znaczniki czasu; dziennik zapisuje czas przebiegu i odzysk według statfs.
-- CLAUDEHOOK0266: Claude Code 2.1.332 rejects prompt-type SessionStart hooks; agentctl's task hooks stay command-type (accepted by 2.1.323 and 2.1.332), a start warns about non-command SessionStart hooks in user/project settings, and the first prompt is confirmed by its transcript (identified by the attempt marker) also when no hook runs, locally and on SSH hosts. / Claude Code 2.1.332 odrzuca hooki SessionStart typu prompt; hooki zadań agentctl pozostają typu command, start ostrzega o obcych hookach SessionStart innego typu, a pierwszy prompt potwierdza transkrypt także bez hooków, lokalnie i na hostach SSH.
-
-- Watch proposes confirmation-bound GC after local integration, routing one WALL message to each affected task-owning chat. / Po lokalnej integracji watch proponuje GC wymagające potwierdzenia i wysyła jedną wiadomość WALL do każdego czatu, którego zadania obejmuje plan.
-- `merge_base_check` warns, waits for the author, or creates a local merge candidate against the current `main`/`master`. / `merge_base_check` ostrzega, czeka na aktualizację gałęzi autora lub tworzy lokalny merge do przeglądu względem aktualnej gałęzi `main` albo `master`.
-- `review: {mode: readonly-on-author}` shares a stopped author's local worktree with task-scoped Git hooks and a separate evidence directory. / Przegląd tylko do odczytu korzysta z lokalnego worktree zatrzymanego autora, z hookami Git zadania i osobnym katalogiem dowodów.
-- `setup.from_task` (`link-from`) can clone matching dependencies from a task worktree and skip `npm ci`. / `setup.from_task` (`link-from`) klonuje zgodne zależności z worktree zadania i pomija `npm ci`.
-- FLOW-CLOSE: Close records a task whose tmux window disappeared and accepts the exact ID of an already closed task. / Polecenie close zamyka zadanie po zniknięciu okna tmux i rozpoznaje dokładny identyfikator zamkniętego zadania.
-
-- FIELD0253-BACKGROUND: Codex accepts queued follow-ups at a confirmed empty prompt while background terminals run. / Codex przyjmuje wiadomości z kolejki, gdy ma potwierdzone puste pole tekstowe, także przy działających terminalach w tle.
-
-- FIELD0253-ADMISSION: Watch admits queued tasks during slow status sweeps and recovers the completed snapshot. / Watch uruchamia zadania z kolejki podczas wolnego odczytu stanu i wykorzystuje ukończony snapshot.
-
-- FIELD0253 was prepared for 0.25.3. / Poprawki FIELD0253 przygotowano do wydania 0.25.3.
-
-- ROWSEL0252 was prepared for 0.25.2. / Poprawkę ROWSEL0252 przygotowano do wydania 0.25.2.
-
-- NOTIFY0251 was prepared for 0.25.1. / Poprawkę NOTIFY0251 przygotowano do wydania 0.25.1.
-- NOTIFY0251-SOCKET: Isolated tmux gates fit 67-byte task cache paths. / Izolowane bramki tmux działają ze ścieżką cache zadania o długości 67 bajtów.
-
-- QUOTA0250 was prepared for 0.25.0. / Kwoty QUOTA0250 przygotowano do wydania 0.25.0.
-
-- SNAP0247 was prepared for 0.23.3. / Poprawka SNAP0247 została przygotowana do wydania 0.23.3.
-- DISK0248 was prepared for 0.24.0. / Zmiany DISK0248 zostały przygotowane do wydania 0.24.0.
-
 ## [0.27.8] - 2026-12-03
 
 No more false Codex speed holds, a context budget for every task, and remote-host fixes / Koniec fałszywych blokad szybkości Codexa, budżet kontekstu każdego zadania i poprawki hostów zdalnych.
@@ -159,6 +64,12 @@ Field fixes for automatic GC, board, watch journal and events, merged with 0.27.
 - Events count ready reports from task files and status together and name every unpulled report within the response budget (the 0.26.5 cap of ten names no longer applies). / Zdarzenia liczą gotowe raporty z plików zadań i ze stanu razem i podają nazwy wszystkich nieodebranych raportów w granicach limitu odpowiedzi (limit dziesięciu nazw z 0.26.5 już nie obowiązuje).
 - Includes 0.27.3, 0.26.5 and the 0.26.3/0.26.4 fixes. / Zawiera 0.27.3, 0.26.5 oraz poprawki 0.26.3/0.26.4.
 
+- Live release checks follow the 0.27.4 config-rejection wording and replay deferred report acknowledgements through watch before asserting them. / Testy live wydania sprawdzają nowy komunikat o odrzuconej konfiguracji i przed asercją odtwarzają przez watch odroczone potwierdzenia raportów.
+
+- Report reads measure the 100 ms local WALL publication window on the MCP request clock; tests freeze that clock instead of depending on fsync latency (WSL) or suite load. / Odczyt raportu mierzy 100 ms okno lokalnej publikacji WALL zegarem żądania MCP; testy zamrażają ten zegar zamiast zależeć od opóźnienia fsync (WSL) lub obciążenia.
+
+- REL0274-EVENTS-IO: Events count ready reports from the already indexed task headers instead of reopening every TASK.md. / Zdarzenia liczą gotowe raporty z już zindeksowanych nagłówków zadań zamiast ponownie otwierać każdy TASK.md.
+
 ## [0.27.3] - 2026-11-28
 
 Mac dispatcher with PC workers / Dyspozytor na Macu z hostami PC. [Release notes (EN)](docs/release-notes/0.27.3.en.md) · [Informacje o wydaniu (PL)](docs/release-notes/0.27.3.pl.md).
@@ -173,9 +84,97 @@ Mac dispatcher with PC workers / Dyspozytor na Macu z hostami PC. [Release notes
 
 - Production-shape release checks, shadow replay, and stable-update rollback. [Release notes](docs/release-notes/0.27.2.en.md) · [Informacje o wydaniu](docs/release-notes/0.27.2.pl.md).
 
+- Watch treats a vanished agentctl tmux session as empty on tmux 3.4 ("can't find window", "no current target") instead of failing status collection every tick; also for remote host GC. / Watch traktuje zniknięcie sesji tmux agentctl w tmux 3.4 ("can't find window", "no current target") jako pustą listę zamiast błędu odczytu stanu w każdym przebiegu; dotyczy też GC hostów zdalnych.
+
+- Watch again flags a configured report candidate (a `report:` pattern match) for open tasks such as needs-input, without a discovery walk for every row. / Watch ponownie oznacza kandydata raportu ze wzorca `report:` dla otwartych zadań, np. needs-input, bez przeszukiwania katalogów dla każdego wiersza.
+
+- MCP status serves a complete watch snapshot up to 60 s old (like limits and queue_list), with its age, instead of the slow fallback when a loaded watch cycle exceeds two intervals. / MCP status zwraca pełny snapshot watch do 60 s (jak limits i queue_list) wraz z jego wiekiem zamiast wolnego odczytu zastępczego, gdy obciążony cykl watch przekracza dwa interwały.
+
+- MCP limits and queue_list stay on the fresh watch snapshot when a provider hold or reservation changes after the tick; the parts that depend on them are derived again from the snapshot. / MCP limits i queue_list korzystają ze świeżego snapshotu watch także po zmianie blokady dostawcy lub rezerwacji po przebiegu; zależne od nich części są wyliczane ponownie ze snapshotu.
+
+- An unreachable remote host's state file is written only when its state changes, not on every window inventory. / Plik stanu nieosiągalnego hosta zdalnego jest zapisywany tylko przy zmianie stanu, a nie przy każdym odczycie okien.
+
+- Watch state writes and log appends fsync off the event loop, so a long admission round no longer stalls status and delivery under I/O pressure. / Zapisy stanu i dziennika watch wykonują fsync poza pętlą zdarzeń, więc długie przyjmowanie kolejki nie wstrzymuje już statusu i dostarczania przy obciążonym dysku.
+
+- The release gate reads `npm pack --json` from npm 12, which keys the result by package name. / Bramka wydania odczytuje `npm pack --json` z npm 12, który zwraca obiekt według nazwy pakietu.
+
+- `npm run gate` full/release run on Linux: Node 22.14.0 is provisioned for the host platform (verified against SHASUMS256) and Node 26 is the gate's own Node outside macOS, where Homebrew is not required. / `npm run gate` full/release działa na Linuksie: Node 22.14.0 jest pobierany dla platformy hosta (z weryfikacją SHASUMS256), a poza macOS Node 26 to Node uruchamiający bramkę, bez Homebrew.
+
+- `npm run gate` falls back to the newest reachable release tag, with a warning, when the default base tag `agentctl-0181-rc1` is missing in the clone. / `npm run gate` przy braku domyślnego tagu bazowego `agentctl-0181-rc1` używa najnowszego osiągalnego tagu wydania i wypisuje ostrzeżenie.
+
+- Live test harness runs on Linux hosts whose /usr/bin holds a real claude or codex: the sandbox PATH uses a masked copy of the system directories instead of refusing. / Środowisko testów live działa na Linuksie z prawdziwym claude lub codex w /usr/bin: PATH piaskownicy używa kopii katalogów systemowych bez agentów zamiast odmowy.
+
+- Cached file reads no longer trust a file changed within the last 100 ms. On Linux a same-size rewrite in one clock tick could reuse the inode, so a queue entry kept its old status. / Odczyty z pamięci podręcznej nie ufają plikom zmienionym w ostatnich 100 ms. Na Linuksie zapis tej samej długości w jednym takcie zegara mógł dostać ten sam i-węzeł, przez co wpis kolejki zachowywał stary status.
+
+- Watch preserves the last complete snapshot when its task inventory cannot be read. / Watch zachowuje ostatni pełny snapshot, gdy odczyt katalogu zadań kończy się błędem.
+
+- Watch checks unchanged queue entries by file version and continues reading task headers while one file is delayed. Writing watch progress no longer rechecks every active task. / Watch sprawdza niezmienione wpisy kolejki po wersji pliku i czyta kolejne nagłówki podczas opóźnionego odczytu. Zapis postępu nie powoduje ponownego sprawdzania aktywnych zadań.
+
+- Watch publishes complete rows before launching maintenance and shares its task inventory with usage sampling. The first tick still includes loading the initial inventory. / Watch publikuje pełne wiersze przed pracami pomocniczymi i używa wspólnego indeksu do odczytu zużycia. Pierwszy przebieg obejmuje początkowy odczyt indeksu.
+
+- Confirmed GC revalidates task headers asynchronously and keeps cohort summaries in the event stream. Trash purge carries measured results by volume. / Potwierdzone GC sprawdza nagłówki asynchronicznie i zachowuje podsumowania kohort w zdarzeniach. Opróżnianie kosza zwraca pomiary według woluminu.
+
+- Watch refreshes its index after a confirmed cancellation. Cached doctor and GC previews reuse asynchronous task inventories. / Watch odświeża indeks po potwierdzonym anulowaniu. Podglądy GC i skrócony doctor współdzielą asynchroniczny odczyt zadań.
+
+- Watch reuses indexed headers for launch and status, checks plan readings separately from token accounting, and runs admission independently of status. Legacy launches wait for a named resume without a duplicate window-loss alert. / Watch współdzieli indeks nagłówków, oddziela odczyt limitów od zliczania tokenów i uruchamia kolejkę niezależnie od odczytu stanu. Przerwane starty starszej wersji czekają na jawne wznowienie bez powielonego alertu o oknie.
+
+- MCP continues large responses by encoding one bounded fragment at a time. / MCP koduje każdą kolejną część dużej odpowiedzi osobno, zgodnie z limitem.
+
+- Journal writes append asynchronously and preserve the state of previous complete lines. / Dziennik dopisuje zdarzenia asynchronicznie i zachowuje wcześniejsze pełne wpisy.
+
+- Watch batches hold events and keeps diagnostic heartbeat writes off stage boundaries. / Watch zapisuje zdarzenia wstrzymania grupowo i ogranicza zapisy diagnostyczne między etapami.
+
+- Integration GC removes a worktree under its own Git timeout. Prompt delivery keeps the pending prompt queued when the admission deadline is close. / GC po integracji usuwa worktree z limitem Git. Dostarczanie odkłada wiadomość, gdy zbliża się koniec czasu operacji.
+
+- Admission locks retain the legacy PID format during upgrades and downgrades. / Blokady startu zachowują format PID podczas aktualizacji i powrotu do starszej wersji.
+
+- Accepted starts run slow validation outside the admission lock, and lock waiters can wait for the full short holder budget. / Przyjęte starty wykonują wolne sprawdzenia poza blokadą, a operacje mogą przeczekać pełny limit krótkiego uchwytu.
+
+- Watch shares task and disk inventories across stages and retains the last complete rows and their original timestamp after a collection failure. / Watch współdzieli odczyty zadań i dysków, a po błędzie zachowuje ostatnie pełne wiersze z ich oryginalną datą.
+
+- A setup retry checks all reused checkouts with one bounded process census. / Ponowienie setupu sprawdza wszystkie używane worktree jednym odczytem procesów z limitem czasu.
+
+- High load raises alerts. Queue admission holds only with `queue.hold_on_load: true` and an explicit `capacity.load_threshold`. / Wysokie obciążenie zgłasza alert. Kolejka wstrzymuje starty po ustawieniu `queue.hold_on_load: true` i jawnego `capacity.load_threshold`.
+
+- Launch retries run outside the watch tick with bounded commands. Legacy interrupted launches wait for a named resume. / Watch ponawia start w tle z limitami czasu, a stare przerwane starty czekają na jawne wznowienie zadania.
+
+- Watch rejects old MCP limit writes. Quit and reopen Claude with ⌘Q after updating. `agentctl config downgrade-check --to 0.26.x` checks manual rollback compatibility and prunes expired overrides. / Watch blokuje zmiany limitów ze starego MCP. Po aktualizacji zamknij Claude przez ⌘Q. Polecenie sprawdza konfigurację przed ręcznym powrotem i usuwa wygasłe limity czasowe.
+
+- Stable clone upgrades verify the installed version, watch progress, queue admission, MCP reads and the board. A failed check restores the previous runtime and configuration by default and posts an owner WALL info.
+
+- `agentctl canary --from <home> --minutes 30` replays a sanitized state inventory in a private fake-provider sandbox.
+
+- Release includes a production-shape gate with a fake-agent watcher under CPU and filesystem contention, an admission deadline, MCP read budgets, and queue/close/GC confirmation checks. Disk and provider limits are visible in the board header.
+
+- A missed nominal watch interval keeps full queue and limit data available from a recent complete snapshot.
+
+- Local GC leaves Git’s uncommitted-file protection in force for explicitly selected worktrees. / Lokalne GC zachowuje ochronę niezatwierdzonych plików Git również dla worktree wskazanych jawnie.
+
+- Watch checks idle delivery queues without taking the shared start lock. / Watch sprawdza puste kolejki wiadomości bez zajmowania wspólnej blokady startu.
+
+- Release gate results seal the candidate SHA and source/fixture contents at every step, and fail if those inputs change.
+
+- **WALL agentctl-102 (W102-VOLUME):** Admission checks each worktree volume and a configurable 5 GiB floor for state, and queue previews name the worktree volumes.
+
+- **WALL agentctl-110 (W110-A–I):** Promote stalled watch stages and restart a wedged watcher, verify missing tmux windows, recognize complete idle reports, explain terminal dependencies and ambiguous verdicts, and retry provider version-check failures. Report outputs accept deferred cells and namespaced extensions. Chat quotas can be cleared, and expired plan percentages are excluded.
+
 ## [0.27.1] - 2026-11-24
 
 Field fixes for launch recovery and operator reads / Poprawki wznowień i widoków operacyjnych. [Release notes (EN)](docs/release-notes/0.27.1.en.md) · [Informacje o wydaniu (PL)](docs/release-notes/0.27.1.pl.md).
+
+- Early task exits keep the CLI exit code, pane tail and log path. Watch retries once in the original worktree. Dead tasks can be resumed under the same ID and waiting dependencies show the cause. / Po wczesnym zakończeniu zadania zostają kod wyjścia, końcówka ekranu i ścieżka logu. Watch ponawia start w tym samym worktree. Martwe zadanie można wznowić pod tym samym ID, a zadania zależne pokazują przyczynę oczekiwania.
+
+- Exact task IDs take precedence across CLI and MCP, including closed tasks and queue entries. `task_spec` also returns queued-only specifications. / Dokładny identyfikator ma pierwszeństwo w CLI i MCP, także dla zamkniętych zadań i wpisów w kolejce. `task_spec` pokazuje też specyfikacje zadań czekających w kolejce.
+
+- Status, events, capacity, limits and the board share task accounting. Expired readings display their age. Named chats see their effective quota and global headroom. / Status, zdarzenia, pojemność, limity i tablica liczą zadania wspólnie. Nieaktualne odczyty pokazują swój wiek. Nazwany czat widzi własną kwotę i wolne miejsca globalne.
+
+- Watch records one hold event for a waiting order. Owner reservations appear in status and capacity and can expire at a chosen time. / Watch zapisuje jedno zdarzenie wstrzymania dla czekającego zlecenia. Rezerwacje właściciela widać w statusie i pojemności, można też ustawić ich czas wygaśnięcia.
+
+- Named chats get scoped events and one count of other chats’ events. GC records show a one-line result. GC accepts space- and comma-separated keep IDs and lists clean dead worktrees with no commits. / Nazwane czaty widzą swoje zdarzenia i jedną liczbę zdarzeń innych czatów. GC zapisuje wynik w jednym wierszu. Listę `--keep` można rozdzielić spacjami lub przecinkami, a podgląd obejmuje czyste worktree martwych zadań bez commitów.
+
+- Limit changes requested by MCP need the owner's approval by default. The board and CLI manage decisions, scheduled profiles and temporary limits, and WALL publishes the resulting ceilings. / Zmiany limitów z MCP domyślnie wymagają zgody właściciela. Tablica i CLI obsługują decyzje, harmonogram profili i limity czasowe, a WALL publikuje wynikowe pułapy.
+
+- Chat quotas can use percentages of each provider's global limit with absolute overrides. / Kwoty czatów mogą używać udziałów procentowych w globalnych limitach, z opcjonalnymi sztywnymi pułapami.
 
 ## [0.27.0] - 2026-11-22
 
@@ -203,6 +202,18 @@ Owner-controlled limits and proportional chat quotas / Limity właściciela i pr
 
 [Release notes (EN)](docs/release-notes/0.26.4.en.md) · [Informacje o wydaniu (PL)](docs/release-notes/0.26.4.pl.md).
 
+- AUTOGC0266-SCALE: One automatic GC run shares one task inventory, one link/symlink index and one read of the reports, checks candidates lazily, yields to the event loop and stops at `disk.auto_gc.max_run_s` (default 300). / Jeden przebieg automatycznego GC korzysta z jednego spisu zadań, jednego indeksu linków i dowiązań oraz jednego odczytu raportów, sprawdza pozycje leniwie, oddaje pętlę zdarzeń i kończy po `max_run_s` (domyślnie 300).
+
+- AUTOGC0266-IGNORED: Automatic GC keeps worktrees with git-ignored files outside `disk.auto_gc.ignored_ok` (default `node_modules`, `.cache/vite`, `dist`, `coverage`, `.turbo`) and worktrees whose ignored files a report names. / Automatyczne GC zostawia worktree z plikami ignorowanymi spoza `ignored_ok` oraz takie, których ignorowane pliki wskazuje raport.
+
+- AUTOGC0266-QUEUE: Automatic GC keeps what queued, starting and needs-attention tasks need (`review_of`, `after`, `base: "@TASK"`, the task's own worktree and paths in the spec or prompt) and rechecks the queue under the start lock before it takes the path claim. / Automatyczne GC chroni to, czego potrzebują zadania w kolejce, w trakcie startu i wymagające uwagi, i sprawdza kolejkę ponownie pod blokadą startu.
+
+- AUTOGC0266-CLI: Only watch runs automatic GC; a CLI or MCP disk hold leaves a request for watch, and Ctrl-C on watch finishes the current item only. / Automatyczne GC uruchamia tylko watch; start z CLI lub MCP zostawia mu zlecenie, a Ctrl-C kończy tylko bieżącą pozycję.
+
+- AUTOGC0266-RELOAD: A config reload stops a run only when `disk.auto_gc` changed; path claims carry timestamps and the process start time; the journal records run duration and bytes freed (statfs). / Przeładowanie konfiguracji przerywa przebieg tylko po zmianie `disk.auto_gc`; zajęcia ścieżek mają znaczniki czasu; dziennik zapisuje czas przebiegu i odzysk według statfs.
+
+- CLAUDEHOOK0266: Claude Code 2.1.332 rejects prompt-type SessionStart hooks; agentctl's task hooks stay command-type (accepted by 2.1.323 and 2.1.332), a start warns about non-command SessionStart hooks in user/project settings, and the first prompt is confirmed by its transcript (identified by the attempt marker) also when no hook runs, locally and on SSH hosts. / Claude Code 2.1.332 odrzuca hooki SessionStart typu prompt; hooki zadań agentctl pozostają typu command, start ostrzega o obcych hookach SessionStart innego typu, a pierwszy prompt potwierdza transkrypt także bez hooków, lokalnie i na hostach SSH.
+
 ## [0.26.3] - 2026-11-26
 
 - READY0263-COMPOSER: Codex 0.167+ starts recognise the ready composer when the footer shows a service tier (`GPT-6.2-Sol medium Fast · <dir>`), also with ANSI codes, CRLF or padding in the capture. / Start Codexa 0.167+ rozpoznaje gotowe pole wpisywania, gdy stopka pokazuje poziom usługi, także z kodami ANSI, CRLF i pustymi wierszami w zrzucie.
@@ -211,6 +222,14 @@ Owner-controlled limits and proportional chat quotas / Limity właściciela i pr
 - READY0263-QUEUED: A follow-up sent to a busy agent stays "queued – unconfirmed" after `delivery_confirm_s` until a hook or transcript confirms it, instead of needs-attention. / Wiadomość wysłana do zajętego agenta pozostaje „w kolejce agenta – niepotwierdzone” do potwierdzenia przez hook lub transkrypt, zamiast needs-attention.
 
 [Release notes (EN)](docs/release-notes/0.26.3.en.md) · [Informacje o wydaniu (PL)](docs/release-notes/0.26.3.pl.md).
+
+- READY0263-COMPOSER: Codex 0.167+ starts recognise the ready composer when the footer shows a service tier (`GPT-6.2-Sol medium Fast · <dir>`), also with ANSI codes, CRLF or padding in the capture. / Start Codexa 0.167+ rozpoznaje gotowe pole wpisywania, gdy stopka pokazuje poziom usługi, także z kodami ANSI, CRLF i pustymi wierszami w zrzucie.
+
+- READY0263-RECAPTURE: The readiness wait takes one more capture after its deadline and its timeout scales with load1/cores up to 180 s (`providers_config.<p>.ready_timeout_s`, default 60). / Oczekiwanie na gotowość wykonuje jeszcze jeden zrzut po upływie limitu, a limit rośnie z load1/rdzenie do 180 s.
+
+- READY0263-RETRY: A readiness timeout of a queued start waits once more in the same window; only a second timeout sets needs-attention. / Start z kolejki po przekroczeniu limitu gotowości czeka jeszcze raz w tym samym oknie; dopiero drugie przekroczenie ustawia needs-attention.
+
+- READY0263-QUEUED: A follow-up sent to a busy agent stays "queued – unconfirmed" after `delivery_confirm_s` until a hook or transcript confirms it, instead of needs-attention. / Wiadomość wysłana do zajętego agenta pozostaje „w kolejce agenta – niepotwierdzone” do potwierdzenia przez hook lub transkrypt, zamiast needs-attention.
 
 ## [0.26.2] - 2026-11-26
 
@@ -230,6 +249,16 @@ Owner-controlled limits and proportional chat quotas / Limity właściciela i pr
 
 Review and integration workflow / Przeglądy i integracja. [Release notes (EN)](docs/release-notes/0.26.0.en.md) · [Informacje o wydaniu (PL)](docs/release-notes/0.26.0.pl.md).
 
+- Watch proposes confirmation-bound GC after local integration, routing one WALL message to each affected task-owning chat. / Po lokalnej integracji watch proponuje GC wymagające potwierdzenia i wysyła jedną wiadomość WALL do każdego czatu, którego zadania obejmuje plan.
+
+- `merge_base_check` warns, waits for the author, or creates a local merge candidate against the current `main`/`master`. / `merge_base_check` ostrzega, czeka na aktualizację gałęzi autora lub tworzy lokalny merge do przeglądu względem aktualnej gałęzi `main` albo `master`.
+
+- `review: {mode: readonly-on-author}` shares a stopped author's local worktree with task-scoped Git hooks and a separate evidence directory. / Przegląd tylko do odczytu korzysta z lokalnego worktree zatrzymanego autora, z hookami Git zadania i osobnym katalogiem dowodów.
+
+- `setup.from_task` (`link-from`) can clone matching dependencies from a task worktree and skip `npm ci`. / `setup.from_task` (`link-from`) klonuje zgodne zależności z worktree zadania i pomija `npm ci`.
+
+- FLOW-CLOSE: Close records a task whose tmux window disappeared and accepts the exact ID of an already closed task. / Polecenie close zamyka zadanie po zniknięciu okna tmux i rozpoznaje dokładny identyfikator zamkniętego zadania.
+
 ## [0.25.3] - 2026-11-21
 
 - FIELD0253-ENOSPC: Watch retries state and snapshot writes after ENOSPC and records recovery. / Watch ponawia zapis stanu po ENOSPC i odnotowuje wznowienie.
@@ -240,27 +269,45 @@ Review and integration workflow / Przeglądy i integracja. [Release notes (EN)](
 - FIELD0253-LIMITS: Watch publishes each observed limit or quota revision on WALL with its source. / Watch publikuje na WALL każdą wykrytą zmianę limitów lub kwot wraz ze źródłem.
 - FIELD0253-ATTENTION: Watch resolves its long-wait WALL requests when the corresponding task state ends. / Watch zamyka swoje prośby WALL po zakończeniu odpowiadającego im oczekiwania.
 
+- FIELD0253-BACKGROUND: Codex accepts queued follow-ups at a confirmed empty prompt while background terminals run. / Codex przyjmuje wiadomości z kolejki, gdy ma potwierdzone puste pole tekstowe, także przy działających terminalach w tle.
+
+- FIELD0253-ADMISSION: Watch admits queued tasks during slow status sweeps and recovers the completed snapshot. / Watch uruchamia zadania z kolejki podczas wolnego odczytu stanu i wykorzystuje ukończony snapshot.
+
+- FIELD0253 was prepared for 0.25.3. / Poprawki FIELD0253 przygotowano do wydania 0.25.3.
+
 ## [0.25.2] - 2026-11-20
 
 - ROWSEL0252: Selected task, queue, pulled-cohort and WALL rows use a full-width high-contrast bar. The task bar dims while the preview has focus, and `board.selection` controls the style. / Zaznaczenie zadania, wiersza kolejki, nagłówka odebranej kohorty i wiersza WALL ma kontrastowe tło na całej szerokości. Tło listy przygasa po przejściu do podglądu, a styl można ustawić przez `board.selection`.
 
+- ROWSEL0252 was prepared for 0.25.2. / Poprawkę ROWSEL0252 przygotowano do wydania 0.25.2.
+
 ## [0.25.1] - 2026-11-20
 
 - NOTIFY0251: Watch claims plan alerts before desktop and phone delivery, tolerates missing reads and minor reset-time corrections, and owns provider-limit alerts. Trust, disk and load state is saved before announcement. MCP keeps one-line capacity changes in the session response. / Watch zapisuje alerty planu przed wysyłką, uwzględnia brak odczytu i drobne korekty resetu oraz wysyła alerty o wyczerpaniu limitu. Zapisuje stan zaufania, dysku i obciążenia przed ogłoszeniem zmiany. MCP pokazuje zmianę pojemności w jednym wierszu odpowiedzi sesji.
+
+- NOTIFY0251 was prepared for 0.25.1. / Poprawkę NOTIFY0251 przygotowano do wydania 0.25.1.
+
+- NOTIFY0251-SOCKET: Isolated tmux gates fit 67-byte task cache paths. / Izolowane bramki tmux działają ze ścieżką cache zadania o długości 67 bajtów.
 
 ## [0.25.0] - 2026-11-20
 
 - QUOTA0250 adds central per-chat ceilings, floor-first queue admission and owner-scoped limit edits with WALL announcements. / QUOTA0250 dodaje centralne kwoty czatów, pierwszeństwo kolejki do minimum oraz zmianę limitów z kontrolą tożsamości i ogłoszeniem na WALL.
 - QUOTA0250-GLM preserves an explicit unlimited GLM cap. / QUOTA0250-GLM zachowuje jawne ustawienie GLM bez limitu.
 
+- QUOTA0250 was prepared for 0.25.0. / Kwoty QUOTA0250 przygotowano do wydania 0.25.0.
+
 ## [0.24.0] - 2026-11-20
 
 - DISK0248-NM and DISK0248-CLOSE add opt-in npm dependency clones and post-close Trash cleanup. / DISK0248-NM i DISK0248-CLOSE dodają opcjonalne klony zależności npm i przenoszenie plików do kosza po zamknięciu.
 - DISK0248-VOLUME and DISK0248-LOCK check external volumes before worktree setup, show disk space per volume, and let blocked tasks recover their own interrupted Git checkout through `unblock`. / DISK0248-VOLUME i DISK0248-LOCK sprawdzają montowanie oraz wolne miejsce na woluminach i pozwalają wznowić zadanie z przerwanym checkoutem Git przez `unblock`.
 
+- DISK0248 was prepared for 0.24.0. / Zmiany DISK0248 zostały przygotowane do wydania 0.24.0.
+
 ## [0.23.3] - 2026-11-20
 
 - SNAP0247: Watch records its current step and skips stalled work so it can publish a snapshot. Board, MCP and doctor show snapshot age and restart guidance after two minutes. Free-space readings have a bounded fallback and stay independent of worktree measurements. / Watch zapisuje bieżący etap i pomija zablokowane etapy, aby publikować stan. Board, MCP i doctor pokazują wiek stanu oraz komendę restartu po dwóch minutach. Odczyt wolnego miejsca ma ograniczony czas i działa niezależnie od pomiaru worktree.
+
+- SNAP0247 was prepared for 0.23.3. / Poprawka SNAP0247 została przygotowana do wydania 0.23.3.
 
 ## [0.23.2] - 2026-11-20
 

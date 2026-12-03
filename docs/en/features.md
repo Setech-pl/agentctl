@@ -81,3 +81,23 @@ YAML base and output SHA identifiers are strings (quote SHAs, including numeric/
 WALL confirms append synchronously, without a watch round-trip. Events use the configured `as` cursor, show the bounded `WALL do Ciebie (open)` section and label actual own posts `(yours)`; unknown chats get a warning. See [MCP semantics](mcp-tools.md) for snapshot ages and report acknowledgement.
 
 Timed provider holds, status age/fallback, queue replacement and integration warnings: see [0.22.4 configuration](configuration.md#hotfix-0224-provider-holds-snapshots-and-integrations).
+
+## Operator notes (moved from the README)
+
+GC checks every repository for dirty files and unpushed commits; cache stays by default. Owner-confirmed `include_cache` still respects pin/keep/keep_cache and report artifacts; remote GC never forces deletion. [GC safety and configuration](configuration.md).
+
+`answer` tokens match the normalized question and option labels, independent of menu scrolling, selection marker, whitespace or unrelated screen redraws. Confirmation requires the chosen numbered option to remain visible with the same label and question; changed menus, expired/replayed tokens and changed task identity are refused.
+
+Inherited project links to closed/archived tasks are errors: use the spec's own backend worktree or links: []. Legacy defaults pointing into a repository already provided by the spec are skipped too. Explicit spec links and project `{worktree:repo}` placeholders remain intentional choices.
+
+Every MCP write supports `{preview_token, confirm: true}` after a preview, including `away`. WALL writes also accept `{as, preview_token, confirm: true}` when `as` matches the preview; channel/kind/subject/body and other operation arguments are restored from that session. A changed author or tool, expired token or changed scope is refused; retries reuse the receipt.
+
+Pulled report-ready tasks fold into “odebrane, do zamknięcia (N)” per cohort after active/waiting tasks. Enter expands the selected row; `B` lists the pulled tasks of that cohort and asks for confirmation before closing their windows. Reports, branches and worktrees stay. Unpulled reports form the highlighted top section across all cohorts, including tasks without a window.
+
+`board.pulled_collapse_after: 0` sets the delay in minutes (default: collapse immediately). `board.pulled_auto_close_after: false` disables automatic closure by default. Set a non-negative number of hours to opt in: watch closes only current pulled report-ready tasks after that age since pull, records `pulled-auto-close`, and keeps worktrees. Restart watch/board after changing these settings.
+
+`agentctl status` and MCP status group current pulled reports under “odebrane, niezamknięte”; JSON keeps the pulled marker. Use `agentctl close --cohort NAME --pulled` (preview and confirmation; `--yes` executes) or MCP `close` with `{cohort: "NAME", pulled: true}`, then confirm its preview token. Task IDs and worktree removal cannot be combined with this selection.
+
+CLI pulled closure refuses a changed task list or a report rewritten while awaiting confirmation; run the preview again to review the current scope.
+
+[WALL lifecycle: archive, reminders and stale](configuration.md#wall-lifecycle-0227).

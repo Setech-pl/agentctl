@@ -1,12 +1,24 @@
 # agentctl
 
-Lokalny dispatcher zadań dla Claude Code, OpenAI Codex CLI, Kimi Code CLI i Z.ai GLM. Specyfikacja Markdown zamienia się w worktree Git, interaktywnego agenta tmux i raport do oceny. Watch obsługuje kolejkę, dostarczanie promptów, powiadomienia i konsultacje.
+Lokalny dispatcher zadań dla Claude Code, OpenAI Codex CLI, Kimi Code CLI i Z.ai GLM. Specyfikacja Markdown zamienia się w worktree Git, interaktywnego agenta tmux i raport do oceny. Watch obsługuje kolejkę, dostarczanie, powiadomienia i konsultacje.
 
-[English](README.md) · **[Polska instrukcja](docs/pl/overview.md)** · [Od zera](docs/pl/tutorial.md) · [Wydanie 0.23.1](docs/release-notes/0.23.1.pl.md)
+[English](README.md) · **[Polska instrukcja](docs/pl/overview.md)** · [Od zera](docs/pl/tutorial.md) · [Wydanie 0.27.8](docs/release-notes/0.27.8.pl.md) · [Changelog](CHANGELOG.md)
 
 ![Prawdziwy board, syntetyczne zadania, bez inference](docs/img/board-main.png)
 
-Zależności i werdykty, sloty/hold, bezpieczne follow-upy, raporty, kohorty, WALL i CONSULT: [wszystkie funkcje](docs/pl/features.md). [Galeria widoków TUI](docs/pl/screenshots.md) obejmuje pomoc, capacity, filtry i wątki WALL.
+## Co potrafi (0.27.8)
+
+- **Zadania i raporty.** Zależności i werdykty, sloty dostawców i blokady planów, bezpieczne follow-upy, kohorty, WALL i CONSULT. [Wszystkie funkcje](docs/pl/features.md), [widoki TUI](docs/pl/screenshots.md).
+- **Hosty zdalne.** `host: pc` lub `host: auto` uruchamia worktree, setup i agenta na hoście SSH (PC/WSL); reguły rozmieszczania, pobieranie gałęzi, okna dostępności właściciela, `agentctl hosts pause|resume`. [Hosty](docs/pl/hosts.md).
+- **Stan z plików sesji i hooków.** Status i watch czytają pliki sesji Claude i Codex oraz zdarzenia hooków zamiast przechwytywać ekran przy każdym odczycie; ekran jest rozwiązaniem zapasowym dla pytań i dialogów. `usage` odpowiada ze snapshotu watch.
+- **Macierz modeli.** `class:` jest rozwiązywane przez MODEL-MATRIX v1.9 i egzekwowane (`model_pin: true` wyłącza); konfigurowalne `providers_config.<p>.banned_models` i `model_matrix`. [Dostawcy](docs/pl/providers.md), [konfiguracja](docs/pl/configuration.md).
+- **Blokada szybkości Codexa.** Tylko Standard: każdy start i wznowienie ustawia `service_tier="default"` i wyłącza fast/ultrafast; odczyt Fast wstrzymuje starty Codexa na hoście (`agentctl speed`, `--clear <host>`).
+- **Bramki agentów.** `agentctl gate wait` to jedno blokujące czekanie (do 10 minut) zamiast odpytywania.
+- **Budżet kontekstu.** `agentctl ctx audit [--repo R | --task T] [--json]` wypisuje pliki ładowane zawsze i dokumenty do przeczytania z KB i tokenami; podgląd `new`/`queue` pokazuje budżet; metryki zadania w `status --detail` i `stats`.
+- **Preambuła kohorty.** `cohorts.<name>.preamble` / `.report_template` i `wall.chats.<chat>.preamble` dodają stały tekst do promptów.
+- **Nieszkodliwe dialogi.** Watch odpowiada na znane niegroźne dialogi CLI (wskazówka trybu auto w Claude) i zapisuje to w dzienniku.
+- **Szybkie odczyty MCP.** Raporty są czytane z plików zadań, status/limity korzystają ze świeżego snapshotu watch; `mcp.response_budget_s` (domyślnie 8, maks. 50). [Narzędzia MCP](docs/pl/mcp-tools.md).
+- **GC i dysk.** `agentctl gc` najpierw pokazuje podgląd (`--apply` wykonuje); automatyczne GC (`disk.auto_gc`) zostawia niewysłane, zmienione i kolejkowane prace; start sprawdza wolne miejsce per wolumin. [Zarządzanie dyskiem](docs/pl/configuration.md#zarządzanie-dyskiem).
 
 | Początek | Referencja |
 |---|---|
@@ -14,54 +26,31 @@ Zależności i werdykty, sloty/hold, bezpieczne follow-upy, raporty, kohorty, WA
 | [Dostawcy/logowanie](docs/pl/providers.md) | [Wszystkie narzędzia MCP i Accepted](docs/pl/mcp-tools.md) |
 | [Ekonomia tokenów](docs/pl/token-economics.md) | [Problemy/doctor](docs/pl/troubleshooting.md) |
 | [Wstawka do instrukcji Projektu](docs/pl/agent-insert.md) | [Przewodnik agenta zlecającego](docs/pl/agent-guide.md) |
-| [Polecenia CLI](docs/commands.md) | [Katalog regresji](tests/regression/CATALOG.md) |
+| [Szablon wydajności AGENTS.md](docs/pl/agents-md-efficiency.md) | [Polecenia CLI](docs/commands.md) · [Katalog regresji](tests/regression/CATALOG.md) |
 
 ## Architektura
 
 ![C4 System Context](docs/diagrams/context.svg)
 
-[Kontenery i sekwencje](docs/pl/architecture.md) pokazują Accepted, trust, raporty/odzyskiwanie, WALL i CONSULT; lokalne źródła PlantUML/C4 oraz SVG/PNG.
+[Kontenery i diagramy sekwencji](docs/pl/architecture.md) pokazują Accepted, zaufanie, raporty/odzyskiwanie, WALL i CONSULT.
 
 ## Instalacja
 
-Wymagane są Node ≥22.14.0, Git, tmux i osobno zainstalowane/zalogowane CLI dostawców. Bieżące npm CLI Kimi wymaga Node ≥22.19.0. Samouczek opisuje stabilną instalację i pierwszy config.
+Wymagane: Node ≥22.14.0, Git, tmux oraz osobno zainstalowane i zalogowane CLI dostawców (npm CLI Kimi wymaga Node ≥22.19.0). [Samouczek](docs/pl/tutorial.md) opisuje instalację i pierwszą konfigurację.
 
 ~~~sh
 git clone https://github.com/Setech-pl/agentctl.git
 cd agentctl
 npm ci
 npm run build
-./bin/agentctl-update --ref v0.23.1 --dry-run
+./bin/agentctl-update --ref v0.27.8 --dry-run
+agentctl doctor
 ~~~
 
-[Bezpieczeństwo wydania, canary i rollback](docs/pl/release-safety.md) · [Informacje o wydaniu 0.27.8](docs/release-notes/0.27.8.pl.md) · [0.27.7](docs/release-notes/0.27.7.pl.md).
+`agentctl-update` przyjmuje tag, gałąź lub SHA i kończy się od razu, gdy ref nie istnieje na origin. `./bin/agentctl-dev-update v0.27.8` przebudowuje kopię deweloperską z własnym katalogiem domowym (`--status`, `--rollback`, `--no-restart`, `--skip-ci`). Aktualizacja ze starszego wydania: [informacje o wydaniu 0.27.8](docs/release-notes/0.27.8.md#upgrade-notes-configuration).
 
-Polecenie `./bin/agentctl-dev-update v0.23.1` przebudowuje `~/Projects/agentctl-wt/devtest` z konfiguracją `~/.agentctl-dev`. Przyjmuje tag, gałąź lub SHA oraz opcje `--status`, `--rollback`, `--no-restart` i `--skip-ci`.
+## Granice
 
-Agentctl działa z twoimi uprawnieniami; worktree nie jest sandboxem OS. Trust folderu nigdy nie jest automatyczny. Lokalny MCP używa desktopowego stdio; web/telefon nie łączy się bezpośrednio. Właściciel ocenia dowody i decyduje o integracji/publikacji; actions to propozycje. [Granice](docs/pl/overview.md#granice).
+Agentctl działa z Twoimi uprawnieniami; worktree nie są piaskownicą systemu. Zaufanie do folderu nigdy nie jest akceptowane automatycznie. Lokalny MCP używa stdio na komputerze; web i telefon nie połączą się bezpośrednio. Właściciel ocenia dowody i decyduje o integracji i publikacji; akcje z raportów są propozycjami. [Granice](docs/pl/overview.md#granice).
 
-## Hosty
-
-`host: pc` uruchamia zadanie na skonfigurowanym hoście SSH: worktree/setup/agent zdalnie, zwykłe operacje zadania i lokalna kopia raportu. [Konfiguracja i przykład na PC](docs/pl/hosts.md). Wersja 0.23.1 obejmuje limity konta/hosta, blokady dostawców, bezpieczny zdalny GC, zadania hosta na boardzie oraz restart/adopt/resume; kolejkę przenosi `move --host pc|local`. [Informacje o wydaniu](docs/release-notes/0.23.1.pl.md).
-
-[Współtworzenie](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Licencja MIT](LICENSE). Używaj gate repo i cache własnego zadania.
-
-GC sprawdza zmiany i niewysłane commity w każdym repo; cache domyślnie zostaje. Jawne `include_cache` nadal chroni pin/keep/keep_cache i artefakty raportów; zdalny GC nigdy nie wymusza usunięcia. [Bezpieczeństwo GC i konfiguracja](docs/pl/configuration.md).
-
-Token `answer` wiąże znormalizowane pytanie i etykiety opcji, niezależnie od przewijania menu, zaznaczenia, odstępów i odświeżenia ekranu. Przy potwierdzeniu wybrana opcja musi być widoczna z tą samą etykietą i pytaniem; zmienione menu, wygasły lub zużyty token i inne zadanie są odrzucane.
-
-Klasa zadania `gate` używa Claude Sonnet medium, Codex `gpt-6-luna/medium`, Kimi `k3-256k/low` i GLM `glm-5.3-flash/medium`. Domyślne odpowiedniki wynikają z tej samej macierzy modeli.
-
-Odziedziczone linki projektu do zamkniętych lub zarchiwizowanych zadań są błędem: użyj własnego worktree backendu lub links: []. Stare domyślne linki do repozytorium już podanego w specyfikacji również są pomijane. Jawne linki specyfikacji i placeholdery projektu `{worktree:repo}` pozostają świadomym wyborem.
-
-Każdy zapis MCP obsługuje `{preview_token, confirm: true}` po podglądzie, także `away`. Zapis WALL przyjmuje też `{as, preview_token, confirm: true}`, gdy `as` zgadza się z podglądem; channel/kind/subject/body i pozostałe argumenty są odtwarzane z tej sesji. Inny autor lub narzędzie, wygasły token i zmiana zakresu są odrzucane; ponowienie korzysta z potwierdzenia wykonania.
-
-Odebrane raporty w stanie report-ready zwijają się w kohortach do „odebrane, do zamknięcia (N)”, pod aktywnymi i czekającymi zadaniami. Enter rozwija wybrany wiersz; `B` pokazuje listę odebranych zadań kohorty i pyta o zamknięcie okien. Raporty, gałęzie i worktree pozostają. Nieodebrane raporty tworzą wyróżnioną sekcję na górze całej planszy, także bez okna.
-
-`board.pulled_collapse_after: 0` określa opóźnienie w minutach (domyślnie natychmiast). `board.pulled_auto_close_after: false` domyślnie wyłącza automatyczne zamykanie. Liczba nieujemna włącza zamykanie przez watch po tylu godzinach od odebrania bieżącego raportu report-ready; zdarzenie `pulled-auto-close` trafia do dziennika, worktree pozostają. Po zmianie uruchom watch/board ponownie.
-
-`agentctl status` i status MCP grupują odebrane raporty jako „odebrane, niezamknięte”; JSON zachowuje znacznik odbioru. `agentctl close --cohort NAZWA --pulled` pokazuje listę i pyta o zgodę (`--yes` wykonuje); MCP `close` przyjmuje `{cohort: "NAZWA", pulled: true}`, potem potwierdzenie tokenem podglądu. Nie można łączyć tego wyboru z identyfikatorami zadań ani usuwaniem worktree.
-
-Zamykanie odebranych zadań w CLI odrzuca zmianę listy lub raportu w trakcie potwierdzania. Uruchom podgląd ponownie, aby zatwierdzić aktualny zakres.
-
-[Cykl życia WALL: archiwum i przypomnienia](docs/pl/configuration.md#cykl-życia-wall-0227).
+[Współtworzenie](CONTRIBUTING.md) · [Changelog](CHANGELOG.md) · [Licencja MIT](LICENSE). Używaj bramki repozytorium i cache zadania.

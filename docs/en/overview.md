@@ -1,4 +1,4 @@
-# agentctl 0.23.1
+# agentctl 0.27.8
 
 agentctl turns a Markdown work order into a Git worktree, an interactive coding agent in tmux, and an observable task with a report. It runs locally and uses the provider CLIs you install and sign in to. Claude Code, OpenAI Codex CLI, Kimi Code CLI and Z.ai GLM through a Claude Code wrapper are supported.
 
@@ -21,10 +21,10 @@ The owner decides what may run, answers folder trust, reviews evidence and publi
 | [Architecture](architecture.md) | C4 and sequence diagrams |
 | [Screen gallery](screenshots.md) | Real TUI captures with synthetic demo data |
 
-[Polski](../pl/overview.md) · [CLI command reference](../commands.md) · [0.23.1 release notes](../release-notes/0.23.1.en.md)
+[Polski](../pl/overview.md) · [CLI command reference](../commands.md) · [0.27.8 release notes](../release-notes/0.27.8.md)
 
 ## Boundaries
 
 This is orchestration, not an OS sandbox. Provider processes run with the owner's local permissions; a worktree separates checkouts, not credentials or network access. MCP has no merge, push, publish or arbitrary-shell tool. Suggested commands in reports remain data. Local stdio MCP is available through the desktop client; claude.ai in a browser and the phone cannot connect directly. The optional Claude manager uses Remote Control for phone supervision.
 
-Percentages and model aliases come from provider observations and configuration. Unknown readings stay `n/d`. Screen parsing is heuristic; provider CLI changes can require pattern updates. 0.23.1 combines the manuals with 0.22.2 operations fixes, default-branch diagnostics and scrollable board help.
+Percentages and model aliases come from provider observations and configuration. Unknown readings stay `n/d`. Screen parsing is heuristic; provider CLI changes can require pattern updates. Status is read from the agents' session files first, the screen second; see the [0.27.8 release notes](../release-notes/0.27.8.md).
