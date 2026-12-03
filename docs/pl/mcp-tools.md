@@ -56,6 +56,7 @@ Argumenty z ? są opcjonalne. Pola dostawców obejmują opcjonalnych; uruchomion
 | `cohort_list` | odczyt | `as?`, `all?` | Kohorty i liczby zadań według stanu. |
 | `cohort_show` | odczyt | `as?`, `cohort`, `format?`, `detail?` | Zadania, kolejka i zagregowane outputs kohorty z ostrzeżeniami o referencjach. |
 | `guide` | odczyt | `as?`, `project?`, `lang?` | Wspólny przewodnik zlecającego i opcjonalny zaufany przewodnik projektu. |
+| `ctx_audit` | odczyt | `as?`, `repo?`, `task?` | Budżet kontekstu repozytorium lub zadania: pliki zawsze ładowane, obowiązkowe lektury, KB, tokeny i ostrzeżenia. |
 | `capacity` | odczyt | `as?`, `format?`, `detail?`, `offset?`, `limit?` | Plan, źródło/wiek, tempo, estymacje, sloty, kolejka, dysk/load i statystyki. |
 | `usage` | odczyt | `as?`, `cohort?`, `since?` | Zaobserwowane tokeny oraz okna planów aktywnych dostawców; braki to n/d. |
 | `log` | odczyt | `as?`, `cohort?`, `since?` | Historia prób, raportów, ocen, anulowania i przeniesienia. |

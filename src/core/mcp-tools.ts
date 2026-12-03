@@ -1,4 +1,5 @@
 import { hostPlacementStats } from './host-commands.ts';
+import { ctxAuditTargets } from './ctx-audit.ts';
 import { assertHost, manualHostPause, hostPauseUntil, setHostPause } from './host-availability.ts';
 import { probeLocalHost } from './host-health.ts';
 import { directReportRows } from './direct-reports.ts';
@@ -1259,7 +1260,7 @@ export function plannedOrder(s: ResolvedSpec): AcceptedOrder {
 
 /** Preview metadata that is already in the spec/config, with no runtime census. */
 function cheapSpecSummary(ctx: Context, specs: ResolvedSpec[], queued: boolean): string[] {
-  const summary = summarizeSpecs(specs);
+  const summary = summarizeSpecs(specs, [], ctx.config);
   if (!queued) return summary;
   return [...summary.map(line => {
     const spec = specs.find(s => line.startsWith(`${s.task}  `));
@@ -1337,7 +1338,7 @@ async function runNew(deps: McpDeps, args: NewMcpArgs): Promise<ToolResult> {
       ...(disk.level === 'critical' ? [`WARNING: ${diskLine(disk)}`] : []),
       ...(watching ? [`Start: asynchronous – confirm returns at once; the watcher does the checkout${setupRepos.length > 0 ? `, the setup of ${setupRepos.join(', ')}` : ''} and the window within about ${ctx.config.watch.interval} s and the task then shows in status/queue_list as "uruchamiane". Follow it with events_since.`] : []),
       ...(!watching ? [`WARNING: the watcher is not running (or the queue is disabled) and every start goes through it: confirm will be refused. Start it with "agentctl watch --tmux".`] : []),
-    ]).join('\n');
+    ], ctx.config).join('\n');
     return { text: `${summary}\n\nNot started yet. Show this to the user and ask; if they agree, call new again with the same spec and confirm: true.`, executed: false, announce: '' };
   });
 }
@@ -1609,6 +1610,13 @@ export const MCP_TOOLS: McpToolDef[] = [
     input: { project: z.string().min(1).optional(), lang: z.enum(['en', 'pl']).optional() },
     annotations: readOnly('Dispatcher guide'),
     run: (deps, args) => guarded(async () => ({ text: collectGuide(deps.context(() => {} ).config, args as { project?: string; lang?: 'en' | 'pl' }).text })),
+  }),
+  def({
+    name: 'ctx_audit', title: 'Context budget of a repository or task', kind: 'read',
+    description: 'CTX0278: always-loaded files (CLAUDE.md with @ imports, parent CLAUDE.md, AGENTS.md) and must-read docs named by "read … before" rules, with KB, estimated tokens and warnings (> 12 KB always, > 20 KB must-read, > 30 KB one doc). repo: a folder path; task: the worktrees of a task. CLI: agentctl ctx audit.',
+    input: { repo: z.string().min(1).max(1000).optional(), task: z.string().min(1).max(100).optional() },
+    annotations: readOnly('Context budget of a repository or task'),
+    run: (deps, args) => guarded(async () => ({ text: JSON.stringify(ctxAuditTargets(deps.context(() => {}).config, args as { repo?: string; task?: string }), null, 2) })),
   }),
   def({
     name: 'capacity', title: 'Current capacity', kind: 'read',

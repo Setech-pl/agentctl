@@ -28,6 +28,7 @@ const pl: Record<string, string> = {
  cohort_list: 'Kohorty i liczby zadań według stanu.',
  cohort_show: 'Zadania, kolejka i zagregowane outputs kohorty z ostrzeżeniami o referencjach.',
  guide: 'Wspólny przewodnik zlecającego i opcjonalny zaufany przewodnik projektu.',
+ ctx_audit: 'Budżet kontekstu repozytorium lub zadania: pliki zawsze ładowane, obowiązkowe lektury, KB, tokeny i ostrzeżenia.',
  capacity: 'Plan, źródło/wiek, tempo, estymacje, sloty, kolejka, dysk/load i statystyki.',
  usage: 'Zaobserwowane tokeny oraz okna planów aktywnych dostawców; braki to n/d.',
  log: 'Historia prób, raportów, ocen, anulowania i przeniesienia.',

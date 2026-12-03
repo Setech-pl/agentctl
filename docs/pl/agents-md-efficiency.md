@@ -22,3 +22,14 @@ Blok jest po angielsku, bo agenci czytają go razem z resztą `AGENTS.md`:
 Znaczenie po polsku: najpierw najmniejszy zakres; tylko przefiltrowane logi; najpierw celowane testy; bez subagentów, o ile prompt
 ich nie zamawia; po dwóch nieudanych próbach tego samego kroku zatrzymaj się i zgłoś bloker; koniec przy spełnionej akceptacji;
 zwięzłe podsumowania.
+
+## Pomiar budżetu kontekstu (0.27.8)
+
+`agentctl ctx audit [--repo R | --task T] [--json]` (MCP `ctx_audit`) pokazuje, co agent czyta przed pracą: pliki zawsze ładowane
+(`CLAUDE.md` repozytorium z importami `@`, każdy `CLAUDE.md` folderów nadrzędnych, `AGENTS.md`) oraz obowiązkowe lektury wskazane regułą
+"read … before" / "przeczytaj … przed", każdy z KB i szacunkiem tokenów (4 bajty na token). Ostrzega powyżej 12 KB plików zawsze
+ładowanych, 20 KB lektur obowiązkowych i 30 KB pojedynczego dokumentu. Podgląd `new`/`queue` pokazuje tę sumę jako
+`context budget: always X KB, must-read Y KB` (z ostrzeżeniami) oraz rozmiar promptu samego speca obok tego, co dodaje konfiguracja.
+
+Stały tekst należy do konfiguracji, a nie do każdego speca: `cohorts.<name>.preamble` i `cohorts.<name>.report_template` dla jednej
+partii pracy, `wall.chats.<chat>.preamble` dla każdego zadania zleconego przez czat.

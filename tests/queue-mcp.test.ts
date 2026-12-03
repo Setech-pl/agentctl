@@ -68,7 +68,7 @@ describe('mcp: queue read tools', () => {
     t.running(review, []);
 
     assert.deepEqual(MCP_TOOLS.filter(tool => tool.input.task || tool.input.tasks).map(tool => tool.name).sort(),
-      'adopt answer cancel close cohort_add cohort_remove get_report hide interrupt mark move overlap peek pin queue_retry queue_rm queue_show queue_up report report_from resume send task_spec unblock unhide unpin'.split(' '));
+      'adopt answer cancel close cohort_add cohort_remove ctx_audit get_report hide interrupt mark move overlap peek pin queue_retry queue_rm queue_show queue_up report report_from resume send task_spec unblock unhide unpin'.split(' '));
     for (const name of ['queue_retry', 'queue_show', 'peek', 'interrupt', 'hide', 'resume']) {
       const input = tool(name).input.tasks ? { tasks: [id.toLowerCase()] } : { task: id.toLowerCase() };
       assert.equal((await t.call(name, input)).isError, true, name);

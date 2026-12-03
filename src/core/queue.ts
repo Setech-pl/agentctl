@@ -1,3 +1,4 @@
+import { contextBudgetLines, promptSizeLine } from './prompt-extras.ts';
 import { matrixPreviewLines, promptSizeLines } from './matrix.ts';
 import { speedHoldText } from './speed.ts';
 import { HostUnreachable } from './host-runner.ts';
@@ -354,7 +355,7 @@ export function describeQueueAdd(ctx: Context, specs: ResolvedSpec[], entries: Q
       }`,
     );
     if (spec.review) lines.push(`  review:   auto -> ${spec.task}-REV after the confirmed author report; another provider, else another configured model; rerun=${Boolean(spec.review.rerun)}`);
-    lines.push(`  prompt:   ${spec.prompt.length} characters`);
+    lines.push(promptSizeLine(config, spec), ...contextBudgetLines(spec));
     const reviewedTasks = spec.reviewOfAll ?? (spec.reviewOf ? [spec.reviewOf] : []);
     const withoutReport = reviewedTasks.filter((t) => !hasReport(rows.find((r) => r.task === t)));
     if (withoutReport.length > 0 && spec.after.length === 0) {

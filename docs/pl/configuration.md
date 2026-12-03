@@ -116,6 +116,8 @@ Typy/domysły sprawdzono z [config.ts](../../src/core/config.ts), [spec.ts](../.
 | `report.settle_s` | — | Stabilizacja po końcu tury; 0 wyłącza zwłokę, nie walidację próby. |
 | `report.path` | — | Kanoniczna ścieżka mapping. |
 | `report.paths` | — | Pierwsza kanoniczna, reszta kandydatami. |
+| `cohorts` | mapping · brak · g | Stały tekst promptów per nazwa kohorty (niżej). |
+| `cohorts.<name>.preamble` / `.report_template` | string · brak · g | Akapit nad nagłówkiem `Model: …` / tekst przed protokołem raportu każdego promptu zadania kohorty. Podgląd pokazuje rozmiar promptu samego speca. |
 | `cohort.done_grace_s` | `300` | Cisza przed zdarzeniem ukończenia kohorty. |
 | `review` | disabled · global, project, spec | auto/false albo mapping polityki przeglądu. |
 | `review.default` | `false` · global, project | Domyślnie auto lub false. |
@@ -290,6 +292,7 @@ Zaznaczenie pokrywa całą szerokość panelu listy, łącznie z przerwami międ
 | `wall.chats` | mapping · `nc` (`nc`, `agentctl`, `shared:*`), `hems` (`hems`, `agentctl`, `shared:*`), `agentctl` (`agentctl`, `shared:*`) · g | Znane czaty; nieznany czyta tylko agentctl i nie publikuje. |
 | `wall.chats.<name>.channels` | list · `[agentctl]` · g | Czytane kanały/wzorce; publikowanie wymaga też authors. |
 | `wall.chats.<name>.clients` | list · `[]` · g | Nazwy klientów initialize rozpoznawane bez as. |
+| `wall.chats.<name>.preamble` | string · brak · g | Akapit nad nagłówkiem `Model: …` każdego zadania zleconego przez ten czat (owner `chat:<name>`). |
 | `wall.subscriptions` | mapping · own channel + `agentctl` + `shared:*` · g | Kanały zdarzeń na czat/klienta w granicach odczytu. |
 | `wall.ref_roots` | list · `[~/Projects/cache]` · g | Dozwolone korzenie ścieżek refs; bez czytania i załączników. |
 | `queue.enabled` | boolean · `true` · g | Automatyczne starty przez watch. |

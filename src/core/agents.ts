@@ -49,9 +49,9 @@ export function agentCommandLine(argv: string[]): string {
 export const reportInstructions = (attemptId = 'current', report?: string, review = false) => `Report protocol: write the report${report ? ` to the canonical absolute path ${resolvePath(report)} (filename: ${path.basename(report)})` : ''} for attempt ${attemptId}. Write the verdict on the first line, then include <!-- agentctl:attempt ${attemptId} --> AFTER that first line, and append <!-- agentctl:report-end --> as the final line only after the entire report is written.\n${review ? REVIEW_OUTPUT_PROTOCOL : OUTPUT_PROTOCOL}`;
 
 /** `wall`: the read-only WALL context of the spec's `wall:` channels (wall.ts taskWallContext), between the prompt and the report protocol. */
-export function promptWithHeader(spec: Pick<ResolvedSpec, 'model' | 'effort' | 'prompt' | 'reviewOf'> & { report?: string; preamble?: string | undefined }, attemptId?: string, wall?: string): string {
+export function promptWithHeader(spec: Pick<ResolvedSpec, 'model' | 'effort' | 'prompt' | 'reviewOf'> & { report?: string; preamble?: string | undefined; reportTemplate?: string | undefined }, attemptId?: string, wall?: string): string {
   // PREAMBLE0277-CODEX: `providers_config.<p>.prompt_preamble` (codex: the Standard-speed gate) comes first.
-  return `${spec.preamble ? `${spec.preamble}\n\n` : ''}Model: ${spec.model} · effort ${spec.effort}\n\n${spec.prompt}\n\n${wall ? `${wall}\n\n` : ''}${reportInstructions(attemptId, spec.report, spec.reviewOf != null)}`;
+  return `${spec.preamble ? `${spec.preamble}\n\n` : ''}Model: ${spec.model} · effort ${spec.effort}\n\n${spec.prompt}\n\n${wall ? `${wall}\n\n` : ''}${spec.reportTemplate ? `Report template:\n${spec.reportTemplate}\n\n` : ''}${reportInstructions(attemptId, spec.report, spec.reviewOf != null)}`;
 }
 
 export const INSTALL_HINTS: Record<string, string> = Object.defineProperties({

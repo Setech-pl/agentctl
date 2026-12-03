@@ -58,6 +58,7 @@ Arguments marked ? are optional. Provider fields below include enabled optional 
 | `cohort_list` | read | `as?`, `all?` | The cohorts |
 | `cohort_show` | read | `as?`, `cohort`, `format?`, `detail?` | The tasks of a cohort |
 | `guide` | read | `as?`, `project?`, `lang?` | Dispatcher guide |
+| `ctx_audit` | read | `as?`, `repo?`, `task?` | Context budget of a repository or task |
 | `capacity` | read | `as?`, `format?`, `detail?`, `offset?`, `limit?` | Current capacity |
 | `usage` | read | `as?`, `cohort?`, `since?` | Token usage and plan limits |
 | `log` | read | `as?`, `cohort?`, `since?` | History of the tasks |

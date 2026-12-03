@@ -116,6 +116,8 @@ Types/defaults below are cross-checked with [config.ts](../../src/core/config.ts
 | `report.settle_s` | — | 30 seconds without report changes after an ended agent turn. Set with mapping syntax below. Zero disables the settling delay, not attempt checks. |
 | `report.path` | — | Canonical path in mapping syntax, compatible with legacy report: path. |
 | `report.paths` | — | Canonical first path and detection alternatives in mapping syntax, compatible with legacy report: [paths]. |
+| `cohorts` | mapping · none · g | Per cohort name: standing prompt text (below). |
+| `cohorts.<name>.preamble` / `.report_template` | string · none · g | Paragraph above the `Model: …` header / text before the report protocol of every task prompt in the cohort. The preview shows the spec's own prompt size. |
 | `cohort.done_grace_s` | `300` | Wait after the last observed membership or task-state change before announcing all reports ready. Adding work cancels the pending completion; persisted across watcher restarts. `0` restores immediate notices. |
 | `review` | disabled · global, project, spec | Automatic review settings. In a spec: `auto`, `false`, or `{agent, model, effort, prompt_template}`. |
 | `review.default` | `false` · global, project | `auto` schedules a review after a complete author report. Explicit spec `false` disables it. |
@@ -290,6 +292,7 @@ The selection covers the full width of the list pane, including the gaps between
 | `wall.chats` | mapping · `nc` (`nc`, `agentctl`, `shared:*`), `hems` (`hems`, `agentctl`, `shared:*`), `agentctl` (`agentctl`, `shared:*`) · g | The chats that may name themselves with `as: "chat:<name>"`. Any other name is unknown: it reads only `agentctl` and posts nothing. |
 | `wall.chats.<name>.channels` | list · `[agentctl]` · g | Channels (patterns like `shared:*`) the chat reads and may post in (posting also needs the chat among the channel's authors). `agentctl` is always readable. |
 | `wall.chats.<name>.clients` | list · `[]` · g | MCP client names (the client's initialize name) that are this chat without an explicit `as`. |
+| `wall.chats.<name>.preamble` | string · none · g | Paragraph above the `Model: …` header of every task this chat orders (owner `chat:<name>`). |
 | `wall.subscriptions` | mapping · own channel + `agentctl` + `shared:*` · g | Per chat (or MCP client) name: the channels whose `WALL` events `events_since` returns. Limited to what the chat reads. The owner (CLI, board) sees everything. |
 | `wall.ref_roots` | list · `[~/Projects/cache]` · g | A path in `refs` must be under one of these; nothing is read from it (refs only, no attachments). |
 | `queue.enabled` | boolean · `true` · g | `false`: `watch` never starts a queued task (entries can still be added and listed). |

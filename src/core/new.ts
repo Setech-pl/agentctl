@@ -45,7 +45,8 @@ import { secretRedactor } from './secret-redaction.ts';
 import { writeSetupProgress } from './setup-progress.ts';
 import type { SetupProgress } from './setup-progress.ts';
 import { withCommandStage } from './command-stage.ts';
-import { promptPreamble, speedLaunchArgs } from './speed.ts';
+import { speedLaunchArgs } from './speed.ts';
+import { promptExtras } from './prompt-extras.ts';
 
 const guardRequest = (spec: ResolvedSpec) => ({ host: spec.host, task: spec.task, window: spec.window, report: spec.report, reportAlt: spec.reportAlt, repos: spec.repos, reviewOf: spec.reviewOf, reviewOfAll: spec.reviewOfAll, reviewMode: spec.reviewMode, autoReview: spec.autoReview });
 
@@ -333,7 +334,7 @@ async function startTasks(ctx: Context, requested: ResolvedSpec[], opts: NewOpti
       await runner.mkdir(taskDir(config, spec.window));
       await runner.writeFile(taskFile(config, spec.window), renderTaskMd(record, spec.prompt));
       if (spec.host) await ctx.hosts.trackHost(spec.host);
-      await queuePrompt(ctx, record, promptWithHeader({ ...spec, report: spec.remoteReport ?? spec.report, preamble: promptPreamble(config, spec.agent) }, record.attemptId, wallContext), 'launching');
+      await queuePrompt(ctx, record, promptWithHeader({ ...spec, report: spec.remoteReport ?? spec.report, ...promptExtras(config, spec) }, record.attemptId, wallContext), 'launching');
     }, spec.task, opts.signal);
     // The agent's own folder: only the report goes there (agentctl's state is in state_dir).
     await runner.mkdir(path.dirname(spec.report));
@@ -464,7 +465,7 @@ async function startTasks(ctx: Context, requested: ResolvedSpec[], opts: NewOpti
           `a recognized structural composer is required before any paste; if the prompt looks normal, adjust agents.${spec.agent}.ready_pattern or providers_config.${spec.agent}.ready_timeout_s in ${config.path}. Recovery: with agentctl watch running, the original prompt is delivered by itself once the window shows a recognized empty composer; otherwise agentctl queue retry ${spec.task} starts a fresh window.`,
       );
     }
-    if (runner.dryRun) await taskTmux.submitPrompt(spec.window, promptWithHeader({ ...spec, report: spec.remoteReport ?? spec.report, preamble: promptPreamble(config, spec.agent) }, record.attemptId, wallContext));
+    if (runner.dryRun) await taskTmux.submitPrompt(spec.window, promptWithHeader({ ...spec, report: spec.remoteReport ?? spec.report, ...promptExtras(config, spec) }, record.attemptId, wallContext));
     const delivery = runner.dryRun ? 'sent' : await deliverPendingPrompt(ctx, spec.window);
     ctx.info(`${spec.task}: ${delivery === 'sent' ? 'prompt sent' : DELIVERY_WARNING + '; watch confirms within delivery_confirm_s; do not repeat new'}`);
 

@@ -982,6 +982,34 @@
       }
     },
     {
+      "name": "ctx_audit",
+      "kind": "read",
+      "title": "Context budget of a repository or task",
+      "description": "CTX0278: always-loaded files (CLAUDE.md with @ imports, parent CLAUDE.md, AGENTS.md) and must-read docs named by \"read … before\" rules, with KB, estimated tokens and warnings (> 12 KB always, > 20 KB must-read, > 30 KB one doc). repo: a folder path; task: the worktrees of a task. CLI: agentctl ctx audit. Every response is bounded by mcp.max_response_kb (default 8 KiB). A truncated JSON envelope gives response_id and next_response_offset; call response_page with only those continuation fields to retrieve the next fragment without executing again. Concatenate fragment values to recover the original text/JSON.",
+      "input": {
+        "$schema": "https://json-schema.org/draft/2020-12/schema",
+        "type": "object",
+        "properties": {
+          "as": {
+            "description": "Caller identity for WALL/events; accepted and ignored elsewhere.",
+            "type": "string",
+            "maxLength": 81
+          },
+          "repo": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 1000
+          },
+          "task": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 100
+          }
+        },
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "capacity",
       "kind": "read",
       "title": "Current capacity",

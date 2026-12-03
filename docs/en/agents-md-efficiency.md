@@ -16,3 +16,14 @@ into `AGENTS.md` and keep the prompt to the task.
 - Stop at acceptance: when every acceptance item holds, write the report; no extra refactors or polish.
 - Concise summaries: facts, commands, results and deviations; no narration.
 ~~~
+
+## Measuring the context budget (0.27.8)
+
+`agentctl ctx audit [--repo R | --task T] [--json]` (MCP `ctx_audit`) lists what an agent reads before it works: the always-loaded
+files (the repository `CLAUDE.md` with its `@` imports, every `CLAUDE.md` of the parent folders, `AGENTS.md`) and the must-read docs
+that a "read … before" / "przeczytaj … przed" rule names, each with KB and estimated tokens (4 bytes per token). It warns above
+12 KB always-loaded, 20 KB must-read and 30 KB for a single doc. The `new`/`queue` preview prints the same total as
+`context budget: always X KB, must-read Y KB` (with the warnings) and the spec's own prompt size next to what the configuration adds.
+
+Standing text belongs in the configuration rather than in every spec: `cohorts.<name>.preamble` and `cohorts.<name>.report_template`
+for one batch of work, `wall.chats.<chat>.preamble` for every task a chat orders.

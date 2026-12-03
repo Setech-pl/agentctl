@@ -193,6 +193,8 @@ export interface GlobalConfig extends Layer {
   reportSettleS: number;
   cleanWorktreeCache: boolean;
   cohort: { doneGraceS: number };
+  /** CTX0278-PREAMBLE: `cohorts.<name>.preamble` / `.report_template`: text every task prompt of that cohort carries. */
+  cohorts?: Record<string, { preamble?: string; reportTemplate?: string }>;
   limited: { autoResume: boolean; resumeAbovePercent: number; message: string };
   overload: { autoRetry: boolean; retryAfter: number; maxRetries: number; giveUpAfter: number; resetAfterS: number; message: string };
   /** Collision warnings: two active tasks of one repository changing the same files. */
@@ -421,7 +423,7 @@ export const DEFAULT_AGENT_SETTINGS = Object.fromEntries(DEFAULT_PROVIDERS.map(i
 
 /** The keys accepted in every layer: the global config, `.agentctl.yaml` and (with a few of its own) a spec. docs/configuration.md describes each one. */
 export const LAYER_KEYS = ['worktree_root', 'worktrees', 'links', 'env', 'report', 'setup', 'close', 'defaults', 'guide', 'review'];
-export const GLOBAL_KEYS = [...LAYER_KEYS, 'overload', 'limited', 'cache', 'state_dir', 'session', 'ui', 'tmux', 'limits', 'agents', 'equivalents', 'mirror_dir', 'watch', 'notify', 'board', 'mcp', 'queue', 'collisions', 'cancel', 'usage', 'away', 'manager', 'capacity', 'disk', 'git', 'gc', 'cohort', 'delivery_confirm_s', 'preview', 'providers', 'providers_config', 'start_failure', 'start_lock_stale_s', 'launch', 'wall', 'hosts', 'placement', 'perf', 'quotas', 'model_matrix'];
+export const GLOBAL_KEYS = [...LAYER_KEYS, 'overload', 'limited', 'cache', 'state_dir', 'session', 'ui', 'tmux', 'limits', 'agents', 'equivalents', 'mirror_dir', 'watch', 'notify', 'board', 'mcp', 'queue', 'collisions', 'cancel', 'usage', 'away', 'manager', 'capacity', 'disk', 'git', 'gc', 'cohort', 'delivery_confirm_s', 'preview', 'providers', 'providers_config', 'start_failure', 'start_lock_stale_s', 'launch', 'wall', 'hosts', 'placement', 'perf', 'quotas', 'model_matrix', 'cohorts'];
 export const LIMITS_KEYS = [...AGENT_NAMES, 'count_external', 'count_report_ready', 'heavy', 'change_policy', 'profiles', 'schedule', 'active_profile', 'timed_overrides'];
 export const DEFAULTS_KEYS = ['agent', 'model', 'effort', 'remote_control'];
 export const LINK_KEYS = ['from', 'to'];
@@ -1493,6 +1495,25 @@ export function loadGlobalConfig(dir: string = configDir(), now = Date.now(), te
       }
     }
   }
+  let cohorts: Record<string, { preamble?: string; reportTemplate?: string }> | undefined;
+  if (raw.cohorts !== undefined && raw.cohorts !== null) {
+    if (!isObject(raw.cohorts)) p.add('config.cohorts must map cohort names to {preamble, report_template}');
+    else {
+      cohorts = {};
+      for (const [name, value] of Object.entries(raw.cohorts)) {
+        const where = `config.cohorts.${name}`;
+        if (!isObject(value)) { p.add(`${where} must be a mapping like {preamble: "…", report_template: "…"}`); continue; }
+        checkKeys(value, ['preamble', 'report_template'], where, p);
+        const entry: { preamble?: string; reportTemplate?: string } = {};
+        for (const [key, field] of [['preamble', 'preamble'], ['report_template', 'reportTemplate']] as const) {
+          if (value[key] === undefined) continue;
+          if (typeof value[key] === 'string' && value[key].length <= 4000) entry[field] = value[key];
+          else p.add(`${where}.${key} must be text of at most 4000 characters`);
+        }
+        cohorts[name] = entry;
+      }
+    }
+  }
   const deliveryConfirmS = raw.delivery_confirm_s ?? 60;
   if (typeof deliveryConfirmS !== 'number' || !Number.isFinite(deliveryConfirmS) || deliveryConfirmS <= 0) p.add('config.delivery_confirm_s must be a positive number');
   const hosts = parseHosts(raw.hosts, p);
@@ -1525,7 +1546,7 @@ export function loadGlobalConfig(dir: string = configDir(), now = Date.now(), te
     const configuredUsage = usageMap[`${id}_dir`] !== undefined || ['warn', 'critical', 'queue_hold'].some(k => { const values = usageMap[k]; return isObject(values) && values[id] !== undefined; });
     if (agentMap[id] !== undefined || (isObject(raw.limits) && raw.limits[id] !== undefined) || configuredUsage) warnings.push(`${id} is not in providers; its agent/limit/usage settings are inactive`);
   }
-  const config: GlobalConfig = { ...layer, providers, launch, ...(modelMatrix ? { modelMatrix } : {}), ...(providersConfig ? { providersConfig } : {}), ...(startFailure ? { startFailure } : {}), cache: resolvePath(cache), stateDir: resolvePath(stateDir), session, ...(ui ? { ui } : {}), ...(tmux ? { tmux } : {}), deliveryConfirmS: deliveryConfirmS as number, limits, limitSettings, limitRuntime: { timed: {} }, ...(quotas ? { quotas } : {}), countExternal, countReportReady, preview, agents, equivalents, watch, notify, away, manager, board, mcp, queue, reportSettleS, cleanWorktreeCache, cohort, overload, limited, collisions, cancel, usage, guideLang, capacity, disk, git, gc, startLockStaleS, setupTimeoutS, wall, hosts, ...(localHost ? { localHost } : {}), placement, perf, path: file, loaded: exists };
+  const config: GlobalConfig = { ...layer, providers, launch, ...(modelMatrix ? { modelMatrix } : {}), ...(providersConfig ? { providersConfig } : {}), ...(startFailure ? { startFailure } : {}), cache: resolvePath(cache), stateDir: resolvePath(stateDir), session, ...(ui ? { ui } : {}), ...(tmux ? { tmux } : {}), deliveryConfirmS: deliveryConfirmS as number, limits, limitSettings, limitRuntime: { timed: {} }, ...(quotas ? { quotas } : {}), countExternal, countReportReady, preview, agents, equivalents, watch, notify, away, manager, board, mcp, queue, reportSettleS, cleanWorktreeCache, cohort, ...(cohorts ? { cohorts } : {}), overload, limited, collisions, cancel, usage, guideLang, capacity, disk, git, gc, startLockStaleS, setupTimeoutS, wall, hosts, ...(localHost ? { localHost } : {}), placement, perf, path: file, loaded: exists };
   if (mirror) config.mirrorDir = resolvePath(mirror);
   if (warnings.length) config.warnings = warnings;
   return effectiveLimitConfig(config, now);

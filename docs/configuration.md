@@ -204,6 +204,7 @@ wall:
 | `wall.chats` | mapping | `nc` (`nc`, `agentctl`, `shared:*`), `hems` (`hems`, `agentctl`, `shared:*`), `agentctl` (`agentctl`, `shared:*`) | g | The chats that may name themselves with `as: "chat:<name>"`. Any other name is unknown: it reads only `agentctl` and posts nothing. |
 | `wall.chats.<name>.channels` | list | `[agentctl]` | g | Channels (patterns like `shared:*`) the chat reads and may post in (posting also needs the chat among the channel's authors). `agentctl` is always readable. |
 | `wall.chats.<name>.clients` | list | `[]` | g | MCP client names (the client's initialize name) that are this chat without an explicit `as`. |
+| `wall.chats.<name>.preamble` | string | none | g | Paragraph above the `Model: …` header of every task this chat orders (owner `chat:<name>`), after the provider preamble; at most 4000 characters. |
 | `wall.subscriptions` | mapping | own channel + `agentctl` + `shared:*` | g | Per chat (or MCP client) name: the channels whose `WALL` events `events_since` returns. Limited to what the chat reads. The owner (CLI, board) sees everything. |
 | `wall.ref_roots` | list | `[~/Projects/cache]` | g | A path in `refs` must be under one of these; nothing is read from it (refs only, no attachments). |
 | `wall.archive_after_days` | positive number | `14` | g | Watch archives closed messages after this many days since their latest status; full posts/status history and IDs remain readable. |
@@ -578,6 +579,7 @@ PL: `ui.instance_name` nadpisuje automatyczną etykietę `agentctl` / `agentctl-
 | `mcp.max_response_kb` | `8` | Limit of each serialized MCP tool result in KiB (1–1024). Larger results return fragments through `response_page`; continuation never repeats the operation. |
 | `mcp.response_budget_s` | `8` | MCP deadline in seconds (>0–50); default 8. Use 25 on heavily loaded hosts. Direct report reads bypass this shared deadline. |
 | `cohort` | `{done_grace_s: 300}` | Global cohort completion settings. |
+| `cohorts` | mapping | none | g | Per cohort name: `preamble` (paragraph above the `Model: …` header, after the provider and chat preambles) and `report_template` (text before the report protocol) of every task prompt in that cohort; at most 4000 characters each. The `new`/`queue` preview shows the spec's own prompt size and what these add. |
 | `cohort.done_grace_s` | `300` | Wait after the last observed membership or task-state change before announcing all reports ready. Adding work cancels the pending completion; persisted across watcher restarts. `0` restores immediate notices. |
 
 ## NC workflow (0.17.4)

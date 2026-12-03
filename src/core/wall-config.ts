@@ -9,7 +9,7 @@ import type { Problems } from './util.ts';
 
 export const WALL_KEYS = ['channels', 'chats', 'subscriptions', 'ref_roots', 'archive_after_days', 'remind_after_hours', 'stale_after_days'];
 export const WALL_CHANNEL_KEYS = ['authors', 'description'];
-export const WALL_CHAT_KEYS = ['channels', 'clients'];
+export const WALL_CHAT_KEYS = ['channels', 'clients', 'preamble'];
 
 /** A channel name: lower-case words, optionally one `group:` prefix (shared:sim). */
 export const WALL_CHANNEL_NAME = /^[a-z0-9][a-z0-9-]{0,39}(?::[a-z0-9][a-z0-9-]{0,39})?$/;
@@ -29,6 +29,8 @@ export interface WallChatSettings {
   channels: string[];
   /** MCP client names (from the client's initialize) that are this chat without an explicit `as`. */
   clients: string[];
+  /** CTX0278-PREAMBLE: text every task prompt this chat orders (owner chat:<name>) carries. */
+  preamble?: string;
 }
 
 export interface WallSettings {
@@ -157,7 +159,8 @@ export function parseWall(v: unknown, p: Problems): WallSettings {
         keys(raw, WALL_CHAT_KEYS, where, p);
         const channels = raw.channels === undefined ? [WALL_TOOL_CHANNEL] : stringList(raw.channels, `${where}.channels`, p, CHANNEL_PATTERN, 'channel names or patterns');
         const clients = raw.clients === undefined ? [] : stringList(raw.clients, `${where}.clients`, p, /^[\x21-\x7e][\x20-\x7e]{0,199}$/, 'MCP client names');
-        if (channels && clients) chats[name] = { channels, clients };
+        if (raw.preamble !== undefined && (typeof raw.preamble !== 'string' || raw.preamble.length > 4000)) p.add(`${where}.preamble must be text of at most 4000 characters`);
+        if (channels && clients) chats[name] = { channels, clients, ...(typeof raw.preamble === 'string' ? { preamble: raw.preamble } : {}) };
       }
       wall.chats = chats;
     }

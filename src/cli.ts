@@ -95,6 +95,8 @@ import { handleTap } from './core/usage-tap.ts';
 import { computeStats, logMarkdown, markTask, parseResult, RESULTS, renderLog, renderStats, selectHistory, statsMarkdown } from './core/history.ts';
 import type { Result } from './core/history.ts';
 import { clearSpeedHold, readSpeedHolds } from './core/speed.ts';
+import { ctxAuditTargets, renderCtxAudit } from './core/ctx-audit.ts';
+import { contextBudgetLines } from './core/prompt-extras.ts';
 import { usageSummaryLines } from './core/usage-limits.ts';
 import { usageFromSnapshot, snapshotUsageNote } from './core/usage-snapshot.ts';
 import { collectUsage, renderUsage, usageMarkdown } from './core/usage-report.ts';
@@ -540,9 +542,10 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
         const classWarnings = specs.flatMap(spec => (spec.warnings ?? []).map(warning => `WARNING ${spec.task}: ${warning}`));
         if (!opts.json) for (const warning of [...pathWarnings, ...classWarnings]) line(warning);
         const planLines = opts.dryRun || opts.agent === false ? [] : usageSummaryLines(ctx.config, specs.map((s) => (opts.agent && !s.pin ? { ...s, agent: opts.agent } : s)), ctx.runner.now());
-        if (opts.clip && !(await confirmAction(ctx, summarizeSpecs(specs, planLines), 'Start?', Boolean(opts.yes) || Boolean(opts.dryRun)))) return;
+        if (opts.clip && !(await confirmAction(ctx, summarizeSpecs(specs, planLines, ctx.config), 'Start?', Boolean(opts.yes) || Boolean(opts.dryRun)))) return;
         // Without the summary of --clip: only what there is to say (a plan that is n/d is not worth a line before every start).
         if (!opts.clip && !opts.json) for (const l of planLines.filter((x) => !/ n\/d/.test(x))) line(l);
+        if (!opts.clip && !opts.json) for (const spec of specs) for (const l of contextBudgetLines(spec)) line(`${spec.task}:${l.trimEnd().replace(/^ +/, ' ')}`);
         // `touches`: an active task already changes files the new one says it will touch. Printed always; asked y/N with a terminal.
         if (!opts.dryRun && opts.agent !== false) {
           const warnings = await touchWarnings(ctx, specs);
@@ -1375,6 +1378,21 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
         const hosts = Object.entries(holds);
         if (!hosts.length) return line('No speed hold: every host may start Codex tasks (forced speed: standard).');
         for (const [host, h] of hosts) line(`${host}: held since ${h.at} – ${h.task} ran at speed ${h.speed}; no Codex start until a Standard reading (agentctl speed --clear ${host})`);
+      }),
+    );
+
+  const ctxCommand = program.command('ctx').description('CTX0278: what an agent reads before it works (always-loaded instructions and must-read docs).');
+  ctxCommand
+    .command('audit')
+    .description('Always-loaded files (CLAUDE.md with its @ imports, CLAUDE.md of the parent folders, AGENTS.md) and the docs a "read … before" / "przeczytaj … przed" rule names, with KB and estimated tokens. Warns above 12 KB always-loaded, 20 KB must-read and 30 KB for a single doc.')
+    .option('--repo <path>', 'repository folder (default: the current folder)')
+    .option('--task <task>', 'the worktree(s) of this task')
+    .option('--json', 'machine-readable output')
+    .action(
+      guarded(async (opts: { repo?: string; task?: string; json?: boolean }) => {
+        const audits = ctxAuditTargets(contextFor(false, { migrate: false }).config, opts);
+        if (opts.json) return line(JSON.stringify(audits, null, 2));
+        for (const a of audits) for (const l of renderCtxAudit(a)) line(l);
       }),
     );
 

@@ -2,9 +2,11 @@ import path from 'node:path';
 import { missingLinkTargets } from './links.ts';
 import type { ResolvedSpec } from './spec.ts';
 import { matrixPreviewLines, promptSizeLines } from './matrix.ts';
+import type { GlobalConfig } from './config.ts';
+import { contextBudgetLines, promptSizeLine } from './prompt-extras.ts';
 
 /** Human-readable summary of what `new` is about to start (shown before the y/N question). */
-export function summarizeSpecs(specs: ResolvedSpec[], extra: string[] = []): string[] {
+export function summarizeSpecs(specs: ResolvedSpec[], extra: string[] = [], config?: Pick<GlobalConfig, 'providersConfig' | 'wall' | 'cohorts'>): string[] {
   const lines: string[] = [];
   for (const spec of specs) {
     const primary = spec.repos[0];
@@ -25,7 +27,7 @@ export function summarizeSpecs(specs: ResolvedSpec[], extra: string[] = []): str
     lines.push(...(spec.linkWarnings ?? []).map(w => `  WARNING: ${w}`));
     lines.push(...(spec.warnings ?? []).map(w => `  WARNING: ${w}`));
     lines.push(...missingLinkTargets(spec.links, primary?.worktree).map(w => `  WARNING: ${w}`));
-    lines.push(`  prompt:   ${spec.prompt.length} characters`);
+    lines.push(config ? promptSizeLine(config, spec) : `  prompt:   ${spec.prompt.length} characters`, ...contextBudgetLines(spec));
   }
   return [...lines, ...extra];
 }
