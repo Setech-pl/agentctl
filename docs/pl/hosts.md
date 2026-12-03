@@ -197,7 +197,7 @@ hosts:
       processes: [ComfyUI, ExampleGame.exe]
       gpu_busy_pct: 70
       yield: stop-new
-perf: {wait_max: 30m, max_artifact_mb: 2048}
+perf: {wait_max: 30m, max_artifact_mb: 2048, holder_wait_max: 15m}
 ```
 
 - `host: auto` sprawdza globalne miejsce na koncie, limity hosta, klon, zainstalowany i zalogowany CLI, próbkę z ostatniej minuty, dysk, obciążenie i dostępność. Preferuje host powiązanego worktree, potem wybiera najmniej zajęty host i rozstrzyga remis przez `placement.prefer`. Przy niedostępnym PC kolejka czeka na lokalny start do upływu `failover_after`. Uruchomione zadanie zostaje na swoim hoście.
@@ -230,7 +230,7 @@ Uruchom pomiar HEMS w Windows przez ~/src/hems/scripts/perf/win/measure.ps1 na p
 Zapisz wyniki w results/ oraz werdykt wydajności w raporcie.
 ```
 
-Zlecenie czeka na najbliższą 03:00 czasu Maca oraz raport integracji z werdyktem PASS dla wskazanej kohorty lub wzorca zadania. `start_after` przyjmuje datę ISO. Gotowy perf rezerwuje cały PC do końca pomiaru. Po `perf.wait_max` zlecenie jest wstrzymane do `agentctl queue retry PERF-HEMS`. Rsync z weryfikacją sum kontrolnych przenosi katalog z buildem, z worktree zadania Maca lub ze ścieżki absolutnej. Wyniki trafiają do `PERF-HEMS.results/` obok raportu, po czym PC usuwa przesłany build. Dyspozytor transportuje wyniki, a zadanie ocenia regresję.
+Zlecenie czeka na najbliższą 03:00 czasu Maca oraz raport integracji z werdyktem PASS dla wskazanej kohorty lub wzorca zadania. `start_after` przyjmuje datę ISO. Gotowy perf rezerwuje cały PC do końca pomiaru. Po `perf.wait_max` zlecenie jest wstrzymane do `agentctl queue retry PERF-HEMS`. Rsync z weryfikacją sum kontrolnych przenosi katalog z buildem, z worktree zadania Maca lub ze ścieżki absolutnej. Wyniki trafiają do `PERF-HEMS.results/` obok raportu, po czym PC usuwa przesłany build. Dyspozytor transportuje wyniki, a zadanie ocenia regresję. Działające zadanie perf trzyma host na wyłączność aż do raportu, zamknięcia, anulowania lub martwego okna; `status`, board i `hosts` pokazują, kto trzyma rezerwację, od kiedy i w jakim stanie (np. „needs-trust – czeka na zaufanie folderu”). Gdy posiadacz czeka na właściciela dłużej niż `perf.holder_wait_max` (domyślnie 15m), agentctl mówi o tym raz (powiadomienie i notatka WALL). Spec `perf: {exclusive: false}` zachowuje harmonogram perf, ale dzieli host z innymi zadaniami.
 
 Od 0.27.8 zadanie zdalne, którego okno zniknęło przy osiągalnym hoście, ma stan `dead` (wznów je albo zamknij), a nie `needs-input`;
 `resume` sprawdza zdalne worktree jednym poleceniem SSH na host, więc wywołanie MCP mieści się w budżecie odpowiedzi; sonda hosta

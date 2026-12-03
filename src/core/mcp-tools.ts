@@ -15,6 +15,7 @@ import { watchSnapshotPath, watchSnapshotTime, watchSnapshotWarning, watchStepWa
 import { peakLines, peakHold } from './peak.ts';
 import { pulledOpen, pulledSummary, pulledCohortTasks, checkPulledClose } from './pulled.ts';
 import { holdUntil, readProviderHoldState, providerHoldText, providerHoldLines } from './provider-hold.ts';
+import { statusBanners } from './status-banners.ts';
 import { withStartLock } from './start-lock.ts';
 import { commitQueueAdd } from './queue.ts';
 import { acceptConsult, planConsult } from './consult.ts';
@@ -389,6 +390,7 @@ async function runStatus(deps: McpDeps, args: { all?: boolean | undefined; cohor
   extra.push(...serverLines(deps, ctx));
   const colliding = shown.filter((r) => r.collide.length > 0);
   if (colliding.length > 0) extra.push(`⚠${colliding.length} tasks overlap; overlap has details.`);
+  extra.push(...statusBanners(ctx.config, rows, ctx.runner.now()));
   extra.push(...peakLines(ctx.config, ctx.runner.now()));
   extra.push(...providerHoldLines(ctx.config, ctx.runner.now()));
   extra.push(...reservationLines(ctx.config, ctx.runner.now()));
@@ -2776,7 +2778,7 @@ async function snapshotRead(deps: McpDeps, ctx: Context, name: string, args: Rec
       const shown = rows.slice(offset, offset + limit);
       const statusData = { tasks: [...shown.map(statusRowForChat), ...queue.filter((q: { task: string }) => !rows.some(r => r.task === q.task)).map((q: { task: string; status: string; startCondition: string }) => ({...q, state: q.status === 'queued' ? 'registered' : q.status}))], disk: snap.capacity.disk, ...(retainedRows ? {snapshot_note: note} : {}), ...(args.capacity || args.detail ? { capacity: capacitySnapshot(snap.capacity) } : {}) };
       const overlaps = shown.filter(r => r.collide.length > 0).length;
-      text = [statusLine(rows, allRows.length - rows.length), ...(overlaps ? [`⚠${overlaps} tasks overlap; overlap has details.`] : []), diskLine(snap.capacity.disk), ...reservationLines(ctx.config, now), ...providerHoldLines(ctx.config, ctx.runner.now()), ...peakLines(ctx.config, ctx.runner.now()), ...shown.filter(r => !pulledOpen(r)).map(compactStatus), ...pulledSummary(shown), ...shown.filter(pulledOpen).map(compactStatus), ...queue.map((q: {task: string; owner?: string; startCondition: string}) => `${q.task}${q.owner ? ` (${q.owner})` : ''}: ${q.startCondition}`), ...(args.capacity ? snapshotLines(capacitySnapshot(snap.capacity)) : [])].join('\n');
+      text = [statusLine(rows, allRows.length - rows.length), ...(overlaps ? [`⚠${overlaps} tasks overlap; overlap has details.`] : []), diskLine(snap.capacity.disk), ...statusBanners(ctx.config, allRows, now), ...reservationLines(ctx.config, now), ...providerHoldLines(ctx.config, ctx.runner.now()), ...peakLines(ctx.config, ctx.runner.now()), ...shown.filter(r => !pulledOpen(r)).map(compactStatus), ...pulledSummary(shown), ...shown.filter(pulledOpen).map(compactStatus), ...queue.map((q: {task: string; owner?: string; startCondition: string}) => `${q.task}${q.owner ? ` (${q.owner})` : ''}: ${q.startCondition}`), ...(args.capacity ? snapshotLines(capacitySnapshot(snap.capacity)) : [])].join('\n');
       const capacity: Capacity = snap.capacity;
       const [change] = capacityChangeLine(deps, ctx, capacity.providers.map(p => ({
         provider: p.provider, windows: p.windows, free: p.slots.free,

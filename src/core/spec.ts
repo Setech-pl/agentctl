@@ -235,7 +235,7 @@ export interface ResolveContext {
 /** Task IDs whose window name is one agentctl uses for itself (`watch`, `board`, `manager`). */
 export const RESERVED_TASK_IDS = ['WATCH', 'BOARD', 'MANAGER'];
 
-export const SPEC_KEYS = ['task', 'agent', 'class', 'model', 'effort', 'repos', 'links', 'setup', 'env', 'review_of', 'review', 'merge_base_check', 'report', 'pin', 'remote_control', 'weight', 'priority', 'after', 'after_verdict', 'touches', 'cohort', 'owner', 'wall', 'read_only', 'host', 'integration', 'keep_cache', 'peak_ok', 'base_task', 'reuse_worktree', 'artifacts', 'results', 'start_after', 'at', 'on_pass', 'model_pin', 'effort_pin', 'effort_pin_reason'];
+export const SPEC_KEYS = ['task', 'agent', 'class', 'model', 'effort', 'repos', 'links', 'setup', 'env', 'review_of', 'review', 'merge_base_check', 'report', 'pin', 'remote_control', 'weight', 'priority', 'after', 'after_verdict', 'touches', 'cohort', 'owner', 'wall', 'read_only', 'host', 'integration', 'keep_cache', 'peak_ok', 'base_task', 'reuse_worktree', 'artifacts', 'results', 'start_after', 'at', 'on_pass', 'perf', 'model_pin', 'effort_pin', 'effort_pin_reason'];
 export const REPO_KEYS = ['path', 'worktree', 'base', 'base_task', 'branch', 'setup'];
 
 function label(raw: RawSpec): string {

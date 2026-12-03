@@ -1737,6 +1737,16 @@
       "ready timeout: the window stays, start-failure-screen.txt is saved, the failure line, queue_list and peek name it; queue_retry closes the window and starts again"
     ]
   },
+  "PERF0279": {
+    "rev": "v0.27.8",
+    "outcome": "IMPORT-ERROR",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "PERF0279: the perf holder is shown with its state, said once after holder_wait_max, freed by its report; exclusive: false shares the host",
+      "PERF0279: the perf holder is shown with its state, said once after holder_wait_max, freed by its report; exclusive: false shares the host"
+    ]
+  },
   "POLL0276-WARN": {
     "rev": "v0.27.5",
     "outcome": "FAILS",

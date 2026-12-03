@@ -378,7 +378,7 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
   const configParts = configWarning && /^(config invalid since .+?) – (using version from .+?): (.*)$/.exec(configWarning);
   const configLines = configParts ? configParts.slice(1) : configWarning ? [configWarning] : [];
   const configBanner = configLines.map((text, index) => h(Text, { key: `config-${index}`, color: 'yellow', wrap: 'truncate-end' }, text));
-  const configBannerHeight = configLines.length;
+  const configBannerHeight = configLines.length + (state.banners?.length ?? 0);
   const rowsForBody = Math.max(3, state.height - 5 - panel.length - (mline ? 1 : 0) - (state.disk ? 1 : 0) - (watchAge ? 1 : 0) - (limitBanner ? 1 : 0) - configBannerHeight);
   const previewRoom = Math.max(1, rowsForBody - (state.preview?.model ? 3 : 1));
   useInput((input, key) => {
@@ -447,7 +447,7 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
           h(TaskList, { state, width: layout.listWidth, capacity: rowsForBody - 1, icons: ctx.config.watch.windowIcons, selection: listStyle, versions: ctx.config.board.modelVersions }),
           layout.showPreview ? h(Preview, { state, width: layout.previewWidth, room: previewRoom }) : null,
         );
-  return h(Box, { flexDirection: 'column', width: state.width, height: state.height }, header, ...configBanner, limitBanner, fullScreen ? null : diskBox, fullScreen ? null : limitsBox, fullScreen ? null : watchBox, fullScreen ? null : managerBox, fullScreen ? null : panelBox, h(Box, { flexGrow: 1, flexDirection: 'column' }, body), h(Footer, { state, hint: navigationHint(ctx.config.board.returnKey) }));
+  return h(Box, { flexDirection: 'column', width: state.width, height: state.height }, header, ...configBanner, ...(state.banners ?? []).map((text, index) => h(Text, { key: `banner-${index}`, color: 'yellow', wrap: 'truncate-end' }, text)), limitBanner, fullScreen ? null : diskBox, fullScreen ? null : limitsBox, fullScreen ? null : watchBox, fullScreen ? null : managerBox, fullScreen ? null : panelBox, h(Box, { flexGrow: 1, flexDirection: 'column' }, body), h(Footer, { state, hint: navigationHint(ctx.config.board.returnKey) }));
 }
 
 /** Show the board until the user quits; resolves when it is gone. Needs a terminal. */

@@ -718,3 +718,41 @@ it('REMOTEREPORT0279: the agent is told the host report path; a report under <wo
   assert.equal(rows[0]!.state, 'report-ready');
   assert.equal(fs.readFileSync(mac, 'utf8'), text);
 });
+
+/*
+ * PERF0279 (agentctl-698, prod 03.12): an exclusive perf task held the PC for 1h38m while it waited for folder trust; 11 PC tasks queued
+ * behind it and nothing said who held the host or why. The holder, its age and state are shown; a holder waiting for the owner longer
+ * than perf.holder_wait_max is said once; `perf: {exclusive: false}` shares the host; a report frees it.
+ */
+it('PERF0279: the perf holder is shown with its state, said once after holder_wait_max, freed by its report; exclusive: false shares the host', async () => {
+  const { statusBanners } = await import('../src/core/status-banners.ts');
+  const { checkHostLimit } = await import('../src/core/host-limits.ts');
+  const w = world('claude', 'perf: {holder_wait_max: 10m}\n');
+  await assert.rejects(newTasks(w.ctx, [w.spec('R-1', 'class: perf')], { waitTrust: false, trackStart: true }), /waits for folder trust/);
+  const rows = await collectStatus(w.ctx, { progress: false });
+  assert.equal(rows[0]!.state, 'needs-trust');
+  const banner = statusBanners(w.config, rows, w.runner.now()).join('\n');
+  assert.match(banner, /perf \[pc\]: R-1 trzyma rezerwację od \d\d:\d\d \(.*\), stan needs-trust – czeka na zaufanie folderu/);
+  assert.match(checkHostLimit(w.config, { host: 'pc', agent: 'codex' }, await liveWindows(w.ctx)) ?? '', /exclusive perf reservation/);
+  const notices: string[] = [], memory = new WatchMemory(), notify = { notify: async (_t: string, text: string) => { notices.push(text); } };
+  await watchTick(w.ctx, memory, notify);
+  await w.runner.sleep(600_001);
+  await watchTick(w.ctx, memory, notify);
+  await w.runner.sleep(60_000);
+  await watchTick(w.ctx, memory, notify);
+  assert.equal(notices.filter(n => n.includes('perf.holder_wait_max')).length, 1, JSON.stringify(notices));
+  assert.equal(readJournal(w.config).filter(e => e.kind === 'perf-holder').length, 1);
+  await acceptTrust(w);
+  const text = `Werdykt: PASS\n<!-- agentctl:attempt ${w.record().attemptId} -->\n\n\`\`\`agentctl-outputs\nversion: 1\nverdict: PASS\ncommits: []\nintegrate: []\ndecisions: []\nactions: []\nchecks: []\nnotes: []\n\`\`\`\n<!-- agentctl:report-end -->\n`;
+  fs.writeFileSync(w.record().remoteReport!, text);
+  w.tmux.windows[0]!.screen = ready();
+  const done = await collectStatus(w.ctx, { progress: false });
+  assert.equal(done[0]!.state, 'report-ready');
+  assert.equal(checkHostLimit(w.config, { host: 'pc', agent: 'codex' }, await liveWindows(w.ctx, done)), undefined, 'the report frees the host');
+  assert.deepEqual(statusBanners(w.config, done, w.runner.now()), []);
+  const shared = world('claude');
+  await assert.rejects(newTasks(shared.ctx, [shared.spec('R-1', 'class: perf\nperf: {exclusive: false}')], { waitTrust: false, trackStart: true }), /waits for folder trust/);
+  assert.equal(shared.record().perf?.exclusive, false);
+  assert.equal(checkHostLimit(shared.config, { host: 'pc', agent: 'codex' }, await liveWindows(shared.ctx)), undefined, 'a shared perf task does not hold the host');
+  assert.deepEqual(statusBanners(shared.config, await collectStatus(shared.ctx, { progress: false }), shared.runner.now()), []);
+});

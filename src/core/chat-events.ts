@@ -285,6 +285,7 @@ const KIND_LABEL: Record<JournalEntry['kind'], string> = {
   'host-sync': 'Synchronizacja gałęzi',
   'host-availability': 'Dostępność hosta',
   'perf-transfer': 'Transfer perf',
+  'perf-holder': 'REZERWACJA PERF',
   'host-unreachable': 'HOST NIEDOSTĘPNY',
   'host-recovered': 'HOST OSIĄGALNY',
   'watch-resumed': 'WATCH',

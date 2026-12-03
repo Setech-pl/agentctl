@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| PERF0279 | A perf holder waited 1h38m for folder trust while 11 PC tasks queued behind it; nothing said who held the host, since when or why, and no spec could share the host. | `tests/host-tasks.test.ts` (`^PERF0279:`) | 0.27.9 | cannot run on v0.27.8: the code under test did not exist there (import error) |
 | REMOTEREPORT0279 | A host task whose spec said report: ~/… wrote its report on the host where watch never looked; the task stayed working and kept the perf reservation. | `tests/host-tasks.test.ts` (`^REMOTEREPORT0279:`) | 0.27.9 | fails on v0.27.8 (1 failing of 1) |
 | REMOTESTART0279 | After a failed remote start a retry or a replacement with another agent and the same task id failed on "remote worktree already exists" or "task window already exists". | `tests/host-tasks.test.ts` (`^REMOTESTART0279:`) | 0.27.9 | fails on v0.27.8 (2 failing of 2) |
 | REMOTEENV0279 | A remote Codex task got CODEX_HOME (and other provider homes) of the Mac in its launch script, so the CLI on the host used a Mac directory. | `tests/host-tasks.test.ts` (`^REMOTEENV0279:`) | 0.27.9 | fails on v0.27.8 (1 failing of 1) |

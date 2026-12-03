@@ -1,4 +1,5 @@
 import { waitingPerfReservation } from './queue.ts';
+import { exclusivePerf } from './perf-spec.ts';
 import { resolveBorrowedWorktree } from './borrow-worktree.ts';
 import { hostAvailability } from './host-availability.ts';
 import { readHostsCache } from './hosts.ts';
@@ -183,14 +184,14 @@ export async function newTasks(ctx: Context, requested: ResolvedSpec[], opts: Ne
     for (const spec of specs) {
       if (!spec.host) assertWorktreeVolumes(spec.repos, spec.task, true);
       const name = spec.host ?? 'local';
-      const perf = spec.host && !spec.perf ? waitingPerfReservation(ctx.config, spec.host, ctx.runner.now()) : undefined;
+      const perf = spec.host && !exclusivePerf(spec.perf) ? waitingPerfReservation(ctx.config, spec.host, ctx.runner.now()) : undefined;
       if (perf) throw new AgentctlError(`host ${name} limit reached: exclusive perf reservation (${perf})`);
       const health = readHostsCache()?.hosts.find(h => h.name === name);
       const held = hostAvailability(ctx.config, name, health, ctx.runner.now());
       if (held) throw new AgentctlError(`host ${name} limit reached: ${held}`);
     }
     const release = await claimStartPaths(ctx, 'start', localStartPaths(specs));
-    try { return { specs, release, ids: opts.queueReservation ? [] : await reserveStarts(ctx, specs.map(s => ({ ...s, perf: Boolean(s.perf) }))) }; }
+    try { return { specs, release, ids: opts.queueReservation ? [] : await reserveStarts(ctx, specs.map(s => ({ ...s, perf: exclusivePerf(s.perf) }))) }; }
     catch (error) { release(); throw error; }
   }, requested.map(spec => spec.task).join(', '));
   try {

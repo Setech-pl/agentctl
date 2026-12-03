@@ -5,6 +5,7 @@ import { applyReportDeliveries } from './report-delivery.ts';
 import { attentionTick } from './attention.ts';
 import { tmuxLoss } from './tmux-loss.ts';
 import { maintainWall, OWNER_IDENTITY, postMessage } from './wall.ts';
+import { perfHolderTick } from './perf-holder.ts';
 import { watchIntegrationGc } from './integration-gc.ts';
 import { autoClosePulled } from './pulled-auto-close.ts';
 import { applyAcceptedWrites } from './queue.ts';
@@ -496,6 +497,8 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
     ['window decorations', (rows: StatusRow[]) => decorateWindows(ctx, memory, rows)],
   ] as const) stage(name, async () => { const rows = activeRows(); if (rows) await run(rows); }, 'task delivery and reports');
   // DIALOG0278-BENIGN: a tip dialog ("Teach auto mode … 3. Don't show again") is answered and logged, not left in needs-input.
+  // PERF0279: a perf holder waiting for the owner longer than perf.holder_wait_max is said once.
+  stage('perf holders', async () => { const rows = activeRows(); if (rows) for (const l of await perfHolderTick(ctx, rows, notifier, (task, state) => { const seen = memory.tasks.get(task); return seen?.state === state ? seen.since : undefined; })) await startLog(l); }, 'transitions');
   stage('benign dialogs', async () => { const rows = activeRows(); if (rows) for (const l of await answerBenignDialogs(ctx, rows)) await startLog(l); }, 'status collection');
   stage('away', async () => {
     const awayChange = await awayTick(ctx);

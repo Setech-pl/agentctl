@@ -1,4 +1,5 @@
 import { waitingPerfReservation } from './queue.ts';
+import { exclusivePerf } from './perf-spec.ts';
 import { hostAvailability } from './host-availability.ts';
 import { readHostsCache } from './hosts.ts';
 import { chatQuotaWait } from './chat-quotas.ts';
@@ -101,7 +102,7 @@ export async function findResumable(ctx: Context, opts: { all?: boolean; rows?: 
     // A task started on a model banned since (gpt-6.2-* under 0.27.5) resumes on the matrix cell of its class.
     const ban = banReplacement(ctx.config, record.agent, record.model, record.modelClass);
     const order = ban && !('error' in ban) ? { model: ban.model, effort: ban.effort, banned: { from: `${record.model}/${record.effort}`, glob: ban.glob } } : { model: record.model, effort: record.effort };
-    out.push({ ...(record.perf ? { perf: true } : {}), owner: record.owner, host: record.host, task: row.task, window: record.window, agent: record.agent, ...order, worktree, ...(sessionId ? { sessionId } : {}), ...(originalPrompt ? {originalPrompt} : {}), ...(legacyLaunch(record) ? {explicitOnly: true} : {}), ...(ban && 'error' in ban ? { bannedError: ban.error } : {}), hasReport });
+    out.push({ ...(exclusivePerf(record.perf) ? { perf: true } : {}), owner: record.owner, host: record.host, task: row.task, window: record.window, agent: record.agent, ...order, worktree, ...(sessionId ? { sessionId } : {}), ...(originalPrompt ? {originalPrompt} : {}), ...(legacyLaunch(record) ? {explicitOnly: true} : {}), ...(ban && 'error' in ban ? { bannedError: ban.error } : {}), hasReport });
   }
   return out;
 }

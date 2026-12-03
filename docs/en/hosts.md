@@ -203,7 +203,7 @@ hosts:
       processes: [ComfyUI, ExampleGame.exe]
       gpu_busy_pct: 70
       yield: stop-new
-perf: {wait_max: 30m, max_artifact_mb: 2048}
+perf: {wait_max: 30m, max_artifact_mb: 2048, holder_wait_max: 15m}
 ```
 
 - Order with `host: auto`. With no host in the spec, the chat override takes priority, then the cohort override, then `placement.default` (initially `local`). Pin `host: pc` for Windows or GPU work and `host: local` for Keychain or Mac-only tools. Auto placement checks the account slot, host caps, repo clone, provider login, health sampled within 60 seconds, work volume, load and availability. It gives related worktrees priority and uses running task count followed by `prefer` for ties. An offline eligible PC holds local fallback for `failover_after`. An already-started task keeps its host.
@@ -215,7 +215,7 @@ perf: {wait_max: 30m, max_artifact_mb: 2048}
 
 ### Performance runs on Windows
 
-The following one-shot order runs after the next 03:00 dispatcher time and an integration PASS for the named cohort or task pattern. Use `start_after` with an ISO timestamp for a dated run. A due perf order reserves the worker while existing tasks finish. After `perf.wait_max` it stays held until `agentctl queue retry PERF-HEMS`. Keep the result verdict in the agent's report.
+The following one-shot order runs after the next 03:00 dispatcher time and an integration PASS for the named cohort or task pattern. Use `start_after` with an ISO timestamp for a dated run. A due perf order reserves the worker while existing tasks finish. After `perf.wait_max` it stays held until `agentctl queue retry PERF-HEMS`. Keep the result verdict in the agent's report. A running perf task holds its host alone until its report, close, cancel or a dead window; `status`, the board and `hosts` show the holder, since when and its state (for example "needs-trust – waits for folder trust"). A holder that waits for the owner longer than `perf.holder_wait_max` (default 15m) is said once (desktop/ntfy and a WALL note). Spec `perf: {exclusive: false}` keeps the perf schedule but shares the host with other tasks.
 
 ```sh
 cd ~

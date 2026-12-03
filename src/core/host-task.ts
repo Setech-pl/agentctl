@@ -149,7 +149,7 @@ export function remoteReportPrompt(spec: Pick<ResolvedSpec, 'prompt' | 'report' 
 
 /** REMOTEREPORT0279: where an agent on the host may have put the report besides the mirror path (`<work_dir>/reports/<TASK>/…`, `~/…` of the spec). */
 export function remoteReportCandidates(record: Pick<TaskRecord, 'task' | 'report' | 'remoteReport'>, macHome: string = os.homedir()): string[] {
-  if (!record.remoteReport) return [];
+  if (!record.remoteReport || !record.task || !record.report) return [];
   const reports = path.posix.dirname(path.posix.dirname(record.remoteReport)), base = path.basename(record.report);
   const byTask = path.posix.join(reports, record.task);
   return [...new Set([path.posix.join(byTask, path.posix.basename(record.remoteReport)), path.posix.join(byTask, base), ...(record.report.startsWith(`${macHome}/`) ? [`~/${record.report.slice(macHome.length + 1)}`] : [])])].filter(f => f !== record.remoteReport);

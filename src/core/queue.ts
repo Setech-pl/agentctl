@@ -3,6 +3,7 @@ import { matrixPreviewLines, promptSizeLines } from './matrix.ts';
 import { speedHoldText } from './speed.ts';
 import { HostUnreachable } from './host-runner.ts';
 import { choosePlacement } from './placement.ts';
+import { exclusivePerf } from './perf-spec.ts';
 import { perfExpired, perfScheduleHold } from './perf-queue.ts';
 import { refreshHostHealth } from './disk.ts';
 import { linkBaseWarnings } from './links.ts';
@@ -78,6 +79,8 @@ export interface QueueEntry {
   placement?: 'auto';
   placementReason?: string;
   perf?: boolean;
+  /** PERF0279: a perf task with `perf: {exclusive: false}`: its schedule applies, the host is shared. */
+  perfShared?: boolean;
   startAfter?: string;
   dailyAt?: string;
   onPass?: string;
@@ -409,7 +412,7 @@ async function commitQueueAddLocked(ctx: Context, items: QueueAddItem[], opts: P
       host: spec.host,
       ...(spec.reuseWorktree ? { reuseWorktree: spec.reuseWorktree } : {}),
       ...(spec.placement ? { placement: spec.placement } : {}),
-      ...(spec.perf ? { perf: true, startAfter: spec.perf.startAfter, dailyAt: spec.perf.at, onPass: spec.perf.onPass } : {}),
+      ...(spec.perf ? { ...(exclusivePerf(spec.perf) ? { perf: true } : { perfShared: true }), startAfter: spec.perf.startAfter, dailyAt: spec.perf.at, onPass: spec.perf.onPass } : {}),
       agent: spec.agent,
       model: spec.model,
       effort: spec.effort,

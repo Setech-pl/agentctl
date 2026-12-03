@@ -3,6 +3,7 @@ import { setHostPause } from './core/host-availability.ts';
 import { linkBaseWarnings } from './core/links.ts';
 import { peakLines } from './core/peak.ts';
 import { holdUntil, providerHoldLines } from './core/provider-hold.ts';
+import { statusBanners } from './core/status-banners.ts';
 import { pulledCohortTasks, checkPulledClose } from './core/pulled.ts';
 import { acceptConsult, planConsult } from './core/consult.ts';
 import { dryCloseTimingPreview, dryQueueTimingPreview, measureReadTimings, renderReadTimings } from './core/doctor-timings.ts';
@@ -477,7 +478,7 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
       if (!fresh) await writeHostsCache(ctx.runner, health, deps.env ?? process.env);
       const placement = await hostPlacementStats(ctx, health);
       if (opts.json) return line(JSON.stringify({ cached: Boolean(fresh), hosts: health, placement }, null, 2));
-      const text = [...renderHostsHealth(health), ...placement.map(h => `[${h.name}] ${h.availability} · active ${h.running}/${h.max_total ?? '∞'}${h.perf ? ` · perf ${h.perf}` : ''}`)].join('\n') + '\n';
+      const text = [...renderHostsHealth(health), ...placement.map(h => `[${h.name}] ${h.availability} · active ${h.running}/${h.max_total ?? '∞'}${h.perf_holder ? ` · ${h.perf_holder}` : h.perf ? ` · perf ${h.perf}` : ''}`)].join('\n') + '\n';
       if (opts.clip) {
         const copy = await writeClipboard(ctx.runner, text);
         if (copy.ok) return line(`Copied hosts to the clipboard (${copy.tool}).`);
@@ -923,7 +924,7 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
         const disk = await collectDisk(ctx);
         if (opts.json) return line(JSON.stringify(rows, null, 2));
         for (const m of listCohorts(ctx.config).filter(m => m.note?.startsWith('CONSULT ') && (cohort === undefined || m.name === cohort))) line(`${m.name}: ${m.note}`);
-        for (const hold of [...providerHoldLines(ctx.config, ctx.runner.now()), ...reservationLines(ctx.config, ctx.runner.now()), ...peakLines(ctx.config, ctx.runner.now())]) line(hold);
+        for (const hold of [...statusBanners(ctx.config, rows, ctx.runner.now()), ...providerHoldLines(ctx.config, ctx.runner.now()), ...reservationLines(ctx.config, ctx.runner.now()), ...peakLines(ctx.config, ctx.runner.now())]) line(hold);
         if (opts.detail) line(machineLine(collectMachine(ctx.config)));
         line(diskLine(disk));
         if (rows.length === 0) {

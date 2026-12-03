@@ -3,6 +3,7 @@ import { checkHostLimit } from './host-limits.ts';
 import { mapEffort } from './equivalents.ts';
 import { missingBaseFailure } from './git.ts';
 import { validateLaunch } from './safety.ts';
+import { exclusivePerf } from './perf-spec.ts';
 import { provider, alternatives } from './providers/registry.ts';
 import { pendingStarts } from './start-lock.ts';
 import { inspectReport } from './report-state.ts';
@@ -77,7 +78,7 @@ export async function liveWindows(ctx: Context, knownRows?: StatusRow[], ignoreR
     const record = recordByWindow.get(window);
     if (record?.closed || record?.cancelled) return [];
     const reportReady = rows.some(r => r.windowName === window && r.state === 'report-ready');
-    return [agent ? { window, agent, host: record?.host, perf: Boolean(record?.perf), ...(record?.owner ? {owner: record.owner} : {}), ...(neverReady(window) ? { counted: false } : reportReady ? { reportReady: true, counted: configCountsReady(ctx) } : {}) } : { window }];
+    return [agent ? { window, agent, host: record?.host, perf: exclusivePerf(record?.perf), ...(record?.owner ? {owner: record.owner} : {}), ...(neverReady(window) ? { counted: false } : reportReady ? { reportReady: true, counted: configCountsReady(ctx) } : {}) } : { window }];
   });
   // Places held by the user (`limits reserve`) and sessions outside agentctl count against the limit like its own windows.
   return [...windows, ...pendingStarts(ctx.config).filter(r => r.id !== ignoreReservation && !names.includes(r.window)).map(r => ({ window: r.window, agent: r.agent, host: r.host, perf: r.perf, ...(r.owner ? {owner: r.owner} : {}), kind: 'starting' as const })), ...(await slotHolders(ctx))];
@@ -214,7 +215,7 @@ export async function planBatch(ctx: Context, specs: ResolvedSpec[], opts: PlanO
       const hostProblem = checkHostLimit(config, spec, occupied());
       if (hostProblem) p.add(`${at} ${hostProblem}`);
     }
-    planned.push({ window: spec.window, agent: spec.agent, host: spec.host, owner: spec.owner, perf: Boolean(spec.perf) });
+    planned.push({ window: spec.window, agent: spec.agent, host: spec.host, owner: spec.owner, perf: exclusivePerf(spec.perf) });
 
     // 4. worktrees
     for (const repo of opts.previewOnly || spec.host || spec.placement || spec.reviewMode || spec.reuseWorktree ? [] : spec.repos) {

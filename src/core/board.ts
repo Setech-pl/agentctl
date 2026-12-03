@@ -5,6 +5,7 @@ import { formatLocalTime } from './util.ts';
 import { peakState } from './peak.ts';
 import { pulledOpen, pulledCohortTasks } from './pulled.ts';
 import { providerHoldText } from './provider-hold.ts';
+import { statusBanners } from './status-banners.ts';
 import type { RefreshClock } from '../board/refresh-scheduler.ts';
 import { attachHint } from './tmux-socket.ts';
 import { provider as providerAdapter, PROVIDERS } from './providers/registry.ts';
@@ -242,6 +243,8 @@ export interface BoardState {
   wall: WallBoardData | null;
   /** Remote hosts (config `hosts:`): compact summaries from the on-disk cache; null when no hosts are configured. */
   hosts: HostsBoardSummary[] | null;
+  /** Lines on top of the board (status-banners.ts): a perf holder, a dead watch, a provider plan wait. */
+  banners?: string[];
 }
 
 /** The cursor stands on the line of the manager (it is no task: Enter goes to its window). */
@@ -823,11 +826,12 @@ export interface BoardSnapshot {
   refreshedAt: string;
   /** Remote host summaries from the health cache; absent when no hosts are configured. */
   hosts?: HostsBoardSummary[];
+  banners?: string[];
 }
 
 /** Keep the selection when the task is still there, otherwise take the first row. */
 export function applySnapshot(state: BoardState, snap: BoardSnapshot): BoardState {
-  const next: BoardState = { ...state, rows: snap.rows, pulledCollapseAfter: snap.pulledCollapseAfter ?? state.pulledCollapseAfter, now: snap.now ?? state.now, queue: snap.queue ?? [], queuePaused: snap.queuePaused ?? false, disk: snap.disk ?? null, plans: snap.plans ?? null, resumable: snap.resumable ?? [], away: snap.away ?? null, manager: snap.manager ?? null, cohortNotes: snap.cohortNotes ?? state.cohortNotes, archivedCohorts: snap.archivedCohorts ?? state.archivedCohorts, cohortsRecent: snap.cohortsRecent ?? state.cohortsRecent, hosts: snap.hosts === undefined ? state.hosts : snap.hosts, refreshedAt: snap.refreshedAt, loadError: null };
+  const next: BoardState = { ...state, rows: snap.rows, pulledCollapseAfter: snap.pulledCollapseAfter ?? state.pulledCollapseAfter, now: snap.now ?? state.now, queue: snap.queue ?? [], queuePaused: snap.queuePaused ?? false, disk: snap.disk ?? null, plans: snap.plans ?? null, resumable: snap.resumable ?? [], away: snap.away ?? null, manager: snap.manager ?? null, cohortNotes: snap.cohortNotes ?? state.cohortNotes, archivedCohorts: snap.archivedCohorts ?? state.archivedCohorts, cohortsRecent: snap.cohortsRecent ?? state.cohortsRecent, hosts: snap.hosts === undefined ? state.hosts : snap.hosts, banners: snap.banners ?? [], refreshedAt: snap.refreshedAt, loadError: null };
   const listed = navTasks(next);
   const selected = state.selected !== null && listed.includes(state.selected) ? state.selected : firstSelectable(listed);
   const preview = snap.preview && snap.preview.task === selected ? snap.preview : selected === state.selected ? state.preview : null;
@@ -911,7 +915,7 @@ export async function loadBoard(ctx: Context, selected: string | null, cache: Pr
   if (selected?.startsWith('@pulled:')) {
     const cohort = selected.slice(8);
     const tasks = rows.filter(r => pulledOpen(r) && groupOf(r.cohort) === cohort).map(r => r.task);
-    return { rows, queue, queuePaused, disk, plans, resumable, away: awayView(config), manager, archivedCohorts, cohortNotes, cohortsRecent: config.board.cohortsRecent, pulledCollapseAfter: config.board.pulledCollapseAfter, now, preview: { task: selected, lines: ['Odebrane, do zamknięcia:', ...tasks, 'Enter rozwija · B zamyka po potwierdzeniu; worktree pozostają.'] }, refreshedAt: clock(now) };
+    return { rows, queue, queuePaused, disk, plans, resumable, away: awayView(config), manager, archivedCohorts, cohortNotes, cohortsRecent: config.board.cohortsRecent, pulledCollapseAfter: config.board.pulledCollapseAfter, banners: statusBanners(config, statusRows, now), now, preview: { task: selected, lines: ['Odebrane, do zamknięcia:', ...tasks, 'Enter rozwija · B zamyka po potwierdzeniu; worktree pozostają.'] }, refreshedAt: clock(now) };
   }
   const queued = queue.find((v) => v.entry.task === selected);
   // Remote hosts: from the on-disk health cache only — the board never opens network connections on a refresh.
@@ -924,9 +928,9 @@ export async function loadBoard(ctx: Context, selected: string | null, cache: Pr
     } catch (e) {
       lines = [`(cannot read the window: ${errorMessage(e)})`];
     }
-    return { rows, queue, queuePaused, disk, plans, resumable, away: awayView(config), manager, archivedCohorts, cohortNotes, cohortsRecent: config.board.cohortsRecent, ...hostsSnap, pulledCollapseAfter: config.board.pulledCollapseAfter, now, preview: { task: MANAGER_SELECT, lines }, refreshedAt: clock(now) };
+    return { rows, queue, queuePaused, disk, plans, resumable, away: awayView(config), manager, archivedCohorts, cohortNotes, cohortsRecent: config.board.cohortsRecent, ...hostsSnap, pulledCollapseAfter: config.board.pulledCollapseAfter, banners: statusBanners(config, statusRows, now), now, preview: { task: MANAGER_SELECT, lines }, refreshedAt: clock(now) };
   }
-  if (queued) return { rows, queue, queuePaused, disk, plans, resumable, away: awayView(config), manager, archivedCohorts, cohortNotes, cohortsRecent: config.board.cohortsRecent, ...hostsSnap, pulledCollapseAfter: config.board.pulledCollapseAfter, now, preview: { task: queued.entry.task, model: `${queued.entry.agent} · model: ${queued.entry.model} · effort: ${queued.entry.effort}`, lines: queuePreview(queued) }, refreshedAt: clock(now) };
+  if (queued) return { rows, queue, queuePaused, disk, plans, resumable, away: awayView(config), manager, archivedCohorts, cohortNotes, cohortsRecent: config.board.cohortsRecent, ...hostsSnap, pulledCollapseAfter: config.board.pulledCollapseAfter, banners: statusBanners(config, statusRows, now), now, preview: { task: queued.entry.task, model: `${queued.entry.agent} · model: ${queued.entry.model} · effort: ${queued.entry.effort}`, lines: queuePreview(queued) }, refreshedAt: clock(now) };
   // The selected task; else the first one the list shows (not a hidden, closed or finished one).
   const target = rows.find((r) => r.task === selected) ?? rows.find((r) => !r.hidden && !r.finished) ?? rows.find((r) => !r.hidden) ?? rows[0];
   let preview: Preview | null = null;
@@ -947,7 +951,7 @@ export async function loadBoard(ctx: Context, selected: string | null, cache: Pr
     if (target.promptQueue?.length) notes.push(`${target.promptQueue.length} messages (${target.promptDelivery ?? 'queued'})`);
     preview = { task: target.task, model: `${target.agent} · model: ${target.model} · effort: ${target.effort}`, lines, ...(notes.length > 0 ? { note: notes.join(' · ') } : {}) };
   }
-  return { rows, queue, queuePaused, disk, plans, resumable, away: awayView(config), manager, archivedCohorts, cohortNotes, cohortsRecent: config.board.cohortsRecent, ...hostsSnap, pulledCollapseAfter: config.board.pulledCollapseAfter, now, preview, refreshedAt: clock(now) };
+  return { rows, queue, queuePaused, disk, plans, resumable, away: awayView(config), manager, archivedCohorts, cohortNotes, cohortsRecent: config.board.cohortsRecent, ...hostsSnap, pulledCollapseAfter: config.board.pulledCollapseAfter, banners: statusBanners(config, statusRows, now), now, preview, refreshedAt: clock(now) };
 }
 
 /** The preview of a queued task: what it will run, what it waits for, how it ends if it failed, and the start of its prompt. */
@@ -1244,10 +1248,10 @@ export async function loadViewLines(ctx: Context, what: ViewKind): Promise<strin
     const rows = await collectStatus(ctx, { cachedOnly: true, progress: false, shallowClosed: true });
     const loads = collectLimits(ctx.config, await liveWindows(ctx, rows));
     const lines = ['1–9: przełącz ręczną rezerwację hosta', ...hostsViewLines(health, cache?.writtenAt)];
-    const stats = await hostPlacementStats(ctx, health);
+    const stats = await hostPlacementStats(ctx, health, rows);
     for (const [index, stat] of stats.entries()) {
       const host = stat.name;
-      lines.push(`${index + 1}. [${host}] ${stat.availability} · ${stat.running}/${stat.max_total ?? '∞'}${stat.perf ? ` · perf ${stat.perf}` : ''}${stat.waiting_perf.length ? ` · perf oczekuje: ${stat.waiting_perf.join(', ')}` : ''}`);
+      lines.push(`${index + 1}. [${host}] ${stat.availability} · ${stat.running}/${stat.max_total ?? '∞'}${stat.perf_holder ? ` · ${stat.perf_holder}` : stat.perf ? ` · perf ${stat.perf}` : ''}${stat.waiting_perf.length ? ` · perf oczekuje: ${stat.waiting_perf.join(', ')}` : ''}`);
       for (const p of loads.hosts?.find(h => h.host === host)?.providers ?? []) lines.push(`  ${p.agent}: ${p.used}/${p.limit ?? 'unbounded'}, free ${p.free ?? 'unbounded'} (account limits/holds also apply)`);
       for (const row of rows.filter(r => (r.host ?? 'local') === host)) lines.push(`  [${host}] ${row.task}: ${row.state}`, ...(row.host ? [`    ${remoteAttachHint(ctx.config, {host, window: row.windowName})}`] : []));
       for (const e of readQueue(ctx.config).filter(e => e.host === host)) lines.push(`  [${host}] ${e.task}: ${e.status}`);
