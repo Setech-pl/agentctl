@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| WATCHDEAD0279 | The dev watch was dead for more than 30 minutes and nobody noticed: status, events_since, board and doctor had no top alarm with the restart command, and no notification fired. | `tests/watch-snapshot.test.ts` (`^WATCHDEAD0279:`) | 0.27.9 | cannot run on v0.27.8: the code under test did not exist there (import error) |
 | WATCHHOST0279 | After watch --restart status collection and host sampling were skipped for over 30 minutes ("brak świeżej próbki hosta", stale hosts cache) behind a slow host. | `tests/host-tasks.test.ts` (`^WATCHHOST0279:`) | 0.27.9 | fails on v0.27.8 (1 failing of 1) |
 | QUEUEHOLD0279 | "perf: przekroczono wait_max (queue retry)" was a dead end: the hold stayed for hours with the PC idle, queue_retry said "is queued, not failed" and queue_up did not clear it. | `tests/host-tasks.test.ts` (`^QUEUEHOLD0279:`) | 0.27.9 | fails on v0.27.8 (2 failing of 2) |
 | REMOTEPEEK0279 | peek PC-SMOKE-1 said "no tmux window in session agentctl" for a live task on a remote host (a leftover window of the same name or a stale cached host listing). | `tests/host-tasks.test.ts` (`^REMOTEPEEK0279:`) | 0.27.9 | fails on v0.27.8 (1 failing of 1) |

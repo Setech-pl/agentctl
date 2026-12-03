@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { it } from 'node:test';
 import { Context } from '../src/core/context.ts';
@@ -10,6 +11,7 @@ import { snapshotRecords, TaskRecordIndex } from '../src/core/taskstore.ts';
 import { WatchMemory, watchLogPath, watchTick } from '../src/core/watch.ts';
 import { automaticProviderHold } from '../src/core/provider-hold.ts';
 import { saveEntry } from '../src/core/queue.ts';
+import { boardBanners } from '../src/core/status-banners.ts';
 import { DiskRunner, FakeTmux, makeConfig, seedTask, useScratch } from './helpers.ts';
 
 const scratch = useScratch();
@@ -319,4 +321,37 @@ it('W110-MCP-AGE: a recent complete snapshot still serves full queue and limits 
     assert.match(result.text, /Watch snapshot age: 20.0 s/, name);
     assert.doesNotMatch(result.text, /fallback/i, name);
   }
+});
+
+it('WATCHDEAD0279: a watch snapshot older than watch.stale_alarm_s is the first line of status, events_since, doctor and board; one notification per incident', async () => {
+  const config = makeConfig(scratch.sub('watch-dead'), 'watch: {stale_alarm_s: 300}\n');
+  const runner = new DiskRunner({dryRun: false, respond: new FakeTmux().respond});
+  const ctx = new Context(runner, config, () => {});
+  const notices: string[] = [];
+  const deps = {context: () => ctx, notify: async (text: string) => { notices.push(text); }};
+  const tool = (name: string) => MCP_TOOLS.find(t => t.name === name)!;
+  const alarm = /^⚠ WATCH NIE DZIAŁA \(.+\): ostatnia próbka \d+ min temu – uruchom: cd ~ && AGENTCTL_HOME=\S+ agentctl watch --tmux --restart$/;
+  await publishMcpSnapshot(ctx);
+  await runner.sleep(200_000);
+  assert.doesNotMatch((await tool('status').run(deps, {})).text, /WATCH NIE DZIAŁA/, 'a snapshot younger than stale_alarm_s raises no alarm');
+  await runner.sleep(200_000);
+  const status = (await tool('status').run(deps, {})).text.split('\n');
+  assert.match(status[0]!, alarm, status.join('\n'));
+  assert.ok(status[0]!.includes(path.dirname(config.path).replace(os.homedir(), '~')), 'the command names this instance');
+  const events = (await tool('events_since').run(deps, {since: '1h'})).text.split('\n');
+  assert.match(events[0]!, alarm);
+  const doctor = await runDoctor(runner, () => config, null, undefined, undefined, undefined, undefined, {cachedOnly: true});
+  assert.equal(doctor[0]?.name, 'watch alarm');
+  assert.match(doctor[0]!.detail, alarm);
+  assert.match(boardBanners(config, [], runner.now())[0] ?? '', alarm);
+  await tool('status').run(deps, {});
+  assert.equal(notices.length, 1, 'one notification per incident');
+  assert.match(notices[0]!, alarm);
+  const journal = fs.readFileSync(path.join(path.dirname(config.path), 'journal.jsonl'), 'utf8').split('\n').filter(l => l.includes('"watch-dead"'));
+  assert.equal(journal.length, 1);
+  await publishMcpSnapshot(ctx);
+  assert.doesNotMatch((await tool('status').run(deps, {})).text, /WATCH NIE DZIAŁA/, 'a publishing watch ends the incident');
+  await runner.sleep(301_000);
+  assert.match((await tool('status').run(deps, {})).text.split('\n')[0]!, alarm);
+  assert.equal(notices.length, 2, 'a new incident is notified again');
 });

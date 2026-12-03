@@ -2926,6 +2926,16 @@
       "tests/wall-lifecycle.test.ts"
     ]
   },
+  "WATCHDEAD0279": {
+    "rev": "v0.27.8",
+    "outcome": "IMPORT-ERROR",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "tests/watch-snapshot.test.ts",
+      "tests/watch-snapshot.test.ts"
+    ]
+  },
   "WATCHHOST0279": {
     "rev": "v0.27.8",
     "outcome": "FAILS",

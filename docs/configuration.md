@@ -110,6 +110,7 @@ Per-chat ceilings and floor-first admission are configured in `quotas:`. See the
 | `watch.window_icons` | `true`, `false` or mapping | `true` | g | State icon in front of tmux window names. A mapping replaces single icons by state name (`{working: "▶", needs-input: "❓"}`); `false` leaves the names alone. |
 | `watch.status_line` | boolean | `true` | g | `watch --tmux` shows the task counts in the status bar of the agentctl session. |
 | `watch.native_state` | boolean | `true` | g | Settle working and idle task windows from the agents' own files (Claude session registry + transcript, Codex rollout) and reuse their last screen instead of `tmux capture-pane` on every collection; the screen is read again when the files change or disagree, a hook event arrives, a Codex turn stays silent 30 s, or the capture is a minute old (see [details](details.md#native-signals-0275)). `false`: capture every live window, as before 0.27.5. |
+| `watch.stale_alarm_s` | number | `300` | g | Dead-watch alarm (0.27.9): when the watch snapshot of this instance is older than this many seconds, `status`, `events_since`, the board and `doctor` show one top line `⚠ WATCH NIE DZIAŁA (<instance>) … – uruchom: cd ~ && agentctl watch --tmux --restart` (a non-default instance adds `AGENTCTL_HOME=<dir>`), and one desktop + ntfy notification (`watch-dead`) is sent per incident; a watch that publishes again ends the incident. |
 
 Default icons: `working` ⚙, `background` ⏳, `waiting` ⏸, `needs-input` ?, `needs-trust` 🔒, `limited` ⛔, `report-ready` ✓, `superseded` ↪, `orphan` and `dead` ✗, `closed` ⊘.
 
@@ -126,8 +127,8 @@ Default icons: `working` ⚙, `background` ⏳, `waiting` ⏸, `needs-input` ?, 
 | `notify.ntfy.server` | URL | `https://ntfy.sh` | g | The ntfy server; your own for a private one. |
 | `notify.ntfy.topic` | text | none | g | The topic the phone subscribes to (letters, digits, `_`, `-`). On the public server its name is the only protection: keep it long and random. |
 | `notify.ntfy.token` | text | none | g | Bearer token for a private server or an ntfy account. |
-| `notify.ntfy.events` | list | all ten | g | `needs-input`, `needs-trust`, `limited`, `blocked`, `report-ready`, `cohort-done`, `queue-failed`, `orphan`, `dead`, `usage-critical`. |
-| `notify.ntfy.priority` | mapping | `needs-input`, `limited`, `usage-critical`: `high`; the rest `default` | g | ntfy priority per event: `min`, `low`, `default`, `high`, `urgent`. |
+| `notify.ntfy.events` | list | all ten | g | `needs-input`, `needs-trust`, `limited`, `blocked`, `report-ready`, `cohort-done`, `queue-failed`, `orphan`, `dead`, `usage-critical`, `watch-dead` (the dead-watch alarm, 0.27.9). |
+| `notify.ntfy.priority` | mapping | `needs-input`, `limited`, `usage-critical`, `watch-dead`: `high`; the rest `default` | g | ntfy priority per event: `min`, `low`, `default`, `high`, `urgent`. |
 | `notify.ntfy.include_question` | boolean | `false` | g | Opt in to sending question text to the phone (clipped to 120 characters). By default only the opening instructions and session hints are sent; local notifications, board, peek and status/MCP retain the question. Reloads live, including queued retries. |
 | `notify.ntfy.include_verdict` | boolean | `true` | g | The first line of the verdict goes into "report ready". Never more of the report; no paths or file names. |
 | `notify.ntfy.click_url` | URL | none | g | Opened by a tap on the notification, for example the address of the chat. |

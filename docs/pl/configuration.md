@@ -238,6 +238,7 @@ Tablica, limity i doctor pokazują czas pierwszego odrzucenia edycji konfiguracj
 | `watch.window_icons` | `true`, `false` or mapping · `true` · g | Ikony stanów; null wyłącza. |
 | `watch.status_line` | boolean · `true` · g | Zbiorczy stan zadań w tej sesji tmux. |
 | `watch.native_state` | boolean · `true` · g | Stan pracujących i bezczynnych okien z plików agentów (rejestr sesji i transkrypt Claude, rollout Codexa) zamiast zrzutu ekranu przy każdym odczycie; ekran zostaje ostatnią deską ratunku. `false`: zrzut każdego okna (jak przed 0.27.5). |
+| `watch.stale_alarm_s` | liczba · `300` · g | Alarm martwego watcha (0.27.9): gdy próbka watcha tej instancji jest starsza niż tyle sekund, `status`, `events_since`, tablica i `doctor` pokazują jedną górną linię `⚠ WATCH NIE DZIAŁA (<instancja>) … – uruchom: cd ~ && agentctl watch --tmux --restart` (instancja inna niż domyślna dodaje `AGENTCTL_HOME=<katalog>`), a powiadomienie na pulpit i ntfy (`watch-dead`) idzie raz na incydent; watch, który znów publikuje, kończy incydent. |
 | `notify.backend` | `auto`, `terminal-notifier`, `osascript` · `auto` · g | auto: terminal-notifier, fallback osascript. |
 | `notify.events` | boolean · `true` · g | Obsługa hooków zdarzeń. |
 | `notify.turn_end` | boolean · `true` · g | Polityka powiadomienia końca tury. |
@@ -248,7 +249,7 @@ Tablica, limity i doctor pokazują czas pierwszego odrzucenia edycji konfiguracj
 | `notify.ntfy.topic` | text · none · g | Prywatny temat ntfy. |
 | `notify.ntfy.token` | text · none · g | Opcjonalny sekret uwierzytelniania. |
 | `notify.ntfy.events` | list · all ten · g | Zdarzenia wysyłane na telefon. |
-| `notify.ntfy.priority` | mapping · `needs-input`, `limited`, `usage-critical`: `high`; the rest `default` · g | Priorytet ntfy. |
+| `notify.ntfy.priority` | mapping · `needs-input`, `limited`, `usage-critical`, `watch-dead`: `high`; the rest `default` · g | Priorytet ntfy. |
 | `notify.ntfy.include_question` | boolean · `false` · g | Dołącz pytanie. |
 | `notify.ntfy.include_verdict` | boolean · `true` · g | Dołącz werdykt. |
 | `notify.ntfy.click_url` | URL · none · g | Link kliknięcia. |

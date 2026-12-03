@@ -24,7 +24,7 @@ Task IDs are case-insensitive and a unique prefix is enough for `attach`, `peek`
 | [`queue show`](#agentctl-queue-show) | Full queued spec, start error and attempts. |
 | [`queue rm`](#agentctl-queue-rm) | Take a task out of the queue (a waiting or a failed one): the same as "agentctl cancel" for a queued task, without a reason. The task is then cancelled. |
 | [`queue up`](#agentctl-queue-up) | Move a waiting task to the front of the line (tasks with priority: high still go first). |
-| [`queue retry`](#agentctl-queue-retry) | Put a failed task back at the end of the line; it is tried once more (over the worktree the failed start left; a window the failed start kept open is closed first, its saved screen stays). |
+| [`queue retry`](#agentctl-queue-retry) | Put a failed task back at the end of the line, or clear the hold of a queued task (WSTRZYMANE); it is tried once more (over the worktree the failed start left; a window the failed start kept open is closed first, its saved screen stays). |
 | [`queue pause`](#agentctl-queue-pause) | Stop starting queued tasks (running tasks are not touched; adding and listing still work). |
 | [`queue resume`](#agentctl-queue-resume) | Let the queue start tasks again. |
 | [`unblock`](#agentctl-unblock) | Let a blocked queued task go on after remounting its volume, or drop the blocked dependencies from its "after". |
@@ -435,7 +435,7 @@ agentctl queue up TASK-42                # first in line (priority: high still g
 
 ## agentctl queue retry
 
-Put a failed task back at the end of the line; it is tried once more (over the worktree the failed start left; a window the failed start kept open is closed first, its saved screen stays).
+Put a failed task back at the end of the line, or clear the hold of a queued task (WSTRZYMANE); it is tried once more (over the worktree the failed start left; a window the failed start kept open is closed first, its saved screen stays).
 
 ```
 agentctl queue retry [options] <task>

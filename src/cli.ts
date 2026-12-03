@@ -4,6 +4,7 @@ import { linkBaseWarnings } from './core/links.ts';
 import { peakLines } from './core/peak.ts';
 import { holdUntil, providerHoldLines } from './core/provider-hold.ts';
 import { statusBanners } from './core/status-banners.ts';
+import { watchDeadAlarm } from './core/watch-alarm.ts';
 import { pulledCohortTasks, checkPulledClose } from './core/pulled.ts';
 import { acceptConsult, planConsult } from './core/consult.ts';
 import { dryCloseTimingPreview, dryQueueTimingPreview, measureReadTimings, renderReadTimings } from './core/doctor-timings.ts';
@@ -923,6 +924,8 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
         }
         const disk = await collectDisk(ctx);
         if (opts.json) return line(JSON.stringify(rows, null, 2));
+        const alarm = await watchDeadAlarm(ctx, async (text) => { await (await makeNotifier(ctx)).notify('agentctl', text); });
+        if (alarm) line(alarm);
         for (const m of listCohorts(ctx.config).filter(m => m.note?.startsWith('CONSULT ') && (cohort === undefined || m.name === cohort))) line(`${m.name}: ${m.note}`);
         for (const hold of [...statusBanners(ctx.config, rows, ctx.runner.now()), ...providerHoldLines(ctx.config, ctx.runner.now()), ...reservationLines(ctx.config, ctx.runner.now()), ...peakLines(ctx.config, ctx.runner.now())]) line(hold);
         if (opts.detail) line(machineLine(collectMachine(ctx.config)));

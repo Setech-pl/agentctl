@@ -1,3 +1,4 @@
+import { watchDeadLine } from './watch-alarm.ts';
 import { quotaWarnings } from './chat-quotas.ts';
 import { watchSnapshotTime, watchSnapshotWarning, watchStepWarning } from './watch-snapshot.ts';
 import { performance } from 'node:perf_hooks';
@@ -300,6 +301,9 @@ export async function runDoctor(
       const age = at === undefined ? '' : warning ?? `Watch snapshot age: ${Math.max(0, Math.floor((now - at) / 1000))} s`;
       add('watch snapshot', warning || steps ? 'warn' : 'ok', [steps, age].filter(Boolean).join(' '));
     }
+    // WATCHDEAD0279: a dead watch is the first line of doctor, with the exact restart command of this instance.
+    const dead = watchDeadLine(config, now, at);
+    if (dead) checks.unshift({ name: 'watch alarm', status: 'warn', detail: dead });
     if (tmuxVersion.code === 0) {
       const tmux = new Tmux(runner, config.session);
       const window = (await tmux.windows()).find((w) => w.role === 'watch' || w.plain === 'watch');

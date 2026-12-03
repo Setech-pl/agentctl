@@ -5,7 +5,7 @@ import { formatLocalTime } from './util.ts';
 import { peakState } from './peak.ts';
 import { pulledOpen, pulledCohortTasks } from './pulled.ts';
 import { providerHoldText } from './provider-hold.ts';
-import { statusBanners } from './status-banners.ts';
+import { boardBanners } from './status-banners.ts';
 import type { RefreshClock } from '../board/refresh-scheduler.ts';
 import { attachHint } from './tmux-socket.ts';
 import { provider as providerAdapter, PROVIDERS } from './providers/registry.ts';
@@ -915,7 +915,7 @@ export async function loadBoard(ctx: Context, selected: string | null, cache: Pr
   if (selected?.startsWith('@pulled:')) {
     const cohort = selected.slice(8);
     const tasks = rows.filter(r => pulledOpen(r) && groupOf(r.cohort) === cohort).map(r => r.task);
-    return { rows, queue, queuePaused, disk, plans, resumable, away: awayView(config), manager, archivedCohorts, cohortNotes, cohortsRecent: config.board.cohortsRecent, pulledCollapseAfter: config.board.pulledCollapseAfter, banners: statusBanners(config, statusRows, now), now, preview: { task: selected, lines: ['Odebrane, do zamknięcia:', ...tasks, 'Enter rozwija · B zamyka po potwierdzeniu; worktree pozostają.'] }, refreshedAt: clock(now) };
+    return { rows, queue, queuePaused, disk, plans, resumable, away: awayView(config), manager, archivedCohorts, cohortNotes, cohortsRecent: config.board.cohortsRecent, pulledCollapseAfter: config.board.pulledCollapseAfter, banners: boardBanners(config, statusRows, now), now, preview: { task: selected, lines: ['Odebrane, do zamknięcia:', ...tasks, 'Enter rozwija · B zamyka po potwierdzeniu; worktree pozostają.'] }, refreshedAt: clock(now) };
   }
   const queued = queue.find((v) => v.entry.task === selected);
   // Remote hosts: from the on-disk health cache only — the board never opens network connections on a refresh.
@@ -928,9 +928,9 @@ export async function loadBoard(ctx: Context, selected: string | null, cache: Pr
     } catch (e) {
       lines = [`(cannot read the window: ${errorMessage(e)})`];
     }
-    return { rows, queue, queuePaused, disk, plans, resumable, away: awayView(config), manager, archivedCohorts, cohortNotes, cohortsRecent: config.board.cohortsRecent, ...hostsSnap, pulledCollapseAfter: config.board.pulledCollapseAfter, banners: statusBanners(config, statusRows, now), now, preview: { task: MANAGER_SELECT, lines }, refreshedAt: clock(now) };
+    return { rows, queue, queuePaused, disk, plans, resumable, away: awayView(config), manager, archivedCohorts, cohortNotes, cohortsRecent: config.board.cohortsRecent, ...hostsSnap, pulledCollapseAfter: config.board.pulledCollapseAfter, banners: boardBanners(config, statusRows, now), now, preview: { task: MANAGER_SELECT, lines }, refreshedAt: clock(now) };
   }
-  if (queued) return { rows, queue, queuePaused, disk, plans, resumable, away: awayView(config), manager, archivedCohorts, cohortNotes, cohortsRecent: config.board.cohortsRecent, ...hostsSnap, pulledCollapseAfter: config.board.pulledCollapseAfter, banners: statusBanners(config, statusRows, now), now, preview: { task: queued.entry.task, model: `${queued.entry.agent} · model: ${queued.entry.model} · effort: ${queued.entry.effort}`, lines: queuePreview(queued) }, refreshedAt: clock(now) };
+  if (queued) return { rows, queue, queuePaused, disk, plans, resumable, away: awayView(config), manager, archivedCohorts, cohortNotes, cohortsRecent: config.board.cohortsRecent, ...hostsSnap, pulledCollapseAfter: config.board.pulledCollapseAfter, banners: boardBanners(config, statusRows, now), now, preview: { task: queued.entry.task, model: `${queued.entry.agent} · model: ${queued.entry.model} · effort: ${queued.entry.effort}`, lines: queuePreview(queued) }, refreshedAt: clock(now) };
   // The selected task; else the first one the list shows (not a hidden, closed or finished one).
   const target = rows.find((r) => r.task === selected) ?? rows.find((r) => !r.hidden && !r.finished) ?? rows.find((r) => !r.hidden) ?? rows[0];
   let preview: Preview | null = null;
@@ -951,7 +951,7 @@ export async function loadBoard(ctx: Context, selected: string | null, cache: Pr
     if (target.promptQueue?.length) notes.push(`${target.promptQueue.length} messages (${target.promptDelivery ?? 'queued'})`);
     preview = { task: target.task, model: `${target.agent} · model: ${target.model} · effort: ${target.effort}`, lines, ...(notes.length > 0 ? { note: notes.join(' · ') } : {}) };
   }
-  return { rows, queue, queuePaused, disk, plans, resumable, away: awayView(config), manager, archivedCohorts, cohortNotes, cohortsRecent: config.board.cohortsRecent, ...hostsSnap, pulledCollapseAfter: config.board.pulledCollapseAfter, banners: statusBanners(config, statusRows, now), now, preview, refreshedAt: clock(now) };
+  return { rows, queue, queuePaused, disk, plans, resumable, away: awayView(config), manager, archivedCohorts, cohortNotes, cohortsRecent: config.board.cohortsRecent, ...hostsSnap, pulledCollapseAfter: config.board.pulledCollapseAfter, banners: boardBanners(config, statusRows, now), now, preview, refreshedAt: clock(now) };
 }
 
 /** The preview of a queued task: what it will run, what it waits for, how it ends if it failed, and the start of its prompt. */

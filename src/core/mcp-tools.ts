@@ -16,6 +16,7 @@ import { peakLines, peakHold } from './peak.ts';
 import { pulledOpen, pulledSummary, pulledCohortTasks, checkPulledClose } from './pulled.ts';
 import { holdUntil, readProviderHoldState, providerHoldText, providerHoldLines } from './provider-hold.ts';
 import { statusBanners } from './status-banners.ts';
+import { watchDeadAlarm } from './watch-alarm.ts';
 import { withStartLock } from './start-lock.ts';
 import { commitQueueAdd, entryHeld } from './queue.ts';
 import { acceptConsult, planConsult } from './consult.ts';
@@ -494,6 +495,8 @@ async function runEventsSince(deps: McpDeps, args: { since?: string | undefined;
   const key = args.cohort === undefined ? client : `${client}|cohort:${cohortKey(args.cohort)}`;
   const sessionCursor = session ? (session.cursors[key] ?? session.markers[key] ?? session.markers.mcp ?? session.initialSince) : undefined;
   const report = await collectEvents(ctx, { client, cursor: args.cursor ?? ((!args.since || args.since === 'last') ? sessionCursor : undefined), limit: args.limit, since: args.since, cohort: args.cohort, keep: Boolean(args.peek), ...(chat && !args.all ? { chat } : {}), wallChannels, wallIdentity: who.id, wallOpenChannels: new Set(readableChannels(ctx.config, who)) });
+  const alarm = await watchDeadAlarm(ctx, deps.notify);
+  if (alarm) report.watch_alarm = alarm;
   if (who.kind === 'unknown') report.note = [report.note, 'unknown chat – only channel agentctl visible; pass as: \"chat:<name>\"'].filter(Boolean).join('\n');
   if (session && !args.peek) session.cursors[key] = report.next_cursor;
   return { text: renderEvents(report).join('\n'), data: report };
@@ -2836,8 +2839,17 @@ for (const tool of MCP_TOOLS.filter(t => snapshotTools.has(t.name))) {
       }
       return { ...result, text: `${result.text}\n${footer}` };
     };
-    if (cached) return withFooter(cached);
-    const result = await run(deps, args);
+    // WATCHDEAD0279: a dead watch is the first line of status, capacity and doctor (one notification per incident).
+    const alarm = ['status', 'capacity', 'doctor'].includes(tool.name) ? await watchDeadAlarm(ctx, deps.notify) : undefined;
+    const withAlarm = (result: ToolResult): ToolResult => {
+      if (!alarm || result.isError) return result;
+      try {
+        const data = JSON.parse(result.text);
+        return { ...result, text: JSON.stringify(Array.isArray(data) ? [{ name: 'watch alarm', status: 'warn', detail: alarm }, ...data.filter((item: { name?: string }) => item?.name !== 'watch alarm')] : { watch_alarm: alarm, ...data }, null, 2) };
+      } catch { return { ...result, text: `${alarm}\n${result.text}` }; }
+    };
+    if (cached) return withAlarm(withFooter(cached));
+    const result = withAlarm(await run(deps, args));
     const at = watchSnapshotTime(ctx.config);
     const note = ['Watch snapshot unavailable/stale; bounded fallback path. / Snapshot watch niedostępny lub stary; odczyt ograniczony budżetem.',
       at === undefined ? '' : `Watch snapshot age: ${Math.max(0, (ctx.runner.now() - at) / 1000).toFixed(1)} s.`,

@@ -177,7 +177,7 @@ export interface GlobalConfig extends Layer {
    * `agentctl watch`: poll interval, how long an idle task may wait before it is worth a notification, and the state icons
    * in front of the tmux window names (`null`: the windows keep their plain names).
    */
-  watch: { idleConfirmTicks: number; interval: number; waitingAfter: number; windowIcons: Record<TaskState, string> | null; statusLine: boolean; /** `watch.native_state` (default true): settle working/idle windows from the agents' session files and skip their screen capture. */ nativeState?: boolean };
+  watch: { idleConfirmTicks: number; interval: number; waitingAfter: number; windowIcons: Record<TaskState, string> | null; statusLine: boolean; /** `watch.native_state` (default true): settle working/idle windows from the agents' session files and skip their screen capture. */ nativeState?: boolean; /** `watch.stale_alarm_s` (default 300): a watch snapshot older than this raises the dead-watch alarm (WATCHDEAD0279). */ staleAlarmS?: number };
   /** Notifications: events from the agents themselves, what a click on a notification does, the verdict line of a report. */
   notify: NotifySettings;
   /** Away mode: when the phone gets notifications. */
@@ -350,7 +350,7 @@ export interface NotifySettings {
 }
 
 /** Events that can go to the phone (`notify.ntfy.events`). */
-export const PHONE_EVENTS = ['host-unreachable', 'disk-warn', 'disk-critical', 'disk-ok', 'needs-input', 'needs-trust', 'overloaded', 'limited', 'blocked', 'report-ready', 'cohort-done', 'queue-failed', 'orphan', 'dead', 'usage-critical'] as const;
+export const PHONE_EVENTS = ['host-unreachable', 'disk-warn', 'disk-critical', 'disk-ok', 'needs-input', 'needs-trust', 'overloaded', 'limited', 'blocked', 'report-ready', 'cohort-done', 'queue-failed', 'orphan', 'dead', 'usage-critical', 'watch-dead'] as const;
 export type PhoneEvent = (typeof PHONE_EVENTS)[number];
 
 /** ntfy priorities by name (1..5). */
@@ -375,6 +375,7 @@ export const DEFAULT_NTFY_PRIORITY: Record<PhoneEvent, NtfyPriority> = {
   'host-unreachable': 'default',
   dead: 'default',
   'usage-critical': 'high',
+  'watch-dead': 'high',
 };
 
 export interface NtfySettings {
@@ -428,7 +429,7 @@ export const LIMITS_KEYS = [...AGENT_NAMES, 'count_external', 'count_report_read
 export const DEFAULTS_KEYS = ['agent', 'model', 'effort', 'remote_control'];
 export const LINK_KEYS = ['from', 'to'];
 export const AGENT_KEYS = ['env', 'accepts_busy_prompt', 'flags', 'effort_args', 'ready_pattern', 'ready_timeout', 'trust_timeout', 'trust_pattern', 'dialog_pattern', 'working_pattern', 'delivery_pattern', 'interrupt_key', 'footer_patterns', 'question_pattern', 'async_question_pattern', 'approval_pattern', 'limit_patterns', 'background_patterns', 'overload_patterns'];
-export const WATCH_KEYS = ['interval', 'waiting_after', 'window_icons', 'status_line', 'idle_confirm_ticks', 'native_state'];
+export const WATCH_KEYS = ['interval', 'waiting_after', 'window_icons', 'status_line', 'idle_confirm_ticks', 'native_state', 'stale_alarm_s'];
 export const NOTIFY_KEYS = ['attention_after_min', 'backend', 'events', 'turn_end', 'terminal_app', 'verdict_pattern', 'ntfy', 'mcp_writes', 'mcp_writes_interval_s'];
 export const NTFY_KEYS = ['server', 'topic', 'token', 'events', 'priority', 'include_verdict', 'include_question', 'click_url', 'always'];
 export const AWAY_KEYS = ['auto_idle'];
@@ -771,7 +772,7 @@ function parseWatch(v: unknown, p: Problems): GlobalConfig['watch'] {
     if (typeof v.native_state === 'boolean') watch.nativeState = v.native_state;
     else p.add('config.watch.native_state must be true or false');
   }
-  for (const [key, field] of [['interval', 'interval'], ['waiting_after', 'waitingAfter']] as const) {
+  for (const [key, field] of [['interval', 'interval'], ['waiting_after', 'waitingAfter'], ['stale_alarm_s', 'staleAlarmS']] as const) {
     if (v[key] === undefined) continue;
     if (typeof v[key] === 'number' && v[key] > 0) watch[field] = v[key];
     else p.add(`config.watch.${key} must be a positive number of seconds`);
