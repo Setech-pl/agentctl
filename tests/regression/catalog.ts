@@ -28,6 +28,7 @@ export interface BugEntry {
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'REMOTEREPORT0279', fixedIn: '0.27.9', symptom: 'A host task whose spec said report: ~/… wrote its report on the host where watch never looked; the task stayed working and kept the perf reservation.', scenarios: [s('host-tasks.test.ts', '^REMOTEREPORT0279:')] },
   { id: 'REMOTESTART0279', fixedIn: '0.27.9', symptom: 'After a failed remote start a retry or a replacement with another agent and the same task id failed on "remote worktree already exists" or "task window already exists".', scenarios: [s('host-tasks.test.ts', '^REMOTESTART0279:')] },
   { id: 'REMOTEENV0279', fixedIn: '0.27.9', symptom: 'A remote Codex task got CODEX_HOME (and other provider homes) of the Mac in its launch script, so the CLI on the host used a Mac directory.', scenarios: [s('host-tasks.test.ts', '^REMOTEENV0279:')] },
   { id: 'UPDATE0278-REF', fixedIn: '0.27.8', symptom: 'agentctl-update with a ref that was not pushed went on to backup and checkout and failed late with a git error instead of saying the ref is missing on origin.', scenarios: [s('update.test.ts', '^UPDATE0278-REF:')] },

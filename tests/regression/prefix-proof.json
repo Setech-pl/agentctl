@@ -2452,6 +2452,16 @@
       "REMOTEENV0279: Mac provider homes are never forwarded to a host; hosts.<h>.env homes are; doctor warns on a Mac path in a host env"
     ]
   },
+  "REMOTEREPORT0279": {
+    "rev": "v0.27.8",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "REMOTEREPORT0279: the agent is told the host report path; a report under <work_dir>/reports/<TASK>/ is mirrored and the task is report-ready",
+      "REMOTEREPORT0279: the agent is told the host report path; a report under <work_dir>/reports/<TASK>/ is mirrored and the task is report-ready"
+    ]
+  },
   "REMOTESTART0279": {
     "rev": "v0.27.8",
     "outcome": "FAILS",

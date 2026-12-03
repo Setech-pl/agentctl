@@ -3,6 +3,7 @@ import { fetchMacBase } from './host-branches.ts';
 import { fillTaskLinkTargets, projectDefaultLinkPolicy } from './links.ts';
 import { parseKimiConfigText, kimiConfigProblem, configuredModel } from './providers/kimi-config.ts';
 import { matrixKimiModels } from './matrix.ts';
+import os from 'node:os';
 import path from 'node:path';
 import { resolveTaskBases } from './base-ref.ts';
 import type { Context } from './context.ts';
@@ -131,6 +132,27 @@ export async function prepareRemoteTask(ctx: Context, spec: ResolvedSpec, reuse 
   if (dropped.length) ctx.info(`${spec.task}: ${dropped.join(', ')} of the Mac not forwarded to host ${spec.host}; set hosts.${spec.host}.env to choose a home there`);
   const specEnv = { ...withoutProviderHomes(spec.env), ...(spec.agent === 'kimi' && spec.env.KIMI_CODE_HOME ? { KIMI_CODE_HOME: spec.env.KIMI_CODE_HOME } : {}) };
   return { ...spec, repos, ...(created.length ? { remoteCreated: created } : {}), ...(remoteCwd ? { remoteCwd } : {}), env: Object.fromEntries(Object.entries({ ...host.env, ...projectEnv, ...specEnv, ...hostHomes, ...(specEnv.KIMI_CODE_HOME ? { KIMI_CODE_HOME: specEnv.KIMI_CODE_HOME } : {}) }).map(([k, v]) => [k, v === '~' || v.startsWith('~/') ? remotePath(v, home) : v])), links: links.map(l => ({ from: l.from, to: remotePath(l.to, home, repos[0]!.worktree) })), remoteReport: report, remoteDir: dir };
+}
+
+/**
+ * REMOTEREPORT0279 (agentctl-698): the report path of a host task is the host's mirror path. A spec `report: ~/…` (or a prompt that names the
+ * Mac path) made the agent write the report somewhere watch never looked; every mention of the Mac path in the prompt becomes the host path,
+ * and the prompt says so explicitly.
+ */
+export function remoteReportPrompt(spec: Pick<ResolvedSpec, 'prompt' | 'report' | 'remoteReport' | 'host'>, macHome: string = os.homedir()): string {
+  if (!spec.remoteReport || spec.remoteReport === spec.report) return spec.prompt;
+  const forms = [spec.report, ...(spec.report.startsWith(`${macHome}/`) ? [`~/${spec.report.slice(macHome.length + 1)}`, `$HOME/${spec.report.slice(macHome.length + 1)}`] : [])];
+  let prompt = spec.prompt;
+  for (const form of forms) prompt = prompt.split(form).join(spec.remoteReport);
+  return `This task runs on host ${spec.host}: write the report to ${spec.remoteReport} on that host; a report path in the order below means this path (agentctl mirrors the report to the Mac).\n\n${prompt}`;
+}
+
+/** REMOTEREPORT0279: where an agent on the host may have put the report besides the mirror path (`<work_dir>/reports/<TASK>/…`, `~/…` of the spec). */
+export function remoteReportCandidates(record: Pick<TaskRecord, 'task' | 'report' | 'remoteReport'>, macHome: string = os.homedir()): string[] {
+  if (!record.remoteReport) return [];
+  const reports = path.posix.dirname(path.posix.dirname(record.remoteReport)), base = path.basename(record.report);
+  const byTask = path.posix.join(reports, record.task);
+  return [...new Set([path.posix.join(byTask, path.posix.basename(record.remoteReport)), path.posix.join(byTask, base), ...(record.report.startsWith(`${macHome}/`) ? [`~/${record.report.slice(macHome.length + 1)}`] : [])])].filter(f => f !== record.remoteReport);
 }
 
 /**

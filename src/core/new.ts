@@ -3,7 +3,7 @@ import { resolveBorrowedWorktree } from './borrow-worktree.ts';
 import { hostAvailability } from './host-availability.ts';
 import { readHostsCache } from './hosts.ts';
 import { claimStartPaths } from './start-paths.ts';
-import { prepareRemoteTask, installRemoteHooks, removeRemoteWorktrees } from './host-task.ts';
+import { prepareRemoteTask, installRemoteHooks, remoteReportPrompt, removeRemoteWorktrees } from './host-task.ts';
 import { remoteAttachHint } from './host-runtime.ts';
 import { refreshExpiredStartPlan } from './usage-limits.ts';
 import { providerHolds, providerHoldText } from './provider-hold.ts';
@@ -340,7 +340,7 @@ async function startTasks(ctx: Context, requested: ResolvedSpec[], opts: NewOpti
       await runner.mkdir(taskDir(config, spec.window));
       await runner.writeFile(taskFile(config, spec.window), renderTaskMd(record, spec.prompt));
       if (spec.host) await ctx.hosts.trackHost(spec.host);
-      await queuePrompt(ctx, record, promptWithHeader({ ...spec, report: spec.remoteReport ?? spec.report, ...promptExtras(config, spec) }, record.attemptId, wallContext), 'launching');
+      await queuePrompt(ctx, record, promptWithHeader({ ...spec, report: spec.remoteReport ?? spec.report, ...(spec.host ? { prompt: remoteReportPrompt(spec) } : {}), ...promptExtras(config, spec) }, record.attemptId, wallContext), 'launching');
     }, spec.task, opts.signal);
     committed = true;
     // The agent's own folder: only the report goes there (agentctl's state is in state_dir).
@@ -472,7 +472,7 @@ async function startTasks(ctx: Context, requested: ResolvedSpec[], opts: NewOpti
           `a recognized structural composer is required before any paste; if the prompt looks normal, adjust agents.${spec.agent}.ready_pattern or providers_config.${spec.agent}.ready_timeout_s in ${config.path}. Recovery: with agentctl watch running, the original prompt is delivered by itself once the window shows a recognized empty composer; otherwise agentctl queue retry ${spec.task} starts a fresh window.`,
       );
     }
-    if (runner.dryRun) await taskTmux.submitPrompt(spec.window, promptWithHeader({ ...spec, report: spec.remoteReport ?? spec.report, ...promptExtras(config, spec) }, record.attemptId, wallContext));
+    if (runner.dryRun) await taskTmux.submitPrompt(spec.window, promptWithHeader({ ...spec, report: spec.remoteReport ?? spec.report, ...(spec.host ? { prompt: remoteReportPrompt(spec) } : {}), ...promptExtras(config, spec) }, record.attemptId, wallContext));
     const delivery = runner.dryRun ? 'sent' : await deliverPendingPrompt(ctx, spec.window);
     ctx.info(`${spec.task}: ${delivery === 'sent' ? 'prompt sent' : DELIVERY_WARNING + '; watch confirms within delivery_confirm_s; do not repeat new'}`);
 

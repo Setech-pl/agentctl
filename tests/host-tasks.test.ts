@@ -688,3 +688,33 @@ it('REMOTESTART0279: a remote start that fails before TASK.md removes the checko
   await assert.rejects(newTasks(w.ctx, [claudeSpec(w)], { waitTrust: false }), /waits for folder trust/);
   assert.equal(w.record().agent, 'claude');
 });
+
+/*
+ * REMOTEREPORT0279 (agentctl-698): a host task whose spec said `report: ~/…` (and whose prompt named that path) wrote its report on the host
+ * at that path or under <work_dir>/reports/<TASK>/; watch only read <work_dir>/reports/<window>/<TASK>.md, so the task stayed `working`.
+ */
+it('REMOTEREPORT0279: the agent is told the host report path; a report under <work_dir>/reports/<TASK>/ is mirrored and the task is report-ready', async () => {
+  const w = world();
+  const spec = w.spec('R-1');
+  const mac = spec.report, home = path.dirname(w.config.cache), tilde = `~/${path.relative(home, mac)}`;
+  spec.prompt = `Write the report to ${tilde} when done (absolute: ${mac}).`;
+  const { remoteReportPrompt } = await import('../src/core/host-task.ts');
+  assert.equal(remoteReportPrompt({ ...spec, remoteReport: '/h/work/reports/r-1/R-1.md' }, home).includes(tilde), false);
+  const original = spec.prompt;
+  spec.prompt = original.replace(tilde, mac);
+  await assert.rejects(newTasks(w.ctx, [spec], { waitTrust: false }), /waits for folder trust/);
+  await acceptTrust(w);
+  const pasted = w.pastes[0]!;
+  assert.equal(w.record().report, mac);
+  assert.ok(!pasted.includes(mac), pasted);
+  assert.match(pasted, new RegExp(`runs on host pc: write the report to ${w.record().remoteReport!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+  assert.equal((await collectStatus(w.ctx, { progress: false }))[0]!.state, 'working');
+  const text = `Werdykt: PASS\n<!-- agentctl:attempt ${w.record().attemptId} -->\n\n\`\`\`agentctl-outputs\nversion: 1\nverdict: PASS\ncommits: []\nintegrate: []\ndecisions: []\nactions: []\nchecks: []\nnotes: []\n\`\`\`\n<!-- agentctl:report-end -->\n`;
+  const byTask = path.join(w.work, 'reports', 'R-1');
+  fs.mkdirSync(byTask, { recursive: true });
+  fs.writeFileSync(path.join(byTask, 'R-1.md'), text);
+  w.tmux.windows[0]!.screen = ready();
+  const rows = await collectStatus(w.ctx, { progress: false });
+  assert.equal(rows[0]!.state, 'report-ready');
+  assert.equal(fs.readFileSync(mac, 'utf8'), text);
+});
