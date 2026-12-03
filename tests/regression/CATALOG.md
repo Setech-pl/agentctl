@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| MODELPIN0279 | A VS65 spec with model_pin: true and pin_reason: was refused (unknown key pin_reason), so the reason for keeping a model outside the matrix could not be recorded or previewed. | `tests/ban0276.test.ts` (`^MODELPIN0279:`) | 0.27.9 | fails on v0.27.8 (1 failing of 1) |
 | VANISHED0279 | Windows that vanished after a denied command or a session end (SessionEnd other) stayed needs-attention without the reason; the event did not say the Mac load at the moment of loss (03.12: load 50–127). | `tests/tmux-loss.test.ts` (`^VANISHED0279:`) | 0.27.9 | fails on v0.27.8 (1 failing of 1) |
 | PLANWAIT0279 | VS65 tasks waiting on an exhausted provider plan showed only limited/queued: status and board said neither why nor until when, nor that they would continue after the reset. | `tests/field0230-providers.test.ts` (`^PLANWAIT0279:`) | 0.27.9 | cannot run on v0.27.8: the code under test did not exist there (import error) |
 | WALLNOISE0279 | WALL got dozens of "Watch wznowił pętlę etapów" and "Automatyczne GC — plan" notes a day for the same stalled stage or a plan whose only change was a few bytes. | `tests/watchstall0278.test.ts` (`^WALLNOISE0279:`)<br>`tests/autogc0266.test.ts` (`^WALLNOISE0279:`) | 0.27.9 | fails on v0.27.8 (2 failing of 2) |

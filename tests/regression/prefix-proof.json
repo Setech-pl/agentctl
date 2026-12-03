@@ -1279,6 +1279,17 @@
       "MCP-WRITE-PREVIEW: every registered write previews without changing state or sending keys"
     ]
   },
+  "MODELPIN0279": {
+    "rev": "v0.27.8",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "MODELPIN0279: pin_reason is accepted, kept and shown by the preview; without model_pin it is refused; a banned model is replaced",
+      "MODELPIN0279: model_pin with pin_reason keeps a model outside the matrix; a banned model is still replaced",
+      "MODELPIN0279: pin_reason is accepted, kept and shown by the preview; without model_pin it is refused; a banned model is replaced"
+    ]
+  },
   "NATIVE0275-CAPTURE": {
     "rev": "v0.27.4",
     "outcome": "FAILS",

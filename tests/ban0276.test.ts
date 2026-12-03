@@ -77,3 +77,17 @@ describe('banned_models: configuration, records and resume', () => {
     assert.match(plan.summary.join('\n'), /rewritten: codex gpt-5\.6-sol\/medium → gpt-6\.2-sol\/medium \(banned\)/);
   });
 });
+
+describe('MODELPIN0279: model_pin with pin_reason keeps a model outside the matrix; a banned model is still replaced', () => {
+  it('MODELPIN0279: pin_reason is accepted, kept and shown by the preview; without model_pin it is refused; a banned model is replaced', () => {
+    const pinned = resolveWith({ task: 'VS65-1', agent: 'codex', class: 'hard', model: 'gpt-6.1-sol', effort: 'high', model_pin: 'true', pin_reason: 'VS65 parity run needs the 6.1 tokenizer' }, BAN);
+    assert.equal(order(pinned), 'gpt-6.1-sol/high');
+    assert.equal(pinned.pinReason, 'VS65 parity run needs the 6.1 tokenizer');
+    assert.match(summarizeSpecs([pinned]).join('\n'), /model_pin: codex gpt-6\.1-sol\/high kept outside the matrix \(class hard\): VS65 parity run needs the 6\.1 tokenizer/);
+    assert.throws(() => resolveWith({ task: 'VS65-2', agent: 'codex', model: 'gpt-6.1-sol', effort: 'high', pin_reason: 'why' }, BAN), /pin_reason needs model_pin: true/);
+    const banned = resolveWith({ task: 'VS65-3', agent: 'codex', class: 'hard', model: 'gpt-5.6-sol', effort: 'high', model_pin: 'true', pin_reason: 'old line' }, BAN);
+    assert.equal(order(banned), 'gpt-6.2-sol/high', 'banned models are still refused');
+    assert.equal(banned.pinReason, undefined);
+    assert.match(summarizeSpecs([banned]).join('\n'), /\(banned\)/);
+  });
+});

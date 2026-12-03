@@ -88,6 +88,7 @@ Typy/domysły sprawdzono z [config.ts](../../src/core/config.ts), [spec.ts](../.
 | `agent` | active claude/codex/kimi/glm · `defaults.agent` · s | Aktywny dostawca. |
 | `class` | one of the matrix classes · none · s | Klasa macierzy model/effort; jawne pola wygrywają, none odmawia. |
 | `model_pin` | boolean · `false` · s | Zachowaj `model`/`effort` spoza macierzy modeli dostawcy, który ją egzekwuje (domyślnie codex). |
+| `pin_reason` | tekst · brak · s | Jedna linia (do 200 znaków), dlaczego `model_pin: true` zostawia model poza macierzą (0.27.9); podgląd ją pokazuje. Wymaga `model_pin: true`; zakazany model i tak jest zastępowany. |
 | `effort_pin` | boolean · `false` · s | Z `effort_pin_reason`: zachowaj effort Codexa powyżej high (`xhigh`, `max`); bez niego `xhigh`/`max`/`ultra` działają jako `high`, a podgląd pokazuje `rewritten: codex effort xhigh → high (no effort_pin)`. `ultra` nie da się przypiąć. |
 | `effort_pin_reason` | string · — · s | Jedna linia (≤ 200 znaków): dlaczego zadanie potrzebuje więcej niż high; wymagana przy `effort_pin: true`. |
 | `model` | string · `defaults.model`, else `default` · s | Alias; default pomija flagę. |

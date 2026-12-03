@@ -234,11 +234,12 @@ export function capEffort(input: { agent: ProviderId; effort: Effort; label?: st
 }
 
 /** Preview lines: the class (and where it came from) and the rewrite to the matrix. */
-export function matrixPreviewLines(spec: { agent: string; model: string; effort: string; class?: string | undefined; classInferred?: boolean | undefined; matrixRewrite?: { from: string; to: string; banned?: string } | undefined; matrixPinned?: boolean | undefined; effortCap?: { from: string; to: string } | undefined; effortPin?: string | undefined }): string[] {
+export function matrixPreviewLines(spec: { agent: string; model: string; effort: string; class?: string | undefined; classInferred?: boolean | undefined; matrixRewrite?: { from: string; to: string; banned?: string } | undefined; matrixPinned?: boolean | undefined; pinReason?: string | undefined; effortCap?: { from: string; to: string } | undefined; effortPin?: string | undefined }): string[] {
   const lines: string[] = [];
   if (spec.class && spec.classInferred) lines.push(`  class:    ${spec.class} (inferred from the task name)`);
   if (spec.matrixRewrite) lines.push(`  rewritten: ${spec.agent} ${spec.matrixRewrite.from} → ${spec.matrixRewrite.to} (${spec.matrixRewrite.banned ? 'banned' : 'matrix'})`);
-  if (spec.matrixPinned) lines.push(`  model_pin: ${spec.agent} ${spec.model}/${spec.effort} kept outside the matrix (class ${spec.class})`);
+  if (spec.matrixPinned) lines.push(`  model_pin: ${spec.agent} ${spec.model}/${spec.effort} kept outside the matrix (class ${spec.class})${spec.pinReason ? `: ${spec.pinReason}` : ''}`);
+  else if (spec.pinReason) lines.push(`  model_pin: ${spec.agent} ${spec.model}/${spec.effort} pinned: ${spec.pinReason}`);
   if (spec.effortCap) lines.push(`  rewritten: ${spec.agent} effort ${spec.effortCap.from} → ${spec.effortCap.to} (no effort_pin)`);
   if (spec.effortPin) lines.push(`  effort_pin: ${spec.agent} effort ${spec.effort} kept: ${spec.effortPin}`);
   return lines;
