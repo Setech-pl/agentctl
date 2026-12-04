@@ -106,6 +106,8 @@ New optional provider agy (Google Antigravity CLI) with Gemini 4 Hydrogen, and m
 
 - MATRIXUX02710 (WALL agentctl-713/-714): class aliases `architecture`, `migration`, `audit` → `escalate`; the task-name words ARCH, ARCHITECTURE, AUDIT, MIGRATION, MIGRATE, ESCALATE infer `escalate` (before feature), and that inferred explicit class may run its restricted cell; a matrix rewrite of a model that is another class's cell names it in the preview (`gpt-6.2-astra/high is the cell of class escalate: use class: escalate or model_pin: true`); new `agentctl equivalents` and MCP `equivalents` (`{dispatch, translation}`) and capacity `models` show the MODEL-MATRIX v1.9 dispatch cells instead of gpt-6.1-sol. / Aliasy klas `architecture`, `migration`, `audit` → `escalate`; słowa ARCH, AUDIT, MIGRATION… w nazwie zadania dają `escalate`; podgląd przepisania wskazuje klasę, której komórką jest zamówiony model; `agentctl equivalents`, MCP `equivalents` i capacity pokazują komórki v1.9.
 
+- Test REL0272-QUEUE-IO moves the mocked change time a second past the racy window; exactly the window failed about half the runs on macOS (also on v0.27.9). / Test REL0272-QUEUE-IO przesuwa udawany czas zmiany o sekundę poza okno wyścigu; dokładnie o okno padał w połowie przebiegów na macOS (także na v0.27.9).
+
 ## [0.27.9] - 2026-12-03
 
 Field fixes from the production WALL (agentctl-662 VS65, -692/-698 NC, -708 HEMS) and the 03.12 incident, plus less WALL noise / Poprawki z produkcyjnego WALL i incydentu z 03.12 oraz mniej szumu na WALL.
