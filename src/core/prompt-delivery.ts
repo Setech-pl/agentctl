@@ -61,11 +61,11 @@ export type DeliveryProof = 'delivered';
  * "ctrl+x ctrl+s to send now" on a line of its own. Codex advertises Tab to queue while working; older Enter submissions steer and echo the message.
  * The sign classifies a message as "queued, not confirmed" (an older queue, a quoted answer or another message show it too); it confirms nothing.
  */
-const QUEUE_SIGNS: Partial<Record<'claude' | 'codex', RegExp>> = { claude: /^\s*(?:Press up to edit queued messages|ctrl\+x ctrl\+s to send now)\s*$/i };
+const QUEUE_SIGNS: Partial<Record<'claude' | 'codex' | 'agy', RegExp>> = { claude: /^\s*(?:Press up to edit queued messages|ctrl\+x ctrl\+s to send now)\s*$/i, agy: /^\s*Press up to edit queued messages\s*$|\(alt\+m to send immediately\)\s*$/i };
 
 /** Is a queue sign on the screen: a line of its own, or the dim text of the input field? */
 export function queueSignShown(agent: TaskRecord['agent'], screen: string, dimInput = ''): boolean {
-  const sign = agent === 'claude' || agent === 'codex' ? QUEUE_SIGNS[agent] : undefined;
+  const sign = agent === 'claude' || agent === 'codex' || agent === 'agy' ? QUEUE_SIGNS[agent] : undefined;
   return Boolean(sign && (sign.test(dimInput) || screen.split('\n').some(line => sign.test(line))));
 }
 

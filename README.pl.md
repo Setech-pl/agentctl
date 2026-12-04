@@ -1,6 +1,6 @@
 # agentctl
 
-Lokalny dispatcher zadań dla Claude Code, OpenAI Codex CLI, Kimi Code CLI i Z.ai GLM. Specyfikacja Markdown zamienia się w worktree Git, interaktywnego agenta tmux i raport do oceny. Watch obsługuje kolejkę, dostarczanie promptów, powiadomienia i konsultacje.
+Lokalny dispatcher zadań dla Claude Code, OpenAI Codex CLI, Kimi Code CLI, Z.ai GLM i Antigravity CLI (agy). Specyfikacja Markdown zamienia się w worktree Git, interaktywnego agenta tmux i raport do oceny. Watch obsługuje kolejkę, dostarczanie promptów, powiadomienia i konsultacje.
 
 [English](README.md) · **[Polska instrukcja](docs/pl/overview.md)** · [Od zera](docs/pl/tutorial.md) · [Wydanie 0.23.1](docs/release-notes/0.23.1.pl.md)
 

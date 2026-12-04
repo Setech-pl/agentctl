@@ -20,7 +20,7 @@ const CODEX_BACKGROUND = /^\s*(?:[⏵•·]\s*)?\d+ background terminals? runnin
 /** A paste the TUI folded into one placeholder: "[Pasted text #2 +7 lines]" (Claude Code), "[Pasted Content 1004 chars]" (Codex). */
 const PLACEHOLDER = /^\[Pasted (?:text|content)\b[^\]\n]*\]$/i;
 /** What an agent shows in an empty field (a suggestion, the placeholder) and the options of a dialog: not a draft (see screenMetadata). */
-const NOT_A_DRAFT = /^Try\s|^Ask Codex to do anything$|^\d+\./;
+const NOT_A_DRAFT = /^Try\s|^Ask Codex to do anything$|^\d+\.|^Accept-edits mode: file edits auto-approved\b/;
 
 const digest = (text: string) => createHash('sha256').update(text).digest('hex').slice(0, 24);
 
@@ -146,6 +146,12 @@ export function pasteImage(area: string[], prompt: string, agent?: DeliveryAgent
   if (agent === 'kimi' && shown.length === 1 && /^\[paste #\d+[^\]\n]*\]$/i.test(shown[0]!)) return true;
   if (shown.length === 1 && PLACEHOLDER.test(shown[0]!.trim())) return true;
   if (readsAs(shown, prompt, agent, agent === 'kimi')) return true;
+  // agy 1.5.24 scrolls a long paste: "> ↑ 21 more lines", then the wrapped last rows of the text (tests/fixtures/agy/paste-long.1.5.24.txt).
+  if (agent === 'agy' && /^↑ \d+ more lines?$/.test(shown[0]!.trim())) {
+    const visible = shown.slice(1).join(' ').replace(/\s+/g, ' ').trim();
+    const full = storedForm(prompt, agent).replace(/\s+/g, ' ').trim();
+    return visible.length >= 24 && visible.length < full.length && full.endsWith(visible);
+  }
   // Codex scrolls the composer: the visible rows may be any contained window, not its prefix.
   if (agent === 'codex') {
     const visible = shown.join(' ').replace(/\s+/g, ' ').trim();

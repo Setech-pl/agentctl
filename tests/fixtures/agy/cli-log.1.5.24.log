@@ -1,0 +1,8 @@
+I1204 14:01:39.493393       1 server.go:315] Creating CLI server backend: product=antigravity workspaceDirs=[/Users/owner/Projects/cache-dev/scratch] appDataDir=/Users/owner/.gemini/antigravity-cli languageServer=true codeAssist=true
+I1204 14:01:39.519989       1 model_resolver.go:107] Resolving model gemini-4-hydrogen-medium
+I1204 14:01:39.530089       1 common.go:519] Resuming conversation 127bc252-503a-4ee2-bca9-37913df0771f
+I1204 14:01:40.905725     284 model_resolver.go:107] Resolving model gemini-4-hydrogen-medium
+I1204 14:00:26.669818       1 server.go:315] Creating CLI server backend: product=antigravity workspaceDirs=[/Users/owner/Projects/cache-dev/scratch] appDataDir=/Users/owner/.gemini/antigravity-cli languageServer=true codeAssist=true
+I1204 14:00:26.684186       1 model_resolver.go:107] Resolving model gemini-4-hydrogen-low
+I1204 14:00:28.092627     185 model_resolver.go:107] Resolving model gemini-4-hydrogen-low
+I1204 14:00:44.458205     834 server.go:1270] Created conversation 127bc252-503a-4ee2-bca9-37913df0771f (backend=BACKEND_TYPE_UNSPECIFIED)

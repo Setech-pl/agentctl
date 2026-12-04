@@ -52,7 +52,8 @@ Types/defaults below are cross-checked with [config.ts](../../src/core/config.ts
 | `providers_config` | mapping · `{}` · g | Per-provider launch overrides: `providers_config.glm.command` and `providers_config.glm.env` (see [GLM](providers.md#glm-coding-plan-zai)). |
 | `providers_config.glm.command` | string · `claude-glm` · g | The executable that starts GLM tasks (one name or path, no arguments). |
 | `providers_config.glm.env` | mapping · `{CLAUDE_CODE_AUTO_MODE_SERVER: "0"}` · g | Environment of every GLM task, added to the built-in default; a key you set wins over the default. The Z.ai endpoint and token (`ANTHROPIC_BASE_URL`, `ANTHROPIC_AUTH_TOKEN`, `ANTHROPIC_API_KEY`) are refused: they come only from the wrapper. |
-| `providers_config.<p>.enforce_matrix` | boolean · `true` for codex, else `false` · g | Rewrite a spec outside the matrix cell of its class (explicit or inferred from the task name) to that cell; the preview shows `rewritten: X → Y (matrix)`. |
+| `providers_config.agy.models.neon` | boolean · `false` · g | Gemini 4 Neon cells of the matrix (feature/review medium, hard/escalate high). They take over only when `agentctl doctor` saw Neon in `agy models`; otherwise the Hydrogen cells run (see [agy](providers.md#google-antigravity-cli-agy)). |
+| `providers_config.<p>.enforce_matrix` | boolean · `true` for codex and agy, else `false` · g | Rewrite a spec outside the matrix cell of its class (explicit or inferred from the task name) to that cell; the preview shows `rewritten: X → Y (matrix)`. |
 | `providers_config.<p>.banned_models` | list of globs · `[]` (0.27.7: the gpt-6.2 ban is revoked) · g | Model IDs that never run (`*`, `?`). A banned model is replaced by the matrix cell of the class (feature when the class has none) even with `model_pin: true` or `enforce_matrix: false`; the preview shows `rewritten: X → Y (banned)`, `resume` and `move` replace it too, and every launch refuses it. `[]` bans nothing. A `model_matrix` cell that names a banned model is a config error. |
 | `providers_config.<p>.allowed_speeds` | list · `[standard]` for codex · g | Speeds a task may run at. Codex starts with `-c service_tier="default" -c features.fast_mode=false -c features.ultrafast_mode=false`; a Fast/Ultrafast reading (only the real Codex footer row, `<model> <effort> · <speed>`, or the session log `service_tier`; never prompt, preamble or agent text) makes the task needs-attention (`speed fast, expected standard`) and holds Codex starts on that host until a Standard reading (`agentctl speed`). See [speed guard](../configuration.md#speed-guard-codex). |
 | `providers_config.<p>.prompt_preamble` | string · codex: the speed gate · g | Paragraph before every task prompt of the provider (above `Model: …`). Codex default: ``Run on the default Codex service tier only. If the Codex footer shows another tier, stop and report `Werdykt: BLOCKED – speed <tier>`.``; `""` switches it off. |
@@ -85,7 +86,7 @@ Types/defaults below are cross-checked with [config.ts](../../src/core/config.ts
 |---|---|---|
 | `wall` | mapping · see below · g | WALL: the message board of your chats and agents (channels, chats, subscriptions, ref roots). |
 | `task` | string · required · s | Task ID: uppercase letters, digits, `-`, `_`, starting with a letter, up to 40 characters (`NC-42`). The window is the lowercase ID. |
-| `agent` | active claude/codex/kimi/glm · `defaults.agent` · s | Agent that runs the task. Required unless a `defaults.agent` is set. |
+| `agent` | active claude/codex/kimi/glm/agy · `defaults.agent` · s | Agent that runs the task. Required unless a `defaults.agent` is set. |
 | `class` | one of the matrix classes · none · s | Task class from [data/model-matrix.yaml](../../data/model-matrix.yaml) (`report`, `simple`, `gate`, `smoke`, `feature`, `bugfix`, `review`, `merge`, `hard`, `sim`, `visual`, `visual-compare`, `design`, `creative`, `escalate`): with `agent`, the model and effort come from the matrix, before configured defaults. An explicit `model`/`effort` wins, with a preview warning when it contradicts the matrix. An unknown class is an error listing the classes; a class whose cell is `none` refuses that agent. |
 | `model_pin` | boolean · `false` · s | Keep `model`/`effort` outside the model matrix of an enforcing provider (codex by default); see [model matrix enforcement](../configuration.md#model-matrix-enforcement). |
 | `pin_reason` | text · none · s | One line (at most 200 characters) why `model_pin: true` keeps this model outside the matrix (0.27.9); shown in the preview. Needs `model_pin: true`; a banned model is replaced all the same. |
@@ -152,6 +153,7 @@ Types/defaults below are cross-checked with [config.ts](../../src/core/config.ts
 | `usage.claude_dir` | path · `$CLAUDE_CONFIG_DIR`, else `~/.claude` · g | Where Claude Code keeps `projects/` (the transcripts). |
 | `usage.codex_dir` | path · `$CODEX_HOME`, else `~/.codex` · g | Where Codex keeps `sessions/`. |
 | `usage.glm_dir` | path · `$CLAUDE_CONFIG_DIR`, else `~/.claude` · g | Transcript root: explicit usage.glm_dir, else process CLAUDE_CONFIG_DIR, else ~/.claude. Set to the wrapper directory for separate accounting; onboarding discovery separately inspects the wrapper. |
+| `usage.agy_dir` | path · `~/.gemini/antigravity-cli` · g | agy data root: process logs (`log/`) bind a task to its conversation, `brain/<id>/.system_generated/logs/transcript.jsonl` gives tokens. Read only. |
 | `agents.<agent>.flags` | list of strings · `[]` · g | Extra flags appended to the agent command line. |
 | `agents.<agent>.effort_args` | list of strings · claude `['--effort', '{effort}']`, codex `['-c', 'model_reasoning_effort={effort}']` · g | Flags that carry the effort; `{effort}` is replaced. `[]` passes nothing. |
 | `agents.<agent>.ready_pattern` | regex · see below · g | The agent shows its input box. |
@@ -195,6 +197,7 @@ Types/defaults below are cross-checked with [config.ts](../../src/core/config.ts
 | `capacity.kimi_usage_probe_model` | string · `k3` | Model alias for the slash-command-only probe; configurable, including `default`. The default never selects Highspeed. No thinking effort is set or inherited; no model turn is submitted. |
 | `capacity.kimi_usage_probe` | boolean · false | On-demand hidden TUI `/usage` probe in `<agentctl home>/kimi-usage-probe`; at most once per five minutes. |
 | `limits.glm` | positive integer, `0` or `off` · `2` · g | Cap for GLM windows (agentctl windows + reserved places + external sessions when counted); `0` = no limit, `off` = disabled. Separate from the Claude account limit. |
+| `limits.agy` | positive integer, `0` or `off` · `2` · g | Cap for agy windows, 2 by default once agy is active; local host only (a remote host may not list agy). |
 | `capacity.claude_usage_probe` | boolean · false · g | Neutral slash-command-only /usage; no inference prompt. |
 | `capacity.claude_usage_probe_interval_minutes` | integer 15–10080 · 15 · g | Minimum interval between attempts, including failures. |
 
@@ -375,12 +378,12 @@ MCP GC writes require `gc` in `mcp.allow`. Set `mcp.gc_scope` to `all` (default)
 ## Example
 
 ~~~yaml
-providers: [claude, codex, kimi, glm]
+providers: [claude, codex, kimi, glm, agy]
 worktree_root: ~/Projects/worktrees
 cache: ~/Projects/cache
 session: agentctl
-limits: {claude: 2, codex: 2, kimi: 2, glm: 2, heavy: 1}
-usage: {queue_hold: {claude: 90, codex: 85, kimi: 90, glm: 90}}
+limits: {claude: 2, codex: 2, kimi: 2, glm: 2, agy: 2, heavy: 1}
+usage: {queue_hold: {claude: 90, codex: 85, kimi: 90, glm: 90, agy: 90}}
 report: {path: "{cache}/{task}/{TASK}.md", settle_s: 30}
 mcp: {allow: []}
 ~~~

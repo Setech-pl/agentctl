@@ -1,6 +1,6 @@
 # agentctl
 
-Local task dispatch for Claude Code, OpenAI Codex CLI, Kimi Code CLI and Z.ai GLM. A Markdown spec becomes a Git worktree, an interactive tmux agent and a reviewable report. Watch services the queue, delivery, notifications and consultations.
+Local task dispatch for Claude Code, OpenAI Codex CLI, Kimi Code CLI, Z.ai GLM and Antigravity CLI (agy). A Markdown spec becomes a Git worktree, an interactive tmux agent and a reviewable report. Watch services the queue, delivery, notifications and consultations.
 
 [Polski](README.pl.md) · **[English manual](docs/en/overview.md)** · [From zero](docs/en/tutorial.md) · [0.23.1 release notes](docs/release-notes/0.23.1.en.md)
 

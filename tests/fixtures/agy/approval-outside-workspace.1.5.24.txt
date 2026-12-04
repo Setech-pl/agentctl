@@ -1,0 +1,24 @@
+
+/Users/owner/Projects/cache-dev/agentctl-0240/agy0284/live/cache/agy-
+   1  +  PASS
+   2  +  <!-- agentctl:attempt a24c3816-f7b8-43ec-8b4f-34ac976bc04f -->
+   3  +
+   4  +  Created `/Users/owner/Projects/cache-dev/agentctl-0240/agy02
+         84/live/wt-smoke2/smoke.txt` containing the single line `agy smoke ok`.
+         No shell commands were executed and no commits were made.
+   5  +
+   6  +  ```agentctl-outputs
+   7  +  version: 1
+   8  +  verdict: PASS
+   9  +  commits: []
+  10  +  integrate: []
+  … 8 more lines (f for full diff)
+Reason: outside workspace
+
+Allow creation of this file?
+> 1. Yes, allow creation
+  2. Yes, and always allow non-workspace access
+  3. No, deny creation
+
+  ↑/↓ Navigate · f full diff
+esc to cancel                          accept-edits · Gemini 4 Hydrogen · medium

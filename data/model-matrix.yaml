@@ -7,6 +7,10 @@
 # that class and agent is an error). `explicit: true` classes dispatch restricted models
 # (k3.1-pro*, gpt-6-astra): naming the class in a spec IS the explicit request, and the class
 # never contributes a row to the default equivalents table.
+#
+# agy (AGY0284, owner decision 2026-12-04): Gemini 4 Hydrogen everywhere; the effort is part of the agy model ID
+# (gemini-4-hydrogen-medium). escalate runs xhigh only with effort_pin (EFFORT_PIN_PROVIDERS). The Gemini 4 Neon cells
+# (feature/review medium, hard/escalate high) are AGY_NEON_CELLS in src/core/matrix.ts, off until providers_config.agy.models.neon.
 version: 1
 classes:
   report:
@@ -14,76 +18,91 @@ classes:
     claude: claude-haiku-5-5/low
     kimi: k3-256k/low
     glm: glm-5.3-flash/low
+    agy: gemini-4-hydrogen/medium
   simple:
     codex: gpt-6-luna/medium
     claude: claude-sonnet-5-5/medium
     kimi: k3-256k/low
     glm: glm-5.3-flash/medium
+    agy: gemini-4-hydrogen/medium
   # Fast deterministic gates use the same default equivalents as simple tasks.
   gate:
     codex: gpt-6-luna/medium
     claude: claude-sonnet-5-5/medium
     kimi: k3-256k/low
     glm: glm-5.3-flash/medium
+    agy: gemini-4-hydrogen/medium
   smoke:
     codex: gpt-6-luna/medium
     claude: claude-sonnet-5-5/medium
     kimi: k3/high
     glm: glm-5.3-flash/medium
+    agy: gemini-4-hydrogen/medium
   feature:
     codex: gpt-6.1-sol/medium
     claude: claude-sonnet-5-5/medium
     kimi: k3/high
     glm: glm-5.3/medium
+    agy: gemini-4-hydrogen/high
   bugfix:
     codex: gpt-6.1-sol/medium
     claude: claude-sonnet-5-5/high
     kimi: k3/high
     glm: glm-5.3/high
+    agy: gemini-4-hydrogen/high
   review:
     codex: gpt-6.1-sol/medium
     claude: claude-sonnet-5-5/medium
     kimi: k3/high
     glm: glm-5.3/medium
+    agy: gemini-4-hydrogen/high
   merge:
     codex: gpt-6.1-sol/medium
     claude: claude-sonnet-5-5/medium
     kimi: k3/high
     glm: glm-5.3/medium
+    agy: gemini-4-hydrogen/high
   hard:
     codex: gpt-6.1-sol/high
     claude: claude-opus-5-5/high
     kimi: k3/max
     glm: glm-5.3/high
+    agy: gemini-4-hydrogen/high
   sim:
     codex: gpt-6.1-sol/high
     claude: claude-opus-5-5/high
     kimi: k3/max
     glm: glm-5.3/high
+    agy: gemini-4-hydrogen/high
   visual:
     explicit: true
     codex: gpt-6.1-sol/high
     claude: claude-sonnet-5-5/high
     kimi: k3.1-pro/high
     glm: glm-5.3/high
+    agy: gemini-4-hydrogen/high
   visual-compare:
     codex: gpt-6.1-sol/medium
     claude: claude-sonnet-5-5/medium
     kimi: k3/high
     glm: glm-5.3/medium
+    agy: gemini-4-hydrogen/high
   design:
     codex: gpt-6.1-sol/medium
     claude: claude-opus-5-5/medium
     kimi: k3/high
     glm: glm-5.3/medium
+    agy: gemini-4-hydrogen/high
   creative:
     codex: gpt-6.1-sol/medium
     claude: claude-opus-5-5/medium
     kimi: none
     glm: glm-5.3/medium
+    agy: gemini-4-hydrogen/high
   escalate:
     explicit: true
     codex: gpt-6-astra/high
     claude: claude-fable-5-1/medium
     kimi: k3.1-pro/max
     glm: glm-5.3/max
+    agy: gemini-4-hydrogen/high

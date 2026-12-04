@@ -145,7 +145,7 @@ Podglądy MCP mają niezależne `preview_token`, ważne dziesięć minut, i odma
 
 ## Aktywni dostawcy i Kimi
 
-Dobieraj spośród aktywnych `providers`: Claude i Codex są obowiązkowe, Kimi opcjonalny. Equivalents według klas modeli to mapowania do przydziału pracy; sprawdź aktualne capacity i miejsca. Przy trzech dostawcach move wymaga jawnego `--agent`. Automatyczny review kieruje się `review.prefer` lub kolejnością providers, pomija autora, niedostępne CLI i cele bez mapowania.
+Dobieraj spośród aktywnych `providers`: Claude i Codex są obowiązkowe; Kimi, GLM i agy opcjonalne. Equivalents według klas modeli to mapowania do przydziału pracy; sprawdź aktualne capacity i miejsca. Przy trzech dostawcach move wymaga jawnego `--agent`. Automatyczny review kieruje się `review.prefer` lub kolejnością providers, pomija autora, niedostępne CLI i cele bez mapowania.
 
 Odpowiedniki Kimi: light → `k3-256k/low`, medium → `k3/high`, strong → `k3/max`. Używaj `k3.1-pro` tylko na wyraźne żądanie; zużywa około 10× limitu planu.
 
@@ -167,6 +167,10 @@ Zapisz kryteria odbioru, ograniczenia i wymagania raportu.
 Wzorce auth/limit/overload/background Kimi, stopka kolejki w trakcie pracy, pozostałe interakcje wire są hipotezami z syntetycznymi fixture; nie opisuj ich jako potwierdzonego działania prawdziwej wersji 2.5.0.
 
 Rzeczywisty model/effort Kimi 2.5.0 pochodzi z pasywnego `llm.request.modelAlias/thinkingEffort`, obok zamówienia w TASK.md i status JSON. Stopka może pokazywać `high`, gdy wire potwierdza `low`; rozbieżność z zamówieniem daje ostrzeżenie. Sesje wiążemy przez `state.json` i indeks sesji; tokeny pochodzą z `usage.record`.
+
+### agy (Google Antigravity CLI)
+
+`agent: agy` działa tylko lokalnie (nigdy na zdalnym hoście), z `--mode=accept-edits`: edycje są akceptowane, każde polecenie powłoki czeka na zgodę w oknie (`needs-input`; odpowiada właściciel, nigdy Ty). Pisz `model: gemini-4-hydrogen` i `effort: low|medium|high`; xhigh tylko z `effort_pin: true` i `effort_pin_reason`. Macierz jest egzekwowana: report/simple/smoke/gate medium, pozostałe klasy high. Gemini 4 Neon jest wyłączony (`providers_config.agy.models.neon: false`) i niedostępny w agy 1.5.24 na koncie właściciela; model, którego CLI nie wypisuje, jest odrzucany w podglądzie, nigdy zastępowany innym dostawcą. Procent planu pochodzi z `agy usage --json` (okno tygodniowe).
 
 ## CONSULT: tylko kosztowne decyzje
 

@@ -83,7 +83,7 @@ const pl: Record<string, string> = {
  wall_set_status: 'Dopisz status; decyzje/kontrakty wymagają właściciela lub owner_confirmed po jego decyzji.',
  response_page: 'Kontynuuj zapisaną odpowiedź, bez ponownego zapisu/odczytu zdarzeń.',
 };
-const config = { providers: ['claude', 'codex', 'kimi', 'glm'] } as GlobalConfig;
+const config = { providers: ['claude', 'codex', 'kimi', 'glm', 'agy'] } as GlobalConfig;
 const schemas = MCP_TOOLS.map(t => ({ name: t.name, kind: t.kind, title: t.title, description: t.description, input: z.toJSONSchema(z.object(providerToolInput(t, config))) }));
 fs.mkdirSync(path.join(root, 'docs/reference'), { recursive: true });
 fs.writeFileSync(path.join(root, 'docs/reference/mcp-tools.json'), JSON.stringify({ version: 1, providers: config.providers, groups: MCP_ALLOW_GROUPS, deferred_with_watch: [...DEFERRED_TOOLS], tools: schemas }, null, 2) + '\n');

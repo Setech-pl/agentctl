@@ -119,7 +119,7 @@ export { codexPlanFile } from './providers/codex-usage.ts';
 // ---- tokens per task
 
 /** `<state_dir>/<task>/sessions.json`: the sessions the agent's own events named (transcript paths of Claude, thread ids of Codex). */
-export type TaskSessions = Record<'claude' | 'codex', { id: string; transcript?: string }[]> & { kimi?: { id: string; transcript?: string }[]; glm?: { id: string; transcript?: string }[] };
+export type TaskSessions = Record<'claude' | 'codex', { id: string; transcript?: string }[]> & { kimi?: { id: string; transcript?: string }[]; glm?: { id: string; transcript?: string }[]; agy?: { id: string; transcript?: string }[] };
 
 export const sessionsFile = (config: Pick<GlobalConfig, 'stateDir'>, window: string): string => path.join(config.stateDir, window, 'sessions.json');
 

@@ -11,6 +11,7 @@ import type { TaskRecord } from './taskstore.ts';
 import { readTaskSessions } from './usage.ts';
 import { agentHomes, claudeProjectName } from './usage-sources.ts';
 import { provider } from './providers/registry.ts';
+import { agyHome, agySessions, agyUserMessages } from './providers/agy-usage.ts';
 import { isObject } from './util.ts';
 
 /*
@@ -177,6 +178,7 @@ function selectedFile(ctx: Context, record: TaskRecord): SelectedSession | undef
  */
 export function transcriptMessage(ctx: Context, record: TaskRecord, pending: string, sinceMs: number): TranscriptMessage | undefined {
   if (record.agent === 'unknown' || !pending || Number.isNaN(sinceMs)) return undefined;
+  if (record.agent === 'agy') return agyTranscriptMessage(ctx, record, pending, sinceMs);
   const selected = selectedFile(ctx, record);
   const files = selected?.file ? [selected.file] : [];
   if (!selected?.file) {
@@ -198,6 +200,29 @@ export function transcriptMessage(ctx: Context, record: TaskRecord, pending: str
     const uncertain = rows.find(row => row.at >= sinceMs && sameMessage(row.text, pending, record.agent) && (row.kind === 'uncertain-queue' || row.ambiguous || (row.enqueuedAt !== undefined && row.enqueuedAt < sinceMs)));
     const hit = hits.find(row => row.kind === 'user') ?? hits.find(row => row.kind === 'queued') ?? (uncertain ? { ...uncertain, kind: 'uncertain-queue' as const } : undefined);
     if (hit) { unchanged.delete(`${file}|${record.deliveryId ?? sinceMs}|${pending}`); return hit; }
+  }
+  return undefined;
+}
+
+/**
+ * AGY0284: agy has no hooks; its own transcripts (the conversations the task's agy process logs name for its worktree) show a message the user
+ * sent as a USER_INPUT step. created_at has whole seconds, so the second of `sinceMs` counts.
+ */
+function agyTranscriptMessage(ctx: Context, record: TaskRecord, pending: string, sinceMs: number): TranscriptMessage | undefined {
+  if (record.host) return undefined;
+  const home = agyHome(ctx.config, { ...process.env, ...record.env });
+  const files = agySessions(home, record, record.repos.map(r => r.worktree), readTaskSessions(ctx.config, record.window).agy ?? []).map(c => c.file);
+  const from = Math.floor(sinceMs / 1000) * 1000;
+  for (const file of files) {
+    let text: string;
+    try {
+      const st = fs.statSync(file);
+      if (st.mtimeMs < from) continue;
+      const fd = fs.openSync(file, 'r');
+      try { const size = Math.min(st.size, TAIL_BYTES), buf = Buffer.alloc(size); fs.readSync(fd, buf, 0, size, st.size - size); text = buf.toString('utf8'); } finally { fs.closeSync(fd); }
+    } catch { continue; }
+    const hit = agyUserMessages(text).find(row => row.at >= from && sameMessage(row.text, pending, 'agy'));
+    if (hit) return { at: hit.at, text: hit.text, kind: 'user' };
   }
   return undefined;
 }

@@ -170,8 +170,19 @@ export function dispatchMatrix(overrides: MatrixOverrides = {}, base: MatrixClas
   return base.map((cls) => ({ ...cls, cells: { ...cls.cells, ...(matrixV19()[cls.name] ?? {}), ...(overrides[cls.name] ?? {}) } }));
 }
 
+/**
+ * AGY0284: the Gemini 4 Neon cells of agy, off by default. They replace the Hydrogen cells of these classes only when the owner sets
+ * `providers_config.agy.models.neon: true` and doctor saw Neon in `agy models` (agyNeonOverrides in providers/agy.ts).
+ */
+export const AGY_NEON_CELLS: Readonly<Record<string, { model: string; effort: 'medium' | 'high' }>> = {
+  feature: { model: 'gemini-4-neon', effort: 'medium' },
+  review: { model: 'gemini-4-neon', effort: 'medium' },
+  hard: { model: 'gemini-4-neon', effort: 'high' },
+  escalate: { model: 'gemini-4-neon', effort: 'high' },
+};
+
 /** Providers whose specs are rewritten to the matrix by default (`providers_config.<p>.enforce_matrix`). */
-export const ENFORCE_MATRIX_DEFAULT: Readonly<Record<ProviderId, boolean>> = { claude: false, codex: true, kimi: false, glm: false };
+export const ENFORCE_MATRIX_DEFAULT: Readonly<Record<ProviderId, boolean>> = { claude: false, codex: true, kimi: false, glm: false, agy: true };
 
 /**
  * The class a spec without `class:` gets from its task name (a spec with `review_of` is a review): -REVIEW → review, -FIX-n / -HOTFIX → bugfix, MERGE-TRAIN /
@@ -218,7 +229,7 @@ export function enforceOrder(input: { agent: ProviderId; model: string; effort: 
 // ---- EFFORT0277-PIN (owner decision 2026-11-29 07:46): no effort above high on Codex without an explicit pin and its reason
 
 /** Providers whose efforts above high (xhigh, max, ultra) run as high unless the spec says `effort_pin: true` with `effort_pin_reason`. */
-export const EFFORT_PIN_PROVIDERS: readonly ProviderId[] = ['codex'];
+export const EFFORT_PIN_PROVIDERS: readonly ProviderId[] = ['codex', 'agy'];
 const ABOVE_HIGH: readonly string[] = ['xhigh', 'max'];
 
 /**
@@ -256,7 +267,7 @@ export function promptSizeLines(spec: { prompt: string }): string[] {
 // ---- Banned models (owner decision 2026-11-28 20:37 banned the gpt-6.2 line; revoked 2026-11-29 07:46: no default ban)
 
 /** `providers_config.<p>.banned_models` when the config does not set it: globs of model IDs that never run (none since 0.27.7). */
-export const BANNED_MODELS_DEFAULT: Readonly<Record<ProviderId, readonly string[]>> = { claude: [], codex: [], kimi: [], glm: [] };
+export const BANNED_MODELS_DEFAULT: Readonly<Record<ProviderId, readonly string[]>> = { claude: [], codex: [], kimi: [], glm: [], agy: [] };
 
 /** A model-ID glob: `*` any run of characters, `?` one character, everything else literal; whole ID, case-insensitive. */
 export const globRegExp = (glob: string): RegExp => new RegExp(`^${glob.split('').map((c) => c === '*' ? '.*' : c === '?' ? '.' : c.replace(/[.+^${}()|[\]\\/-]/g, '\\$&')).join('')}$`, 'i');

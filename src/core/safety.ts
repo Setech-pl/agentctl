@@ -2,6 +2,7 @@ import { provider, isActive, providerCommand } from './providers/registry.ts';
 import type { ProviderId, LaunchOrder } from './providers/types.ts';
 import type { GlobalConfig } from './config.ts';
 import { splitFlag } from './providers/safety.ts';
+import { agyModelProblem } from './providers/agy.ts';
 import { AgentctlError } from './util.ts';
 import { bannedBy, bannedModelsOf } from './matrix.ts';
 import { assertSpeedClear } from './speed.ts';
@@ -65,6 +66,12 @@ export function validateLaunch(config: GlobalConfig, order: LaunchOrder & { agen
   if (banned) throw new AgentctlError(`${order.task}: ${order.agent} ${order.model} is banned (providers_config.${order.agent}.banned_models: ${banned})`);
   const adapter = provider(order.agent), settings = config.agents[order.agent];
   assertSafeArgs(order.agent, adapter.argv({ ...order, command: providerCommand(config, order.agent) }, settings, []));
+  if (order.agent === 'agy') {
+    // AGY0284: agy runs on this Mac only (its login lives in the local agy profile), and a model the CLI does not list is refused, never replaced.
+    if ((order as LaunchOrder & { host?: string }).host) throw new AgentctlError(`${order.task}: agy runs only on the local host (no remote hosts)`);
+    const problem = agyModelProblem(config, order.model, order.effort);
+    if (problem) throw new AgentctlError(`${order.task}: agy: ${problem}`);
+  }
   // Host permissions/catalog are checked from the host's config by prepareRemoteTask.
   if ((order as LaunchOrder & { host?: string }).host && order.agent === 'kimi') {
     const remoteEnv = { ...settings.env, ...env };

@@ -1,12 +1,12 @@
 # Providers
 
-This page describes agentctl's adapters, not a promise that an account can access every model alias. Check the provider's installed version/login and `agentctl doctor`. The adapter baselines in fixtures are Claude Code 2.1.309/2.1.311, Codex 0.166/0.167 and Kimi Code 2.5.x; newer CLIs can change screen formats.
+This page describes agentctl's adapters, not a promise that an account can access every model alias. Check the provider's installed version/login and `agentctl doctor`. The adapter baselines in fixtures are Claude Code 2.1.309/2.1.311, Codex 0.166/0.167, Kimi Code 2.5.x and Antigravity CLI (agy) 1.5.24; newer CLIs can change screen formats.
 
 ## Enable and configure
 
 ~~~yaml
-providers: [claude, codex, kimi, glm]
-limits: {claude: 2, codex: 2, kimi: 2, glm: 2}
+providers: [claude, codex, kimi, glm, agy]
+limits: {claude: 2, codex: 2, kimi: 2, glm: 2, agy: 2}
 defaults: {agent: codex, model: default, effort: medium}
 capacity:
   codex_refresh: true
@@ -14,7 +14,7 @@ capacity:
   kimi_usage_probe: false
 ~~~
 
-Claude and Codex remain mandatory in `providers`; Kimi and GLM are optional. Restart MCP after enabling providers so its provider enums expand. `agents.<provider>` sets flags, environment, effort arguments and parsing patterns; `usage.<provider>_dir` selects transcript roots. `limits` counts local concurrency, not plan entitlement. Avoid auto-approve flags: adapters reject unsafe launch settings. Worktrees are not an OS sandbox; Codex is launched with `--sandbox danger-full-access` while approval bypass remains forbidden.
+Claude and Codex remain mandatory in `providers`; Kimi, GLM and agy are optional. Restart MCP after enabling providers so its provider enums expand. `agents.<provider>` sets flags, environment, effort arguments and parsing patterns; `usage.<provider>_dir` selects transcript roots. `limits` counts local concurrency, not plan entitlement. Avoid auto-approve flags: adapters reject unsafe launch settings. Worktrees are not an OS sandbox; Codex is launched with `--sandbox danger-full-access` while approval bypass remains forbidden.
 
 | Adapter | Launch/model | Effort accepted by agentctl | Plan/token source |
 |---|---|---|---|
@@ -22,6 +22,7 @@ Claude and Codex remain mandatory in `providers`; Kimi and GLM are optional. Res
 | `codex` | `codex -m MODEL`; default omits model | low, medium, high, xhigh via `-c model_reasoning_effort=…` | app-server account/rateLimits/read plus session logs; input/cache/output |
 | `kimi` | `kimi -m` with qualified alias; default omits it | low, high, max; native thinking config; model catalog can restrict levels | passive wire/session state usage.record; optional /usage probe |
 | `glm` | `claude-glm --model`, only glm-5.3 / glm-5.3-flash or default | same as Claude | separate Claude-format transcripts/statusLine; plan normally n/d |
+| `agy` | `agy --mode=accept-edits --model gemini-4-hydrogen-EFFORT` (the effort is part of the model ID) | low, medium, high; xhigh only with `effort_pin` | `agy usage --json` (weekly window); tokens from agy `transcript.jsonl` |
 
 The [matrix](../../data/model-matrix.yaml) is a dispatch policy, not a benchmark or access check. Board short labels show model family/version/effort when known; requested and observed settings remain distinct.
 
@@ -73,6 +74,26 @@ exec claude "$@"
 Run `claude-glm` once and finish theme/security/onboarding, then each folder's trust. `usage.glm_dir` should match that separate Claude config directory when discovery cannot resolve it. The adapter reuses Claude hooks, prompt/report handling and skills/subagents. It adds `CLAUDE_CODE_AUTO_MODE_SERVER=0` to GLM task environment by default (overridable in providers_config.glm.env; agents.glm.env/spec env win). It does not set it for Claude or write it to global Claude settings. Onboarding remains needs-input, informational auto-mode banners and MCP-auth warnings do not block ready input.
 
 Endpoint/token variables are refused in providers_config.glm.env, stripped from GLM spec env with a warning and redacted from persisted captures. They belong only in the wrapper. Do not change the Anthropic account's global settings to use Z.ai. GLM has a separate default concurrency limit 2 and separate tokens/benchmark identity. This release has no documented Z.ai quota API/CLI reading: 5-hour/weekly plan is `n/d` and queue_hold never holds GLM. Its warn/critical config cannot trigger without a reading. Remote Control is unsupported for this wrapper.
+
+## Google Antigravity CLI (agy)
+
+[Product](https://antigravity.google) · tested with agy 1.5.24 (2026-12-04).
+
+Install the Antigravity CLI so `agy` is on PATH (the installer puts it in `~/.local/bin`), run `agy` once in a terminal, sign in with your Google account and finish onboarding. `agentctl doctor` checks: `agy --version`, the sign-in (`agy usage --json` answers), and which models the CLI lists (`agy models`). Neither command starts a model turn. Doctor caches the list in `<agentctl home>/usage/agy-models.json`; agentctl refuses an agy model the list does not contain (a clear preview error, never a fallback to another model or provider). agy runs on the local Mac only: a remote host that lists `agy` in `providers` is a config error.
+
+Task windows start with `agy --mode=accept-edits --model gemini-4-hydrogen-<effort> --add-dir <report folder>`: file edits in the worktree and the report folder are approved automatically; every shell command and any write elsewhere shows agy's own approval dialog ("Run this command?", "Reason: outside workspace"), which agentctl reports as `needs-input`. `--dangerously-skip-permissions`, `--mode=auto`, `-p/--print`, `--settings` and `agy update` are refused. agy 1.5.24 lists only the effort-specific IDs (`gemini-4-hydrogen-low|medium|high|xhigh`), so agentctl writes the model as `gemini-4-hydrogen` with `effort:` and builds the ID. Accepted efforts are low, medium, high and xhigh; xhigh runs only with `effort_pin: true` and `effort_pin_reason` (otherwise it runs as high). The matrix is enforced like Codex (`providers_config.agy.enforce_matrix` defaults to true): report/simple/smoke/gate medium, every other class high.
+
+Model availability: on a Google AI Pro login agy 1.5.24 offers Gemini 4 Hydrogen only; `gemini-4-neon` is "not recognized as a known model". The matrix also ships Neon cells (feature and review `gemini-4-neon/medium`, hard and escalate `gemini-4-neon/high`), switched off by default:
+
+~~~yaml
+providers_config:
+  agy:
+    models: {neon: false}   # set true once `agy models` lists Gemini 4 Neon
+~~~
+
+With `neon: true` the Neon cells take over only after `agentctl doctor` has seen Neon in `agy models`; until then the Hydrogen cells run and the preview says why.
+
+Every new worktree asks agy's folder trust ("Do you trust the contents of this project?"); answer it in the window. Task windows get `AGY_CLI_DISABLE_AUTO_UPDATE=1`; update agy yourself. "Enable Telemetry" is an agy account setting in `/config`; agentctl does not touch it. A prompt sent while agy works is queued by agy itself (`▸ … (alt+m to send immediately)`); a follow-up counts as delivered when agy's transcript shows it as a user message. A long paste shows as `> ↑ N more lines` plus its last rows; agentctl presses Enter only when those rows are the end of its own paste. `interrupt` sends Escape. Resume uses `agy --conversation=<id>`: the conversation is read from agy's own process log (`~/.gemini/antigravity-cli/log/cli-*.log`, "Created conversation <id>" for the task's worktree), never guessed; without one it falls back to `--continue`. Tokens come from `~/.gemini/antigravity-cli/brain/<id>/.system_generated/logs/transcript.jsonl` (`usage.agy_dir` moves the root). The plan comes from `agy usage --json` at most every 15 minutes (the weekly window); `usage.queue_hold.agy` can hold agy starts. agentctl never reads OAuth tokens or scrapes the web. Limit and overload texts come from the agy changelog, not from a captured screen; the background-task footer was not seen.
 
 ## Shared trust and failure behavior
 

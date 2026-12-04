@@ -4,7 +4,8 @@
     "claude",
     "codex",
     "kimi",
-    "glm"
+    "glm",
+    "agy"
   ],
   "groups": {
     "queue:*": [
@@ -372,6 +373,22 @@
                     "type": "null"
                   }
                 ]
+              },
+              "agy": {
+                "anyOf": [
+                  {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 9007199254740991
+                  },
+                  {
+                    "type": "string",
+                    "const": "off"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ]
               }
             },
             "required": [
@@ -518,6 +535,23 @@
                         "const": "off"
                       }
                     ]
+                  },
+                  "agy": {
+                    "anyOf": [
+                      {
+                        "type": "integer",
+                        "minimum": 1,
+                        "maximum": 100
+                      },
+                      {
+                        "type": "string",
+                        "pattern": "^(?:[1-9][0-9]?|100)$"
+                      },
+                      {
+                        "type": "string",
+                        "const": "off"
+                      }
+                    ]
                   }
                 },
                 "additionalProperties": false
@@ -562,6 +596,24 @@
           },
           "glm": {
             "description": "New limit for GLM; 0 = no limit, \"off\" = disabled. Omit to leave it.",
+            "anyOf": [
+              {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 50
+              },
+              {
+                "type": "string",
+                "pattern": "^(?:[0-9]|[1-4][0-9]|50)$"
+              },
+              {
+                "type": "string",
+                "const": "off"
+              }
+            ]
+          },
+          "agy": {
+            "description": "New limit for Antigravity; 0 = no limit, \"off\" = disabled. Omit to leave it.",
             "anyOf": [
               {
                 "type": "integer",
@@ -638,6 +690,12 @@
           },
           "glm": {
             "description": "Places of GLM.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 50
+          },
+          "agy": {
+            "description": "Places of Antigravity.",
             "type": "integer",
             "minimum": 0,
             "maximum": 50
@@ -1361,7 +1419,8 @@
               "claude",
               "codex",
               "kimi",
-              "glm"
+              "glm",
+              "agy"
             ]
           },
           "reuse": {
@@ -1435,7 +1494,8 @@
               "claude",
               "codex",
               "kimi",
-              "glm"
+              "glm",
+              "agy"
             ]
           },
           "confirm": {
@@ -1760,7 +1820,8 @@
               "claude",
               "codex",
               "kimi",
-              "glm"
+              "glm",
+              "agy"
             ]
           },
           "host": {
@@ -2599,7 +2660,8 @@
               "claude",
               "codex",
               "kimi",
-              "glm"
+              "glm",
+              "agy"
             ]
           },
           "model": {
@@ -2708,6 +2770,12 @@
           },
           "glm": {
             "description": "Places of GLM.",
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 50
+          },
+          "agy": {
+            "description": "Places of Antigravity.",
             "type": "integer",
             "minimum": 0,
             "maximum": 50

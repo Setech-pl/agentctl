@@ -43,18 +43,19 @@ describe('model matrix: data/model-matrix.yaml is the one source of truth', () =
   it('config defaults equal the table derived from the matrix', () => {
     const p = new Problems();
     const parsed = parseEquivalents(deriveEquivalentRows(), 'matrix', p, PROVIDER_IDS);
-    const without = (rows: typeof parsed, ...cols: ('kimi' | 'glm')[]) => rows.map((row) => {
+    const without = (rows: typeof parsed, ...cols: ('kimi' | 'glm' | 'agy')[]) => rows.map((row) => {
       const rest = { ...row } as Record<string, unknown>;
       for (const col of cols) delete rest[col];
       return rest;
     });
-    assert.deepEqual(defaultEquivalents(['claude', 'codex', 'kimi']), without(parsed, 'glm'));
-    assert.deepEqual(defaultEquivalents(['claude', 'codex', 'kimi', 'glm']), parsed);
+    assert.deepEqual(defaultEquivalents(['claude', 'codex', 'kimi']), without(parsed, 'glm', 'agy'));
+    assert.deepEqual(defaultEquivalents(['claude', 'codex', 'kimi', 'glm']), without(parsed, 'agy'));
+    assert.deepEqual(defaultEquivalents(['claude', 'codex', 'kimi', 'glm', 'agy']), parsed);
     const config = loadGlobalConfig(scratch.sub('matrix-config'));
     assert.deepEqual(
       config.equivalents,
-      without(parsed, 'kimi', 'glm'),
-      'without kimi and glm the defaults keep the same rows, minus the optional columns',
+      without(parsed, 'kimi', 'glm', 'agy'),
+      'without kimi, glm and agy the defaults keep the same rows, minus the optional columns',
     );
   });
 
@@ -69,8 +70,8 @@ describe('model matrix: data/model-matrix.yaml is the one source of truth', () =
 it('D4: gate resolves across providers and its mapping is present in default equivalents', async () => {
   const { resolveSpec, splitSpecs } = await import('../src/core/spec.ts');
   const { makeConfig } = await import('./helpers.ts');
-  const config = makeConfig(scratch.sub('gate-class'), 'providers: [claude, codex, kimi, glm]');
-  const expected = {claude: 'claude-sonnet-5-5/medium', codex: 'gpt-6-luna/medium', kimi: 'k3-256k/low', glm: 'glm-5.3-flash/medium'};
+  const config = makeConfig(scratch.sub('gate-class'), 'providers: [claude, codex, kimi, glm, agy]');
+  const expected = {claude: 'claude-sonnet-5-5/medium', codex: 'gpt-6-luna/medium', kimi: 'k3-256k/low', glm: 'glm-5.3-flash/medium', agy: 'gemini-4-hydrogen/medium'};
   // MODEL-MATRIX v1.9 dispatches codex gate tasks to gpt-6.2-sol/low; the shipped table (equivalents) keeps its gate row.
   const dispatched = {...expected, codex: 'gpt-6.2-sol/low'};
   for (const agent of PROVIDER_IDS) {

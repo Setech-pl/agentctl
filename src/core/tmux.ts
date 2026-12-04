@@ -378,7 +378,7 @@ export function screenMetadata(screen: string): { usage_hint: string | null; dra
   const usage = lines.filter(l => /(?:weekly|session|usage|model|daily).*limit.*(?:left|remaining|%|reset)/i.test(l));
   const prompt = lines.filter(l => /^\s*[❯›>](?:\s|$)/.test(l)).at(-1);
   const draft = prompt?.replace(/^\s*[❯›>]\s*/, '').trim();
-  return { usage_hint: usage.map(l => l.trim()).join(' | ') || null, draft_input: draft && !/^Try\s|^Ask Codex to do anything$|^\d+\./.test(draft) ? draft : null };
+  return { usage_hint: usage.map(l => l.trim()).join(' | ') || null, draft_input: draft && !/^Try\s|^Ask Codex to do anything$|^\d+\.|^Accept-edits mode: file edits auto-approved\b/.test(draft) ? draft : null };
 }
 
 function metadataLine(line: string): boolean {

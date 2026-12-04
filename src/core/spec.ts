@@ -5,6 +5,7 @@ import { mapEffort } from './equivalents.ts';
 import { validateLink, missingLinkTargets, fillTaskLinkTargets, staleProjectLinkWarnings, projectDefaultLinkPolicy } from './links.ts';
 import { validateLaunch, ANTHROPIC_SECRET_ENV } from './safety.ts';
 import { provider, isActive, activeProviders } from './providers/registry.ts';
+import { agyMatrixOverrides, agyNeonOverrides } from './providers/agy.ts';
 import { PROVIDER_IDS } from './providers/types.ts';
 import { pollWarning } from './poll-hint.ts';
 import { classNames, matrixClass, explicitOnlyModel, dispatchMatrix, enforceOrder, inferClass, ENFORCE_MATRIX_DEFAULT, bannedModelsOf, replaceBanned, capEffort } from './matrix.ts';
@@ -482,13 +483,15 @@ export function resolveSpec(raw: RawSpec, ctx: ResolveContext): ResolvedSpec {
     p.add(`missing "agent" (one of ${activeProviders(config).join(', ')}); or set defaults.agent in .agentctl.yaml or ${config.path}`);
   }
   // class: the model/effort come from the matrix (data/model-matrix.yaml); an explicit model/effort wins but warns.
-  const dispatch = dispatchMatrix(config.modelMatrix);
+  // AGY0284: the Gemini 4 Neon cells join only when providers_config.agy.models.neon is true and doctor saw Neon in `agy models`.
+  const dispatch = dispatchMatrix(agyMatrixOverrides(config));
   const matrixEntry = specClass ? matrixClass(specClass, dispatch) : undefined;
   const classCell = agent && matrixEntry ? matrixEntry.cells[agent] : undefined;
   if (matrixEntry && agent && !classCell) {
     p.add(`class ${matrixEntry.name} has no ${agent} model (the matrix says none); use agent: ${PROVIDER_IDS.filter((id) => matrixEntry.cells[id]).join(' or ')} or another class`);
   }
   const classWarnings: string[] = [];
+  if (agent === 'agy' && config.providersConfig?.agy?.models?.neon === true && !Object.keys(agyNeonOverrides(config)).length) classWarnings.push('providers_config.agy.models.neon is true, but doctor has not seen Gemini 4 Neon in `agy models`: the Hydrogen cells run (run agentctl doctor after the account gets Neon)');
   if (matrixEntry && agent && classCell) {
     if (specModel && specModel !== classCell.model) classWarnings.push(`class ${matrixEntry.name} gives ${agent} ${classCell.model}/${classCell.effort}, but the spec sets model: ${specModel} — the explicit value wins`);
     if (specEffort && specEffort !== classCell.effort) classWarnings.push(`class ${matrixEntry.name} gives ${agent} ${classCell.model}/${classCell.effort}, but the spec sets effort: ${specEffort} — the explicit value wins`);

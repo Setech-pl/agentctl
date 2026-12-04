@@ -1,0 +1,12 @@
+Model: gemini-4-hydrogen · effort medium
+
+Create a file named smoke.txt in the repository root containing exactly one line: agy smoke ok
+Do not run any shell commands and do not commit. Then write the report.
+
+Report protocol: write the report to the canonical absolute path /Users/owner/Projects/cache-dev/agentctl-0240/agy0284/live/cache/agy-smoke-1/AGY-SMOKE-1.md (filename: AGY-SMOKE-1.md) for attempt 34d8d6d5-4e92-4fd5-860b-d5b7d650f267. Write the verdict on the first line, then include <!-- agentctl:attempt 34d8d6d5-4e92-4fd5-860b-d5b7d650f267 --> AFTER that first line, and append <!-- agentctl:report-end --> as the final line only after the entire report is written.
+Before report-end write exactly one fenced ```agentctl-outputs YAML block (schema version: 1).
+Fields: version: 1; verdict: PASS|PARTIAL|FAIL|BLOCKED; commits: [{repo, branch, sha}]; integrate: [{repo, branch, sha, note?}]; decisions: [text]; actions: [{title, shell}]; checks: [{name, result: PASS|FAIL|WARN|SKIP, note?}]; preview: URL (optional); notes: [text].
+Optional deferred: [{cell, where}] records gate cells deferred to another machine. Extension fields starting with x_ are ignored.
+Write each check as a mapping, for example `- {name: "unit tests", result: PASS}`. A one-key mapping (`- unit tests: PASS`), a plain text and a lower-case result (`pass`) are also accepted and normalized by agentctl; they are not format errors, do not report them as such.
+`repo` is the name of the repository: the last part of its path (for example `sandbox` for ~/code/sandbox). The repository path or the path of your worktree are accepted too. Example: `commits: [{repo: sandbox, branch: dev-u1, sha: 3db6b8d}]`. A reviewer writes the repo of the code it reviews the same way.
+Use existing branches and commit SHAs in the task repositories. Use empty lists for no items; omit unknown preview. These are reported facts and proposed actions; agentctl never executes actions or merges.
