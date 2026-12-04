@@ -1,9 +1,9 @@
 import { HostUnreachable } from './host-runner.ts';
-import { remoteAttachHint, syncRemoteFiles } from './host-runtime.ts';
+import { remoteAttachHint, syncRemoteFiles, syncRemoteOnce, REMOTE_SYNC_BUDGET_MS } from './host-runtime.ts';
 import { quotaError, quotaReset } from './quota-error.ts';
 import { transcriptQuotaError } from './transcript.ts';
 import { PATTERN_FLAGS } from './config.ts';
-import { tmuxLoss } from './tmux-loss.ts';
+import { tmuxLoss, WINDOW_GONE } from './tmux-loss.ts';
 import { expectedStartClosure, inLaunchGrace, launchExitText, legacyLaunch, readLaunchExit, saveLaunchTail } from './start-failure.ts';
 import type { LaunchExit } from './start-failure.ts';
 import { readQueue } from './queue.ts';
@@ -172,6 +172,8 @@ export interface CollectOptions {
   watchClosedRows?: WeakMap<TaskRecord, { version: string; row: StatusRow }>;
   /** Board refresh uses remote samples published by watch. */
   remoteCachedOnly?: boolean;
+  /** WATCHHOST0279: how long one collection waits for the remote mirrors (report, receipts) before it goes on with the last copies. */
+  remoteSyncBudgetMs?: number;
   /** Watch confirms missing local windows and defers loss events until the sweep completed. */
   verifyWatchLoss?: boolean;
   /** Ask git for the progress of each worktree (default). The watcher and the close plan have no use for it. */
@@ -263,6 +265,17 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
   // One read of the Claude session registry per collection (per CLAUDE_CONFIG_DIR), only when a Claude task needs it.
   const registries = new Map<string, Map<string, ClaudeLive>>();
   const registryOf = (record: TaskRecord) => { const dir = claudeRegistryDir(config, record); let r = registries.get(dir); if (!r) registries.set(dir, r = readClaudeRegistry(dir)); return r; };
+  // WATCHHOST0279 (agentctl-698): remote mirrors were read one task after another inside the loop (each up to the SSH timeout), so a slow or
+  // loaded host held status collection for minutes and watch skipped the stage tick after tick. They now run together, bounded by a budget;
+  // a sync still running carries on in the background and the next collection reads its result.
+  if (!opts.cachedOnly && !opts.remoteCachedOnly) {
+    const remote = records.filter(({ record, archived }) => record.host && !archived && !record.closed && !record.cancelled).map(({ record }) => syncRemoteOnce(ctx, record));
+    if (remote.length) {
+      let timer: NodeJS.Timeout | undefined;
+      await Promise.race([Promise.allSettled(remote), new Promise(resolve => { timer = setTimeout(resolve, opts.remoteSyncBudgetMs ?? REMOTE_SYNC_BUDGET_MS); timer.unref?.(); })]);
+      clearTimeout(timer);
+    }
+  }
   let sinceYield = 0;
   for (const { source, record, archived } of records) {
     // The synchronous sections of this loop are long with hundreds of archived tasks; yield so keys interleave.
@@ -271,7 +284,6 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
       await new Promise((resolve) => setImmediate(resolve));
     }
     if (!archived) knownWindows.add(record.window);
-    if (record.host && !archived && !record.closed && !record.cancelled && !opts.cachedOnly && !opts.remoteCachedOnly) await syncRemoteFiles(ctx, record);
     let unreachable = !!record.host && !record.closed && !record.cancelled && !archived && ctx.hosts.connection(record.host).unreachable;
     let alive = live.has(record.window) || unreachable;
     if (!alive && opts.verifyWatchLoss && !record.host && !archived && !record.closed && !record.cancelled && record.started) {
@@ -380,7 +392,7 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
     if (alive && record.launchAt && !opts.cachedOnly && !unreachable && inLaunchGrace(config, record, runner.now())) await saveLaunchTail(ctx, record, screenText);
     const lossHint = record.host || launchDead || legacyLaunch(record) ? undefined : await tmuxLoss(ctx, record, alive, reportReady || cancelled || closed || archived || !!record.supersededBy, sessionPresent, opts.verifyWatchLoss || opts.cachedOnly);
     if (lossHint && hiddenBy === 'auto') hiddenBy = null;
-    let state: TaskState = unreachable ? 'host-unreachable' : cancelled ? 'cancelled' : closed ? 'closed' : record.supersededBy ? 'superseded' : launchDead ? (reportReady ? 'report-ready' : 'dead') : lossHint ? 'needs-attention' : writeFailure ? 'needs-attention' : deliveryReport ? 'report-ready' : startupDialog ? 'needs-input' : unconfirmed ? 'needs-attention' : taskState({ alive, screen: screenText, settings: statusSettings, reportReady: reportReady && (!alive || screenRead), event: stored?.outcome });
+    let state: TaskState = unreachable ? 'host-unreachable' : cancelled ? 'cancelled' : closed ? 'closed' : record.supersededBy ? 'superseded' : launchDead ? (reportReady ? 'report-ready' : 'dead') : lossHint ? (lossHint.startsWith(WINDOW_GONE) ? 'dead' : 'needs-attention') : writeFailure ? 'needs-attention' : deliveryReport ? 'report-ready' : startupDialog ? 'needs-input' : unconfirmed ? 'needs-attention' : taskState({ alive, screen: screenText, settings: statusSettings, reportReady: reportReady && (!alive || screenRead), event: stored?.outcome });
     const quota = alive && !unreachable && !reportReady && !cancelled && !closed ? ((classifyScreen(screenText, settings) === 'limited' ? quotaError(screenText) : undefined) ?? (stored?.outcome === 'limited' ? stored.text : undefined) ?? (!record.host && !opts.cachedOnly && !cachedRequest() ? transcriptQuotaError(ctx, record)?.text : undefined)) : undefined;
     if (alive && completed && screenRead && classifyScreen(screenText, statusSettings) === 'idle' && !unreachable && !writeFailure && !record.supersededBy) state = 'report-ready';
     if (state === 'report-ready' && hiddenBy === 'auto') hiddenBy = null;

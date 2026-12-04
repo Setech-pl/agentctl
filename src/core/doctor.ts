@@ -1,5 +1,8 @@
+import { pidAlive } from './native-state.ts';
+import { stableDir } from './stable-cwd.ts';
+import { watchDeadLine, watchRestartCommand } from './watch-alarm.ts';
 import { quotaWarnings } from './chat-quotas.ts';
-import { watchSnapshotTime, watchSnapshotWarning, watchStepWarning } from './watch-snapshot.ts';
+import { watchSnapshotTime, watchSnapshotWarning, watchStepWarning, readWatchProgress } from './watch-snapshot.ts';
 import { performance } from 'node:perf_hooks';
 import { cachedRequest } from './response-budget.ts';
 import { socketRunner } from './tmux-socket.ts';
@@ -33,6 +36,7 @@ import { findTerminalNotifier, notifierMemoryPath, readNotifierMemory } from './
 import { Tmux } from './tmux.ts';
 import { firstConnectCommand, readHostsCache } from './hosts.ts';
 import { probeHosts } from './host-health.ts';
+import { isMacPath } from './safety.ts';
 import { errorMessage, safeCwd } from './util.ts';
 
 export interface Check {
@@ -224,6 +228,11 @@ export async function runDoctor(
         else add(`host ${host.name}`, 'warn', `unreachable: ${host.detail ?? 'no answer'}${age}`);
       }
     }
+    // REMOTEENV0279: a host env value that names a Mac directory (a copied CODEX_HOME, CLAUDE_CONFIG_DIR...) cannot exist on the host.
+    for (const name of names) {
+      const mac = Object.entries(config.hosts[name]!.env ?? {}).filter(([, value]) => isMacPath(value, home));
+      if (mac.length) add(`host ${name} env`, 'warn', `${mac.map(([key, value]) => `${key}=${value}`).join(', ')} points at a Mac path; remove it from hosts.${name}.env or use a path on the host (~/...)`);
+    }
   }
 
   section('tools/providers');
@@ -293,6 +302,14 @@ export async function runDoctor(
       const warning = at === undefined ? undefined : watchSnapshotWarning(at, now);
       const age = at === undefined ? '' : warning ?? `Watch snapshot age: ${Math.max(0, Math.floor((now - at) / 1000))} s`;
       add('watch snapshot', warning || steps ? 'warn' : 'ok', [steps, age].filter(Boolean).join(' '));
+    }
+    // WATCHDEAD0279: a dead watch is the first line of doctor, with the exact restart command of this instance.
+    const dead = watchDeadLine(config, now, at);
+    if (dead) checks.unshift({ name: 'watch alarm', status: 'warn', detail: dead });
+    // WATCHCWD0279: a running watch in a removed directory fails every start that resolves a path ("removed by gc?").
+    const progress = readWatchProgress(config);
+    if (progress?.cwd && pidAlive(progress.pid) && !fs.existsSync(progress.cwd)) {
+      add('watch cwd', 'warn', `running watch (PID ${progress.pid}) works in a removed directory ${progress.cwd}; it moves to ${stableDir(config)} at its next tick – if it does not, restart: ${watchRestartCommand(config)}`);
     }
     if (tmuxVersion.code === 0) {
       const tmux = new Tmux(runner, config.session);

@@ -76,6 +76,28 @@ describe('WATCHSTALL0278: a held consultation is not a stalled stage; one notice
     await runWatch(ctx, notifier, { maxTicks: 1, insideTmux: false });
     broken = true;
     await stalledRun();
-    assert.deepEqual(restarted(config), { journal: 2, wall: 2 });
+    // WALLNOISE0279: the new incident is journaled; the same stalled stage again within a day is not posted to WALL again.
+    assert.deepEqual(restarted(config), { journal: 2, wall: 1 });
+  });
+
+  it('WALLNOISE0279: a stage that stalls, recovers and stalls again is an event each time but one WALL note a day', async () => {
+    const { config, tmux, runner, ctx } = world('noise');
+    const pane = tmux.add('noisy-pane', 'Working (esc to interrupt)');
+    seedTask(config, 'NOISY-PANE', { windowId: pane.id });
+    const execute = runner.exec.bind(runner);
+    let broken = true;
+    runner.exec = (cmd, args, opts) => broken && cmd === 'tmux' && args.includes('capture-pane') && args.includes(pane.id)
+      ? Promise.reject(Error('fixture tmux IPC unavailable')) : execute(cmd, args, opts);
+    const cycle = async () => {
+      broken = true;
+      await assert.rejects(runWatch(ctx, notifier, { maxTicks: 2, insideTmux: false, onTick: tenMinutes(runner), onStall: () => { throw Error('supervisor restart requested'); } }), /supervisor restart requested/);
+      broken = false;
+      await runWatch(ctx, notifier, { maxTicks: 1, insideTmux: false });
+    };
+    for (let i = 0; i < 4; i++) await cycle();
+    assert.deepEqual(restarted(config), { journal: 4, wall: 1 }, 'four incidents of the same stage: four events, one WALL note');
+    await runner.sleep(24 * 3600_000);
+    await cycle();
+    assert.deepEqual(restarted(config), { journal: 5, wall: 2 }, 'a day later the same incident is posted again');
   });
 });

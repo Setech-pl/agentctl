@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { it } from 'node:test';
 import { Context } from '../src/core/context.ts';
@@ -7,9 +8,11 @@ import { runDoctor } from '../src/core/doctor.ts';
 import { collectDisk } from '../src/core/disk.ts';
 import { MCP_TOOLS, publishDegradedMcpSnapshot, publishMcpSnapshot } from '../src/core/mcp-tools.ts';
 import { snapshotRecords, TaskRecordIndex } from '../src/core/taskstore.ts';
-import { WatchMemory, watchLogPath, watchTick } from '../src/core/watch.ts';
+import { runWatch, WatchMemory, watchLogPath, watchTick } from '../src/core/watch.ts';
+import { windowDir } from '../src/core/stable-cwd.ts';
 import { automaticProviderHold } from '../src/core/provider-hold.ts';
 import { saveEntry } from '../src/core/queue.ts';
+import { boardBanners } from '../src/core/status-banners.ts';
 import { DiskRunner, FakeTmux, makeConfig, seedTask, useScratch } from './helpers.ts';
 
 const scratch = useScratch();
@@ -319,4 +322,95 @@ it('W110-MCP-AGE: a recent complete snapshot still serves full queue and limits 
     assert.match(result.text, /Watch snapshot age: 20.0 s/, name);
     assert.doesNotMatch(result.text, /fallback/i, name);
   }
+});
+
+it('WATCHDEAD0279: a watch snapshot older than watch.stale_alarm_s is the first line of status, events_since, doctor and board; one notification per incident', async () => {
+  const config = makeConfig(scratch.sub('watch-dead'), 'watch: {stale_alarm_s: 300}\n');
+  const runner = new DiskRunner({dryRun: false, respond: new FakeTmux().respond});
+  const ctx = new Context(runner, config, () => {});
+  const notices: string[] = [];
+  const deps = {context: () => ctx, notify: async (text: string) => { notices.push(text); }};
+  const tool = (name: string) => MCP_TOOLS.find(t => t.name === name)!;
+  const alarm = /^⚠ WATCH NIE DZIAŁA \(.+\): ostatnia próbka \d+ min temu – uruchom: cd ~ && AGENTCTL_HOME=\S+ agentctl watch --tmux --restart$/;
+  await publishMcpSnapshot(ctx);
+  await runner.sleep(200_000);
+  assert.doesNotMatch((await tool('status').run(deps, {})).text, /WATCH NIE DZIAŁA/, 'a snapshot younger than stale_alarm_s raises no alarm');
+  await runner.sleep(200_000);
+  const status = (await tool('status').run(deps, {})).text.split('\n');
+  assert.match(status[0]!, alarm, status.join('\n'));
+  assert.ok(status[0]!.includes(path.dirname(config.path).replace(os.homedir(), '~')), 'the command names this instance');
+  const events = (await tool('events_since').run(deps, {since: '1h'})).text.split('\n');
+  assert.match(events[0]!, alarm);
+  const doctor = await runDoctor(runner, () => config, null, undefined, undefined, undefined, undefined, {cachedOnly: true});
+  assert.equal(doctor[0]?.name, 'watch alarm');
+  assert.match(doctor[0]!.detail, alarm);
+  assert.match(boardBanners(config, [], runner.now())[0] ?? '', alarm);
+  await tool('status').run(deps, {});
+  assert.equal(notices.length, 1, 'one notification per incident');
+  assert.match(notices[0]!, alarm);
+  const journal = fs.readFileSync(path.join(path.dirname(config.path), 'journal.jsonl'), 'utf8').split('\n').filter(l => l.includes('"watch-dead"'));
+  assert.equal(journal.length, 1);
+  await publishMcpSnapshot(ctx);
+  assert.doesNotMatch((await tool('status').run(deps, {})).text, /WATCH NIE DZIAŁA/, 'a publishing watch ends the incident');
+  await runner.sleep(301_000);
+  assert.match((await tool('status').run(deps, {})).text.split('\n')[0]!, alarm);
+  assert.equal(notices.length, 2, 'a new incident is notified again');
+});
+
+it('WATCHCWD0279: watch works in AGENTCTL_HOME from its first tick; a directory removed under it heals at the next tick; doctor warns about a running watch in a removed directory', async () => {
+  const config = makeConfig(scratch.sub('watch-cwd'));
+  const home = path.dirname(config.path);
+  const ctx = new Context(new DiskRunner({dryRun: false, respond: new FakeTmux().respond}), config, () => {});
+  // The watch was launched from a worktree that gc removed afterwards (prod 03.12).
+  let cwd: string | undefined;
+  const moves: string[] = [];
+  const ops = {cwd: () => { if (cwd === undefined) throw new Error('ENOENT: no such file or directory, uv_cwd'); return cwd; }, chdir: (dir: string) => { moves.push(dir); cwd = dir; }, mkdir: (dir: string) => { fs.mkdirSync(dir, {recursive: true}); }};
+  await runWatch(ctx, {clickable: false, notify: async () => undefined}, {maxTicks: 1, pinCwd: ops, insideTmux: false, titleOutput: {write: () => true}});
+  assert.deepEqual(moves, [home], 'the first tick moves watch into AGENTCTL_HOME');
+  assert.equal(JSON.parse(fs.readFileSync(path.join(config.stateDir, 'watch-progress.json'), 'utf8')).cwd, home);
+  assert.match(fs.readFileSync(watchLogPath(ctx), 'utf8'), /working directory was removed; watch moved to /);
+  cwd = undefined;
+  await runWatch(ctx, {clickable: false, notify: async () => undefined}, {maxTicks: 1, pinCwd: ops, insideTmux: false, titleOutput: {write: () => true}});
+  assert.deepEqual(moves, [home, home], 'a directory removed under a running watch heals at the next tick');
+  // A running watch whose directory is gone: doctor names it and the restart command.
+  const gone = path.join(scratch.sub('watch-cwd-gone'), 'removed-worktree');
+  fs.writeFileSync(path.join(config.stateDir, 'watch-progress.json'), JSON.stringify({version: 'x', pid: process.pid, tick: 1, startedAt: 0, at: Date.now(), cwd: gone}));
+  const checks = await runDoctor(new DiskRunner({dryRun: false, respond: new FakeTmux().respond}), () => config, null, undefined, undefined, undefined, undefined, {cachedOnly: true});
+  const warning = checks.find(c => c.name === 'watch cwd');
+  assert.equal(warning?.status, 'warn');
+  assert.match(warning!.detail, new RegExp(`removed directory ${gone.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}.*agentctl watch --tmux --restart`));
+  // The tmux windows agentctl opens (watch, board) start in AGENTCTL_HOME, never in the caller's directory.
+  assert.equal(windowDir(config), home);
+});
+
+it('STATUSFIT0279: status from the snapshot does not list a task closed after it; default status and list_reports fit 8 KiB, detail lists all', async () => {
+  const config = makeConfig(scratch.sub('status-fit'));
+  for (let i = 0; i < 90; i++) {
+    const record = seedTask(config, `VERY-LONG-COHORT-TASK-NAME-${String(i).padStart(3, '0')}`, {cohort: 'A-LONG-COHORT-NAME-FOR-WIDTH'});
+    fs.mkdirSync(path.dirname(record.report), {recursive: true});
+    fs.writeFileSync(record.report, `# ${record.task}\nWerdykt: PASS\n`);
+  }
+  seedTask(config, 'CLOSE-ME');
+  const runner = new DiskRunner({dryRun: false, respond: new FakeTmux().respond});
+  const ctx = new Context(runner, config, () => {});
+  await publishMcpSnapshot(ctx);
+  // Closed after the snapshot was published: the next status read (watch has not ticked yet) must not list it as open.
+  seedTask(config, 'CLOSE-ME', {closed: true});
+  await runner.sleep(5_000);
+  const deps = {context: () => ctx, notify: async () => {}};
+  const tool = (name: string) => MCP_TOOLS.find(t => t.name === name)!;
+  const status = await tool('status').run(deps, {});
+  assert.doesNotMatch(status.text, /^CLOSE-ME /m, 'closed after the snapshot');
+  assert.ok(Buffer.byteLength(status.text) <= 8192, `status is ${Buffer.byteLength(status.text)} bytes`);
+  assert.match(status.text, /more lines not shown \(8 KiB\); detail: true/);
+  // detail: true lists everything (a large answer comes in response_page fragments).
+  const full = JSON.parse((await tool('status').run(deps, {detail: true, all: true})).text);
+  assert.match(full.fragment ?? JSON.stringify(full), /"task": "CLOSE-ME"[\s\S]*?"state": "closed"/);
+  const reports = await tool('list_reports').run(deps, {});
+  assert.ok(Buffer.byteLength(reports.text) <= 8192, `list_reports is ${Buffer.byteLength(reports.text)} bytes`);
+  assert.match(reports.text, /more not shown \(8 KiB\); detail: true lists all/);
+  const detail = (await tool('list_reports').run(deps, {detail: true})).text;
+  const paged = /^\{"truncated":true/.test(detail) ? JSON.parse(detail) as {total_bytes: number} : undefined;
+  if (paged) assert.ok(paged.total_bytes > 8192, 'detail: true lists every report (in pages)');
+  else assert.equal(JSON.parse(detail.replace(/^[^[]*/, '')).length, 90);
 });

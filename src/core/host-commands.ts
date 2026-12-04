@@ -1,3 +1,6 @@
+import { perfHolders, perfHolderText } from './perf-holder.ts';
+import { collectStatus } from './status.ts';
+import type { StatusRow } from './status.ts';
 import path from 'node:path';
 import type { Context } from './context.ts';
 import { editConfigText, writeConfigText } from './config-edit.ts';
@@ -69,8 +72,10 @@ export async function doctorHost(ctx: Context, name: string): Promise<string[]> 
 
 const wslPath = (value: string) => value === '~' ? '"$HOME"' : value.startsWith('~/') ? '"$HOME"/' + shellQuote(value.slice(2)) : shellQuote(value);
 
-export async function hostPlacementStats(ctx: Context, health: HostHealth[] = readHostsCache()?.hosts ?? []) {
+export async function hostPlacementStats(ctx: Context, health: HostHealth[] = readHostsCache()?.hosts ?? [], rows?: StatusRow[]) {
   const live = await liveWindows(ctx, undefined, undefined, true);
+  // PERF0279: who holds each host's perf reservation, since when and in what state.
+  const holders = perfHolders(ctx.config, rows ?? await collectStatus(ctx, { cachedOnly: true, progress: false, shallowClosed: true }));
   const queued = readQueue(ctx.config);
   const names = ['local', ...Object.keys(ctx.config.hosts)];
   return names.map(name => {
@@ -82,6 +87,7 @@ export async function hostPlacementStats(ctx: Context, health: HostHealth[] = re
       name, availability: availability ?? 'available',
       running: slots.filter(slot => !slot.reportReady).length, max_total: cfg?.maxTotal ?? null, limits: cfg?.limits ?? {},
       perf: slots.find(slot => slot.perf && !slot.reportReady)?.window ?? null,
+      perf_holder: ((h) => h ? perfHolderText(h, ctx.runner.now()) : null)(holders.find(h => h.host === name)),
       waiting_perf: queued.filter(entry => entry.perf && entry.host === name && entry.status === 'queued').map(entry => entry.task),
       queued: queued.filter(entry => (entry.host ?? 'local') === name && !entry.placement && entry.status === 'queued').length,
     };

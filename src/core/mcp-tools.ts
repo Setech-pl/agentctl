@@ -15,8 +15,10 @@ import { watchSnapshotPath, watchSnapshotTime, watchSnapshotWarning, watchStepWa
 import { peakLines, peakHold } from './peak.ts';
 import { pulledOpen, pulledSummary, pulledCohortTasks, checkPulledClose } from './pulled.ts';
 import { holdUntil, readProviderHoldState, providerHoldText, providerHoldLines } from './provider-hold.ts';
+import { statusBanners } from './status-banners.ts';
+import { watchDeadAlarm } from './watch-alarm.ts';
 import { withStartLock } from './start-lock.ts';
-import { commitQueueAdd } from './queue.ts';
+import { commitQueueAdd, entryHeld } from './queue.ts';
 import { acceptConsult, planConsult } from './consult.ts';
 import { reportMessageWarning } from './prompt-queue.ts';
 import { queueViews as coreQueueViews } from './queue.ts';
@@ -102,7 +104,7 @@ import type { RawSpec, ResolvedSpec } from './spec.ts';
 import { collectStatus as collectStatusFull, shownRows, statusCollectStats } from './status.ts';
 import type { StatusRow } from './status.ts';
 import { summarizeSpecs } from './summary.ts';
-import { listArchivedRecords, listTaskRecords, readTaskRecordById, readTaskPrompt, setHeaderField, taskFile } from './taskstore.ts';
+import { archiveDir, listArchivedRecords, listTaskRecords, readTaskRecord, readTaskRecordById, readTaskPrompt, setHeaderField, taskFile } from './taskstore.ts';
 import type { TaskRecord } from './taskstore.ts';
 import { computeStats, markTask, parseResult, RESULTS, selectHistory } from './history.ts';
 import { collectUsage, renderUsage } from './usage-report.ts';
@@ -389,6 +391,7 @@ async function runStatus(deps: McpDeps, args: { all?: boolean | undefined; cohor
   extra.push(...serverLines(deps, ctx));
   const colliding = shown.filter((r) => r.collide.length > 0);
   if (colliding.length > 0) extra.push(`⚠${colliding.length} tasks overlap; overlap has details.`);
+  extra.push(...statusBanners(ctx.config, rows, ctx.runner.now()));
   extra.push(...peakLines(ctx.config, ctx.runner.now()));
   extra.push(...providerHoldLines(ctx.config, ctx.runner.now()));
   extra.push(...reservationLines(ctx.config, ctx.runner.now()));
@@ -492,6 +495,8 @@ async function runEventsSince(deps: McpDeps, args: { since?: string | undefined;
   const key = args.cohort === undefined ? client : `${client}|cohort:${cohortKey(args.cohort)}`;
   const sessionCursor = session ? (session.cursors[key] ?? session.markers[key] ?? session.markers.mcp ?? session.initialSince) : undefined;
   const report = await collectEvents(ctx, { client, cursor: args.cursor ?? ((!args.since || args.since === 'last') ? sessionCursor : undefined), limit: args.limit, since: args.since, cohort: args.cohort, keep: Boolean(args.peek), ...(chat && !args.all ? { chat } : {}), wallChannels, wallIdentity: who.id, wallOpenChannels: new Set(readableChannels(ctx.config, who)) });
+  const alarm = await watchDeadAlarm(ctx, deps.notify);
+  if (alarm) report.watch_alarm = alarm;
   if (who.kind === 'unknown') report.note = [report.note, 'unknown chat – only channel agentctl visible; pass as: \"chat:<name>\"'].filter(Boolean).join('\n');
   if (session && !args.peek) session.cursors[key] = report.next_cursor;
   return { text: renderEvents(report).join('\n'), data: report };
@@ -833,7 +838,7 @@ async function runPeek(deps: McpDeps, args: { task: string; lines?: number | und
   return ok(`${result.task}: last ${result.lines.length} lines of its window (agent footer removed)\n\n${result.lines.join('\n')}\nusage_hint: ${result.usage_hint ?? 'n/d'}\ndraft_input: ${result.draft_input ?? 'n/d'}\nprompt_delivery: ${result.promptDelivery ?? 'n/d'}\nprompt_queue: ${JSON.stringify(result.promptQueue ?? [])}${result.startFailureScreen ? `\nstart_failure_screen: ${result.startFailureScreen}` : ''}`);
 }
 
-async function runListReports(deps: McpDeps, args: { all?: boolean | undefined }): Promise<ToolResult> {
+async function runListReports(deps: McpDeps, args: { all?: boolean | undefined; detail?: boolean | undefined }): Promise<ToolResult> {
   const ctx = deps.context(() => {});
   const all = Boolean(args.all);
   const shown = shownRows(directReportRows(ctx, all), all).filter((r) => r.report === 'yes');
@@ -850,7 +855,18 @@ async function runListReports(deps: McpDeps, args: { all?: boolean | undefined }
     }
     return { task: r.task, state: r.state, pulled: r.pulled !== null, bytes, modified, modifiedLocal: formatLocalTime(modified), source: r.reportSource ?? null };
   });
-  return ok(`${list.length} report${list.length === 1 ? '' : 's'}; get_report reads one, pull_ready takes the new ones.\n\n${JSON.stringify(list, null, 2)}`);
+  const head = `${list.length} report${list.length === 1 ? '' : 's'}; get_report reads one, pull_ready takes the new ones.`;
+  if (args.detail) return ok(`${head}\n\n${JSON.stringify(list, null, 2)}`);
+  // STATUSFIT0279: one compact line per report, within 8 KiB; detail: true lists every report with all fields.
+  const fitted: typeof list = [];
+  let used = Buffer.byteLength(head) + 200;
+  for (const entry of list) {
+    const size = Buffer.byteLength(JSON.stringify(entry)) + 2;
+    if (used + size > STATUS_TEXT_BUDGET) break;
+    fitted.push(entry); used += size;
+  }
+  const more = list.length - fitted.length;
+  return ok(`${head}${more ? ` ${more} more not shown (8 KiB); detail: true lists all.` : ''}\n\n[${fitted.map(entry => JSON.stringify(entry)).join(',\n')}]`);
 }
 
 /**
@@ -1539,9 +1555,9 @@ export const MCP_TOOLS: McpToolDef[] = [
     title: 'List the reports',
     kind: 'read',
     description: 'Which tasks have a report file, how big it is, when it was written and whether it was already pulled. Use it to see what there is to read before calling get_report. all: true includes hidden and closed tasks.',
-    input: { all: allArg },
+    input: { all: allArg, detail: z.boolean().optional().describe('Every report with all fields, pretty-printed (the default is compact and fits 8 KiB).') },
     annotations: readOnly('List the reports'),
-    run: (deps, args) => guarded(() => runListReports(deps, args as { all?: boolean })),
+    run: (deps, args) => guarded(() => runListReports(deps, args as { all?: boolean; detail?: boolean })),
   }),
   def({
     name: 'get_report',
@@ -2244,7 +2260,9 @@ async function confirmationScope(ctx: Context, name: string, args: Record<string
   }
   if (name === 'queue_retry') {
     let entry = findEntry(ctx.config, args.task as string);
-    if (entry.status !== 'failed') throw new AgentctlError(`${entry.task} is ${entry.status}, not failed`);
+    // QUEUEHOLD0279: a held queued entry is retried by clearing its hold (queue retry); only a starting or accepted entry is refused.
+    if (entry.status === 'queued' && entryHeld(entry)) return { queue: [entry] };
+    if (entry.status !== 'failed') throw new AgentctlError(`${entry.task} is ${entry.status}, not failed or queued`);
     if (entry.autoReview) entry = await rebuildAutoReview(ctx, entry, { write: false });
     const spec = resolveSpec(splitSpecs(entry.spec, 'queue retry')[0]!, { config: ctx.config });
     await checkRetryWorktrees(ctx.runner, spec.repos);
@@ -2646,6 +2664,36 @@ const ageLine = (at: number, now: number): string => {
   const minutes = Math.max(0, Math.floor((now - at) / 60000));
   return `stan z ${formatLocalTime(new Date(at).toISOString()).slice(-5)}, ${minutes >= 60 ? `${Math.floor(minutes / 60)}h ${minutes % 60}m` : `${minutes}m`} temu`;
 };
+/** STATUSFIT0279: the default status and list_reports texts fit in 8 KiB; the rest is named with the argument that lists it. */
+export const STATUS_TEXT_BUDGET = 8192;
+const RESERVED_BYTES = 512; // the dead-watch alarm and the plans footer added after the bound
+export function fitStatusText(text: string, budget = STATUS_TEXT_BUDGET - RESERVED_BYTES): string {
+  if (Buffer.byteLength(text) <= budget) return text;
+  const lines = text.split('\n'), kept: string[] = [];
+  let used = 0;
+  for (const line of lines) {
+    const size = Buffer.byteLength(line) + 1;
+    if (used + size > budget - 160) break;
+    kept.push(line); used += size;
+  }
+  return [...kept, `… ${lines.length - kept.length} more lines not shown (8 KiB); detail: true, or offset/limit, or cohort lists them`].join('\n');
+}
+
+/** Rows of a snapshot with what happened since: a task closed, cancelled, hidden or archived after the snapshot is no longer open. Reads
+ * only the record file of each open row (no directory scans: the snapshot path stays bounded when the task inventory is slow). */
+function currentClosure(ctx: Context, rows: StatusRow[]): StatusRow[] {
+  return rows.map(row => {
+    if (row.closed || row.cancelled || row.state === 'orphan') return row;
+    let record: TaskRecord | undefined;
+    try { record = readTaskRecord(ctx.config, row.windowName); } catch { return row; }
+    if (!record) return fs.existsSync(path.join(archiveDir(ctx.config), row.windowName)) ? { ...row, closed: true, archived: true, state: 'closed' as const, hidden: true, hiddenBy: 'closed' as const } : row;
+    if (record.closed) return { ...row, closed: record.closed, state: 'closed' as const, hidden: true, hiddenBy: 'closed' as const };
+    if (record.cancelled) return { ...row, cancelled: record.cancelled, state: 'cancelled' as const, hidden: true, hiddenBy: 'cancelled' as const };
+    if (record.hidden === true && !row.hidden) return { ...row, hidden: true, hiddenBy: 'user' as const };
+    return row;
+  });
+}
+
 function durableStatus(ctx: Context, scopedChat?: string): string {
   const inScope = scopedChat ? chatEventScope(ctx.config, scopedChat) : undefined;
   const entries = readQueue(ctx.config).filter(e => !inScope || inScope(e));
@@ -2770,13 +2818,14 @@ async function snapshotRead(deps: McpDeps, ctx: Context, name: string, args: Rec
     const fits = (r: { cohort?: string | null }) => args.cohort === undefined || cohortKey(r.cohort ?? '') === cohortKey(String(args.cohort));
     const queue = snap.queue.filter(fits);
     if (name === 'status') {
-      const allRows = (snap.rows as StatusRow[]).filter(fits);
+      // STATUSFIT0279: a task closed, cancelled, hidden or archived after the snapshot is shown as it is now, not as the snapshot saw it.
+      const allRows = currentClosure(ctx, (snap.rows as StatusRow[]).filter(fits));
       const rows = shownRows(allRows, Boolean(args.all));
       const offset = Number(args.offset ?? 0), limit = Number(args.limit ?? rows.length);
       const shown = rows.slice(offset, offset + limit);
       const statusData = { tasks: [...shown.map(statusRowForChat), ...queue.filter((q: { task: string }) => !rows.some(r => r.task === q.task)).map((q: { task: string; status: string; startCondition: string }) => ({...q, state: q.status === 'queued' ? 'registered' : q.status}))], disk: snap.capacity.disk, ...(retainedRows ? {snapshot_note: note} : {}), ...(args.capacity || args.detail ? { capacity: capacitySnapshot(snap.capacity) } : {}) };
       const overlaps = shown.filter(r => r.collide.length > 0).length;
-      text = [statusLine(rows, allRows.length - rows.length), ...(overlaps ? [`⚠${overlaps} tasks overlap; overlap has details.`] : []), diskLine(snap.capacity.disk), ...reservationLines(ctx.config, now), ...providerHoldLines(ctx.config, ctx.runner.now()), ...peakLines(ctx.config, ctx.runner.now()), ...shown.filter(r => !pulledOpen(r)).map(compactStatus), ...pulledSummary(shown), ...shown.filter(pulledOpen).map(compactStatus), ...queue.map((q: {task: string; owner?: string; startCondition: string}) => `${q.task}${q.owner ? ` (${q.owner})` : ''}: ${q.startCondition}`), ...(args.capacity ? snapshotLines(capacitySnapshot(snap.capacity)) : [])].join('\n');
+      text = [statusLine(rows, allRows.length - rows.length), ...(overlaps ? [`⚠${overlaps} tasks overlap; overlap has details.`] : []), diskLine(snap.capacity.disk), ...statusBanners(ctx.config, allRows, now), ...reservationLines(ctx.config, now), ...providerHoldLines(ctx.config, ctx.runner.now()), ...peakLines(ctx.config, ctx.runner.now()), ...shown.filter(r => !pulledOpen(r)).map(compactStatus), ...pulledSummary(shown), ...shown.filter(pulledOpen).map(compactStatus), ...queue.map((q: {task: string; owner?: string; startCondition: string}) => `${q.task}${q.owner ? ` (${q.owner})` : ''}: ${q.startCondition}`), ...(args.capacity ? snapshotLines(capacitySnapshot(snap.capacity)) : [])].join('\n');
       const capacity: Capacity = snap.capacity;
       const [change] = capacityChangeLine(deps, ctx, capacity.providers.map(p => ({
         provider: p.provider, windows: p.windows, free: p.slots.free,
@@ -2832,8 +2881,18 @@ for (const tool of MCP_TOOLS.filter(t => snapshotTools.has(t.name))) {
       }
       return { ...result, text: `${result.text}\n${footer}` };
     };
-    if (cached) return withFooter(cached);
-    const result = await run(deps, args);
+    // WATCHDEAD0279: a dead watch is the first line of status, capacity and doctor (one notification per incident).
+    const alarm = ['status', 'capacity', 'doctor'].includes(tool.name) ? await watchDeadAlarm(ctx, deps.notify) : undefined;
+    const withAlarm = (result: ToolResult): ToolResult => {
+      if (!alarm || result.isError) return result;
+      try {
+        const data = JSON.parse(result.text);
+        return { ...result, text: JSON.stringify(Array.isArray(data) ? [{ name: 'watch alarm', status: 'warn', detail: alarm }, ...data.filter((item: { name?: string }) => item?.name !== 'watch alarm')] : { watch_alarm: alarm, ...data }, null, 2) };
+      } catch { return { ...result, text: `${alarm}\n${result.text}` }; }
+    };
+    const fit = (result: ToolResult): ToolResult => tool.name !== 'status' || result.isError || args.format === 'json' || args.detail === true ? result : { ...result, text: fitStatusText(result.text) };
+    if (cached) return withAlarm(withFooter(fit(cached)));
+    const result = withAlarm(fit(await run(deps, args)));
     const at = watchSnapshotTime(ctx.config);
     const note = ['Watch snapshot unavailable/stale; bounded fallback path. / Snapshot watch niedostępny lub stary; odczyt ograniczony budżetem.',
       at === undefined ? '' : `Watch snapshot age: ${Math.max(0, (ctx.runner.now() - at) / 1000).toFixed(1)} s.`,

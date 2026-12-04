@@ -88,6 +88,7 @@ Typy/domysły sprawdzono z [config.ts](../../src/core/config.ts), [spec.ts](../.
 | `agent` | active claude/codex/kimi/glm · `defaults.agent` · s | Aktywny dostawca. |
 | `class` | one of the matrix classes · none · s | Klasa macierzy model/effort; jawne pola wygrywają, none odmawia. |
 | `model_pin` | boolean · `false` · s | Zachowaj `model`/`effort` spoza macierzy modeli dostawcy, który ją egzekwuje (domyślnie codex). |
+| `pin_reason` | tekst · brak · s | Jedna linia (do 200 znaków), dlaczego `model_pin: true` zostawia model poza macierzą (0.27.9); podgląd ją pokazuje. Wymaga `model_pin: true`; zakazany model i tak jest zastępowany. |
 | `effort_pin` | boolean · `false` · s | Z `effort_pin_reason`: zachowaj effort Codexa powyżej high (`xhigh`, `max`); bez niego `xhigh`/`max`/`ultra` działają jako `high`, a podgląd pokazuje `rewritten: codex effort xhigh → high (no effort_pin)`. `ultra` nie da się przypiąć. |
 | `effort_pin_reason` | string · — · s | Jedna linia (≤ 200 znaków): dlaczego zadanie potrzebuje więcej niż high; wymagana przy `effort_pin: true`. |
 | `model` | string · `defaults.model`, else `default` · s | Alias; default pomija flagę. |
@@ -128,7 +129,7 @@ Typy/domysły sprawdzono z [config.ts](../../src/core/config.ts), [spec.ts](../.
 | `review.prompt_template` | built-in · global, project, spec | Alias template. |
 | `review.rerun` | `false` · global, project, spec | Nowy przegląd delty kolejnej próby. |
 | `review.prefer` | provider IDs · `providers` order | Kolejność innego aktywnego dostępnego mapowalnego dostawcy. |
-| `read_only` | — | Detached bez setup/linków, commit guard i baza HEAD; ochrona umowna, nie sandbox. |
+| `read_only` | — | Detached bez setup/linków, commit guard i baza HEAD; ochrona umowna, nie sandbox. Przykład (wpis repo bez `branch:`): [docs/examples/spec.md](../examples/spec.md#read-only-task-in-a-detached-worktree), `agentctl spec example`. |
 | `report.clean_worktree_cache` | boolean · true · g | Usuń dozwolone .cache worktree po stabilizacji bieżącego raportu z markerem i końcu tury; wspólny checkout, symlinki poza worktree i raport wewnątrz cache są chronione. Nie usuwa node_modules. |
 
 ## Dostawcy i limity
@@ -182,7 +183,7 @@ Typy/domysły sprawdzono z [config.ts](../../src/core/config.ts), [spec.ts](../.
 | `overload.give_up_after` | — | Maksymalny czas epizodu także gdy retry niebezpieczne. |
 | `overload.reset_after_s` | — | Ciągła praca do wyzerowania epizodu. |
 | `limited` | see below · global | Kontynuacja na tym samym dostawcy po odzyskaniu planu. |
-| `limited.auto_resume` | `true` · global | Bezpieczna kontynuacja po znanym resecie lub świeżym odczycie. |
+| `limited.auto_resume` | `true` · global | Bezpieczna kontynuacja po znanym resecie lub świeżym odczycie. Od 0.27.9 `status` (CLI i MCP) oraz tablica pokazują jedną linię na wyczerpany plan dostawcy: powód, czas resetu, czekające zadania (okna limited i kolejka) i co stanie się po resecie. |
 | `limited.resume_above_percent` | `5` · global | Wymagany pozostały procent, ściśle powyżej progu. |
 | `limited.message` | `kontynuuj` · global | Tekst kontynuacji. |
 | `agents.<agent>.accepts_busy_prompt` | `true` · global | Czy można dostarczać podczas pracy; Kimi domyślnie false. |
@@ -238,6 +239,7 @@ Tablica, limity i doctor pokazują czas pierwszego odrzucenia edycji konfiguracj
 | `watch.window_icons` | `true`, `false` or mapping · `true` · g | Ikony stanów; null wyłącza. |
 | `watch.status_line` | boolean · `true` · g | Zbiorczy stan zadań w tej sesji tmux. |
 | `watch.native_state` | boolean · `true` · g | Stan pracujących i bezczynnych okien z plików agentów (rejestr sesji i transkrypt Claude, rollout Codexa) zamiast zrzutu ekranu przy każdym odczycie; ekran zostaje ostatnią deską ratunku. `false`: zrzut każdego okna (jak przed 0.27.5). |
+| `watch.stale_alarm_s` | liczba · `300` · g | Alarm martwego watcha (0.27.9): gdy próbka watcha tej instancji jest starsza niż tyle sekund, `status`, `events_since`, tablica i `doctor` pokazują jedną górną linię `⚠ WATCH NIE DZIAŁA (<instancja>) … – uruchom: cd ~ && agentctl watch --tmux --restart` (instancja inna niż domyślna dodaje `AGENTCTL_HOME=<katalog>`), a powiadomienie na pulpit i ntfy (`watch-dead`) idzie raz na incydent; watch, który znów publikuje, kończy incydent. |
 | `notify.backend` | `auto`, `terminal-notifier`, `osascript` · `auto` · g | auto: terminal-notifier, fallback osascript. |
 | `notify.events` | boolean · `true` · g | Obsługa hooków zdarzeń. |
 | `notify.turn_end` | boolean · `true` · g | Polityka powiadomienia końca tury. |
@@ -248,7 +250,7 @@ Tablica, limity i doctor pokazują czas pierwszego odrzucenia edycji konfiguracj
 | `notify.ntfy.topic` | text · none · g | Prywatny temat ntfy. |
 | `notify.ntfy.token` | text · none · g | Opcjonalny sekret uwierzytelniania. |
 | `notify.ntfy.events` | list · all ten · g | Zdarzenia wysyłane na telefon. |
-| `notify.ntfy.priority` | mapping · `needs-input`, `limited`, `usage-critical`: `high`; the rest `default` · g | Priorytet ntfy. |
+| `notify.ntfy.priority` | mapping · `needs-input`, `limited`, `usage-critical`, `watch-dead`: `high`; the rest `default` · g | Priorytet ntfy. |
 | `notify.ntfy.include_question` | boolean · `false` · g | Dołącz pytanie. |
 | `notify.ntfy.include_verdict` | boolean · `true` · g | Dołącz werdykt. |
 | `notify.ntfy.click_url` | URL · none · g | Link kliknięcia. |
@@ -314,6 +316,7 @@ Zaznaczenie pokrywa całą szerokość panelu listy, łącznie z przerwami międ
 | `start_lock_stale_s` | `180` | Czas w sekundach przed odzyskaniem blokady bez właściciela. Blokadę po zakończonym PID można odzyskać od razu. |
 | `setup.timeout_s` | `900` | Łączny limit setupu zadania w sekundach. Ustaw go w globalnej mapie `setup`. Dotychczasowy zapis listy poleceń nadal działa. |
 | `gc.delete_mode` | `delete` | Usuwa wybrane pliki cache, stare node_modules i wyniki sprzątania po zamknięciu od razu. `trash` zapisuje ścieżkę po przeniesieniu do kosza systemowego i usuwa wskazany element. Git wymusza usunięcie wyłącznie dla jawnie zatwierdzonych zadań ze zmianami. |
+| `gc.protect` | `[]` | Katalogi, których gc i auto-gc nigdy nie usuwają (0.27.9), np. worktree `devtest` instancji dev. Zawsze chronione są też: AGENTCTL_HOME tej instancji, `~/.agentctl`, `~/.agentctl-dev`, kopia stabilna (`AGENTCTL_STABLE_DIR` albo `~/Projects/agentctl-stable`), uruchomiony pakiet oraz katalog roboczy i instalacja każdego działającego procesu agentctl; `node_modules` będący dowiązaniem chroni swój wpis w magazynie. `gc --preview` pokazuje takie kandydaty jako pominięte: `protected: instance (<ścieżka>)`. |
 | `gc` | mapowanie | Ustawienia sprzątania po integracji. |
 | `gc.after_integration` | `propose` | `propose` tworzy plan GC z identyfikatorem żądania po przesunięciu lokalnego `main`/`master` i przekazuje wiadomość WALL każdemu czatowi będącemu właścicielem zadań. `off` wyłącza propozycje. |
 | `mcp.client` | — | Opcjonalny wspólny sufiks kursora; domyślnie sesje niezależne. |
@@ -348,7 +351,7 @@ Automatyczne GC jest domyślnie wyłączone. Wartości domyślne:
 - cel to najwyższy z progów uruchomienia, ostrzeżenia i startu;
 - limit to 50 GiB szacowanych danych na przebieg;
 - `max_run_s` (domyślnie 300) to limit czasu jednego przebiegu;
-- `report_every` (domyślnie `12h`) określa, po jakim czasie WALL powtórzy niezmieniony plan. Zmiany są publikowane po ukończeniu planu. Plan wstrzymany przez limit czasu jest wznawiany przy kolejnym przebiegu w tym samym procesie watch. Pominięte kategorie pokazują zmierzone GiB, wiek pomiarów i liczbę brakujących odczytów. Wiersze `pinned` liczą osobne zadania i podają działania dla właściciela.
+- `report_every` (domyślnie `12h`) określa, po jakim czasie niezmieniony plan trafi znów do dziennika zdarzeń (`events_since`). Od 0.27.9 notatka WALL powstaje tylko, gdy plan zmienia się istotnie (inne kandydaty, inne blokady lub ich liczby, inny powód zatrzymania albo szacunek zmieniony o około jedną czwartą) albo raz na dobę; drobna zmiana bajtów tego samego planu zostaje zdarzeniem. Zmiany są publikowane po ukończeniu planu. Plan wstrzymany przez limit czasu jest wznawiany przy kolejnym przebiegu w tym samym procesie watch. Pominięte kategorie pokazują zmierzone GiB, wiek pomiarów i liczbę brakujących odczytów. Wiersze `pinned` liczą osobne zadania i podają działania dla właściciela.
 - `ignored_ok` to lista ścieżek ignorowanych przez git, z którymi worktree nadal może zostać usunięte. Sama nazwa, np. `node_modules`, pasuje na każdej głębokości. Ścieżka z `/`, np. `.cache/vite`, liczy się od katalogu głównego worktree.
 
 Watch sprawdza osobno dysk wewnętrzny i skonfigurowane woluminy zewnętrzne. Przechodzi kategorie w podanej kolejności i sprawdza pozycję dopiero wtedy, gdy jest potrzebna jako następna. Po każdym usunięciu sprawdza wolne bloki. Kończy po osiągnięciu celu, limitu danych, `max_run_s` albo wyczerpaniu pozycji. Jeden przebieg korzysta z jednego spisu zadań, jednego indeksu linków i dowiązań symbolicznych oraz jednego odczytu raportów. W `node_modules` czyta dowiązania tylko na poziomie pakietów. Każde przeglądanie katalogów oddaje sterowanie pętli zdarzeń, więc tick watch nie jest blokowany.

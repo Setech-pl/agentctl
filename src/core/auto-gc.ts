@@ -1,3 +1,5 @@
+import { sizeBand, wallNoteChanged } from './wall-dedupe.ts';
+import { protectedInstancePaths, protectInstances } from './gc-protect.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { createHash } from 'node:crypto';
@@ -31,6 +33,8 @@ const kinds: Record<AutoGcCategory, GcKind> = {
 
 export interface AutoGcVolume { device: string; path: string }
 interface AutoGcSummary {
+  /** WALLNOISE0279: what the plan says, without the exact bytes and times: the WALL note is posted again only when this changes. */
+  material?: string;
   volume: AutoGcVolume;
   planned: number;
   targets: { kind: GcKind; path: string; bytes: number }[];
@@ -75,7 +79,16 @@ function blockersFor(skipped: GcSkip[]): AutoGcSummary['blockers'] {
 interface Candidates { items: GcItem[]; skipped: GcSkip[] }
 
 /** Cheap candidate lists per category from the run's one inventory; every safety fact is checked lazily, item by item. */
-async function autoGcCandidates(ctx: Context, run: AutoGcRun, kind: GcKind, olderThanMs: number): Promise<Candidates> {
+export async function autoGcCandidates(ctx: Context, run: AutoGcRun, kind: GcKind, olderThanMs: number): Promise<Candidates> {
+  // GCINSTANCE0279: the cwd and install of running agentctl processes and of configured instances are never candidates.
+  const found = await categoryCandidates(ctx, run, kind, olderThanMs);
+  let roots = protectedRoots.get(run);
+  if (!roots) { roots = protectedInstancePaths(ctx); protectedRoots.set(run, roots); }
+  return { items: protectInstances(found.items, found.skipped, await roots), skipped: found.skipped };
+}
+const protectedRoots = new WeakMap<AutoGcRun, Promise<string[]>>();
+
+async function categoryCandidates(ctx: Context, run: AutoGcRun, kind: GcKind, olderThanMs: number): Promise<Candidates> {
   const { config, runner } = ctx;
   const items: GcItem[] = [], skipped: GcSkip[] = [];
   if (kind === 'node-modules') return { items: staleNodeModules(config, olderThanMs, runner.now()).map(entry => ({ ...entry, kind, task: 'nm-store', detail: 'unused node_modules store entry' })), skipped };
@@ -356,6 +369,7 @@ async function executeAutoGc(ctx: Context, volumes: AutoGcVolume[], held: boolea
     const blockers = blockersFor(skipped);
     const summary: AutoGcSummary = { volume, planned, targets, estimatedBytes, removed, freedBytes: after === undefined ? null : Math.max(0, after - before),
       freeBytes: after ?? before, remaining, blockers, dryRun: policy.dryRun, durationMs: Math.max(0, run.activeTime() - started), prechecks: run.stats.prechecks };
+    summary.material = JSON.stringify({ device: volume.device, targets: ordered.map(([target]) => target).sort(), blockers: blockers.map(b => [b.kind, b.reason, b.count]).sort(), remaining: stopped ? 'stopped' : remaining, band: sizeBand(estimatedBytes) });
     const stableBlocks = skipped.map(item => JSON.stringify([item.kind, item.task, item.target, item.reason])).sort();
     const signature = createHash('sha256').update(JSON.stringify({ policy, items: ordered, blockers: stableBlocks, remaining: stopped ? 'stopped' : remaining })).digest('hex');
     const last = previous[volume.device];
@@ -393,7 +407,11 @@ async function executeAutoGc(ctx: Context, volumes: AutoGcVolume[], held: boolea
     return [volume.device, previous[volume.device] ?? null, typeof receipt === 'object' ? receipt.signature : null];
   });
   const origin = createHash('sha256').update(JSON.stringify(origins)).digest('hex');
-  await postMessage(ctx, OWNER_IDENTITY, { channel: WALL_TOOL_CHANNEL, kind: 'info', subject, body: body.slice(0, 4000), ...(policy.dryRun ? { origin: `auto-gc:${origin}` } : {}) });
+  // WALLNOISE0279: a plan that says what the last posted plan said stays in the journal (events) only.
+  const material = createHash('sha256').update(summaries.map(summary => summary.material ?? '').join('\n')).digest('hex');
+  if (!policy.dryRun || wallNoteChanged(ctx, 'auto-gc-plan', material)) {
+    await postMessage(ctx, OWNER_IDENTITY, { channel: WALL_TOOL_CHANNEL, kind: 'info', subject, body: body.slice(0, 4000), ...(policy.dryRun ? { origin: `auto-gc:${origin}` } : {}) });
+  }
   await ctx.runner.writeFile(stateFile, JSON.stringify(next));
 }
 

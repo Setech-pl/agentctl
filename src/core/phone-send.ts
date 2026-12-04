@@ -44,6 +44,7 @@ export function phoneEventOf(entry: Pick<JournalEntry, 'kind' | 'level'>): Phone
     case 'queue-failed':
     case 'orphan':
     case 'dead':
+    case 'watch-dead':
       return entry.kind;
     case 'usage':
       return entry.level === 'critical' ? 'usage-critical' : undefined;

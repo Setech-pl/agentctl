@@ -1,14 +1,17 @@
 import path from 'node:path';
 import type { TaskRecord } from './taskstore.ts';
+import { remoteReportCandidates } from './host-task.ts';
 
 /** Remote reads stay bounded and select only this task's session, never a provider's other conversations. */
 export function remoteMirrorScript(record: TaskRecord): string {
   const files = { report: record.remoteReport, receipt: path.posix.join(record.remoteDir!, 'receipt.json') };
   return `const fs=require('fs'),path=require('path'),os=require('os');
 const record=${JSON.stringify({ agent: record.agent, env: Object.fromEntries(['CODEX_HOME', 'KIMI_CODE_HOME', 'CLAUDE_CONFIG_DIR'].flatMap(key => record.env[key] === undefined ? [] : [[key, record.env[key]]])), repos: record.repos.map(r => r.worktree), attempt: record.attemptId, started: record.attemptStarted ?? record.started, dir: record.remoteDir })};
-const files=${JSON.stringify(files)},out={};
-const read=(f,max=16*1024*1024)=>{try{const st=fs.lstatSync(f);if(st.isFile()&&!st.isSymbolicLink()&&st.size<=max)return fs.readFileSync(f,'utf8')}catch(e){if(e.code!=='ENOENT')throw e}};
+const files=${JSON.stringify(files)},out={},alternates=${JSON.stringify(remoteReportCandidates(record))};
+const read=(f,max=16*1024*1024)=>{try{const st=fs.lstatSync(f);if(st.isFile()&&!st.isSymbolicLink()&&st.size<=max)return fs.readFileSync(f,'utf8')}catch(e){if(e.code!=='ENOENT'&&e.code!=='ENOTDIR')throw e}};
 for(const [key,file] of Object.entries(files)){const text=read(file);if(text!==undefined)out[key]=text}
+// REMOTEREPORT0279: a report the agent wrote under <work_dir>/reports/<TASK>/ or the spec's ~/ path still counts.
+if(out.report===undefined)for(const alt of alternates){const text=read(alt.startsWith('~/')?path.join(os.homedir(),alt.slice(2)):alt);if(text!==undefined){out.report=text;out.reportFrom=alt;break}}
 let receipt;try{receipt=JSON.parse(out.receipt)}catch{}
 const tail=file=>{const fd=fs.openSync(file,'r');try{const size=fs.fstatSync(fd).size,start=Math.max(0,size-4*1024*1024),buf=Buffer.alloc(size-start);fs.readSync(fd,buf,0,buf.length,start);const text=buf.toString('utf8');return start?text.slice(text.indexOf('\\n')+1):text}finally{fs.closeSync(fd)}};
 const list=dir=>{try{return fs.readdirSync(dir,{withFileTypes:true})}catch{return []}};

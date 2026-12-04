@@ -91,20 +91,26 @@ export class HostRuntime {
     (this.connection(name).screens ??= {})[window] = { ...screen, stdout: screen.stdout.slice(-256 * 1024) };
     await this.persist(name);
   }
-  async windows(cachedOnly = false, current?: readonly TaskRecord[]): Promise<WindowInfo[]> {
+  /** REMOTEPEEK0279: the windows of one host read now, also inside a cached (MCP) request: peek and send must not trust a stale listing. */
+  async windowsOf(name: string): Promise<WindowInfo[]> {
+    return this.windows(false, undefined, name);
+  }
+  async windows(cachedOnly = false, current?: readonly TaskRecord[], only?: string): Promise<WindowInfo[]> {
     if (!this.hasTrackedHosts()) return [];
-    const records = (current ?? listTaskRecords(this.config)).filter(r => r.host && !r.closed && !r.cancelled);
+    const records = (current ?? listTaskRecords(this.config)).filter(r => r.host && !r.closed && !r.cancelled && (only === undefined || r.host === only));
     const names = [...new Set(records.map(r => r.host!))];
     return (await Promise.all(names.map(async name => {
       const c = this.connection(name);
-      if (cachedOnly || cachedRequest() && !liveHostRequest.getStore() || c.unreachable && this.runner.now() < c.retryAt) return c.windows;
+      if (cachedOnly || only === undefined && cachedRequest() && !liveHostRequest.getStore() || c.unreachable && this.runner.now() < c.retryAt) return c.windows;
       try {
         const discovered = await this.tmux(name).windows();
         c.windows = [];
         for (const record of records.filter(r => r.host === name)) {
           const matches = discovered.filter(w => w.role === record.window || w.plain === record.window);
-          if (matches.length !== 1) continue; // ambiguous identity is never adopted
-          const found = matches[0]!;
+          // REMOTEPEEK0279: a leftover window of an earlier attempt made the identity ambiguous and hid the task's own window; the
+          // window ID the record holds settles it. Without that ID an ambiguous identity is still never adopted.
+          const found = matches.length === 1 ? matches[0] : matches.find(w => record.windowId !== undefined && w.id === record.windowId);
+          if (!found) continue;
           c.windows.push({ ...found, plain: record.window, host: name });
           if (!observing() && found.id && found.id !== record.windowId) await setHeaderField(this.runner, taskFile(this.config, record.window), 'window_id', found.id);
         }
@@ -143,7 +149,8 @@ export function taskTmux(local: Tmux, hosts: HostRuntime, config: GlobalConfig):
           if (host && key === 'capture' && !observing()) return Promise.resolve(result).then(async screen => {
             await hosts.rememberCapture(host, window, screen);
             const record = readTaskRecord(config, window);
-            if (record) await syncRemoteFiles({ runner: hosts.runner, config, hosts } as Context, record);
+            // WATCHHOST0279: a capture never waits longer than its budget for the task's mirror (a hung host held every capture).
+            if (record) await withinBudget(syncRemoteOnce({ runner: hosts.runner, config, hosts } as Context, record), CAPTURE_SYNC_BUDGET_MS);
             return screen;
           });
           return result;
@@ -196,6 +203,26 @@ async function syncRemoteReport(ctx: Context, record: TaskRecord, text: string |
     await ctx.runner.writeFile(record.report, text);
     return true;
   });
+}
+
+/** WATCHHOST0279: how long a status collection waits for the remote mirrors, and a single capture for its task's mirror. */
+export const REMOTE_SYNC_BUDGET_MS = 8000;
+export const CAPTURE_SYNC_BUDGET_MS = 2000;
+const remoteSyncs = new Map<string, Promise<unknown>>();
+/** One remote mirror read per task at a time: a caller joins a read still in flight instead of starting another. */
+export function syncRemoteOnce(ctx: Context, record: TaskRecord): Promise<unknown> {
+  const key = `${ctx.config.stateDir}\0${record.window}`;
+  let running = remoteSyncs.get(key);
+  if (!running) {
+    running = syncRemoteFiles(ctx, record).catch(() => false).finally(() => remoteSyncs.delete(key));
+    remoteSyncs.set(key, running);
+  }
+  return running;
+}
+async function withinBudget(work: Promise<unknown>, ms: number): Promise<void> {
+  let timer: NodeJS.Timeout | undefined;
+  await Promise.race([work, new Promise(resolve => { timer = setTimeout(resolve, ms); timer.unref?.(); })]);
+  clearTimeout(timer);
 }
 
 /** Canonical report mirror and hook receipts. Missing files are normal; SSH loss is never a missing window. */

@@ -34,7 +34,8 @@ test('lost server/session stays visible with recovery, one durable event per los
   const lost = rows.find(r => r.task === 'LOST')!;
   assert.equal(lost.state, 'needs-attention');
   assert.equal(lost.finished, false);
-  assert.equal(rows.find(r => r.task === 'LEGACY')!.state, 'needs-attention');
+  // VANISHED0279: LEGACY's window was already missing at the first look, while the session lived: a window loss, so dead.
+  assert.equal(rows.find(r => r.task === 'LEGACY')!.state, 'dead');
   assert.match(lost.hint!, /tmux.*(server|session).*lost|utracono.*tmux/i);
   assert.match(lost.hint!, /agentctl resume LOST/);
   const fresh = rows.find(r => r.task === noSession.task)!;
@@ -68,7 +69,7 @@ test('a dead window of a living session says the window is gone, not "server/ses
   fake.windows = fake.windows.filter((w) => w.name !== 'pane');
   fake.add('watch'); // the session lives; only the task window died
   const row = (await collectStatus(ctx, { progress: false })).find((r) => r.task === 'PANE')!;
-  assert.equal(row.state, 'needs-attention');
+  assert.equal(row.state, 'dead', 'VANISHED0279: only the window died: the task is dead with a resume hint');
   assert.match(row.hint!, /serwer\/sesja tmux działa|server lives/);
   assert.doesNotMatch(row.hint!, /Utracono serwer\/sesję/);
   assert.match(row.hint!, /agentctl resume PANE/);
@@ -86,4 +87,31 @@ test('SessionStart remembers session before the first prompt and is available to
   assert.equal(readTaskSessions(config, record.window).claude?.[0]?.id, 'early-id');
   assert.equal(fs.existsSync(path.join(config.stateDir, record.window, 'transcript-session.json')), false, 'early session receipt must not pin a not-yet-created transcript');
   assert.equal((await findResumable(ctx))[0]?.sessionId, 'early-id');
+});
+test('VANISHED0279: a window that vanished after a session end (SessionEnd other) is dead with a one-line resume hint; the event logs the Mac load at the moment of loss', async () => {
+  const config = makeConfig(scratch.sub('vanished'));
+  const fake = new FakeTmux();
+  const now = Date.UTC(2026, 11, 3, 13, 13);
+  const { ctx } = makeContext(config, { respond: fake.respond, startTime: now });
+  const wt = scratch.sub('vanished-wt');
+  const record = seedTask(config, 'PC-GONE', { windowId: '@5', started: new Date(now - 600_000).toISOString(), repos: [{ path: wt, worktree: wt }] });
+  fs.writeFileSync(sessionsFile(config, record.window), JSON.stringify({ claude: [{ id: 'gone-session' }] }));
+  fake.add('pc-gone', 'Working');
+  fake.add('watch');
+  await collectStatus(ctx, { progress: false });
+  fs.writeFileSync(path.join(config.stateDir, record.window, 'session-end.json'), JSON.stringify({ at: new Date(now - 1000).toISOString(), reason: 'other' }));
+  fake.windows = fake.windows.filter(w => w.name !== 'pc-gone');
+  const load = process.env.AGENTCTL_READY_LOAD;
+  process.env.AGENTCTL_READY_LOAD = '87.4,16';
+  try {
+    const row = (await collectStatus(ctx, { progress: false })).find(r => r.task === 'PC-GONE')!;
+    assert.equal(row.state, 'dead');
+    assert.match(row.hint!, /^Okno zadania zniknęło po zakończeniu sesji \(SessionEnd: other\), serwer\/sesja tmux działa .*; wznów: agentctl resume PC-GONE/);
+    assert.doesNotMatch(row.hint!, /\n/, 'one line');
+    const events = readJournal(config).filter(e => e.task === 'PC-GONE' && e.kind === 'tmux-lost');
+    assert.equal(events.length, 1);
+    assert.match(events[0]!.text, /obciążenie Maca w chwili utraty: 87\.4 \(16 CPU\)/);
+  } finally {
+    if (load === undefined) delete process.env.AGENTCTL_READY_LOAD; else process.env.AGENTCTL_READY_LOAD = load;
+  }
 });

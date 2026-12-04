@@ -75,6 +75,7 @@ function world(agent = 'claude', extra = '') {
   tmux.newWindowScreen = TRUST;
   const commands: string[][] = [], sshCalls: string[][] = [], envs: Record<string, string>[] = [], keys: string[] = [], pastes: string[] = [];
   let branchCreated = false;
+  const worktrees = new Set<string>();
   let offline = false, buffer = '', pasted = false, baseMissing = false, reportWrites = 0;
   const remoteRecords = () => fs.existsSync(config.stateDir) ? fs.readdirSync(config.stateDir).flatMap(name => { const r = readTaskRecord(config, name); return r?.host ? [r] : []; }) : [];
   const result = (code = 0, stdout = '', stderr = ''): ExecResult => ({ code, stdout, stderr });
@@ -106,8 +107,11 @@ function world(agent = 'claude', extra = '') {
           const wt = at >= 0 ? rest[at + 2]! : rest[2] === '--detach' ? rest[3]! : rest[2]!;
           fs.mkdirSync(wt, { recursive: true });
           fs.copyFileSync(path.join(clone, '.agentctl.yaml'), path.join(wt, '.agentctl.yaml'));
+          worktrees.add(wt);
           return result();
         }
+        if (rest[0] === 'worktree' && rest[1] === 'remove') { fs.rmSync(rest.at(-1)!, { recursive: true, force: true }); worktrees.delete(rest.at(-1)!); return result(); }
+        if (rest[0] === 'worktree' && rest[1] === 'list') return result(0, [...worktrees].map(wt => `worktree ${wt}\n`).join('\n'));
         if (rest[0] === 'show-ref') return result(branchCreated ? 0 : 1);
         if (rest[0] === 'symbolic-ref') return rest.at(-1) === 'refs/remotes/origin/HEAD' ? result(0, 'origin/remote-default\n') : result(0, 'remote-feature\n');
         if (rest[0] === 'rev-parse') return baseMissing ? result(1) : result(0, SHA);
@@ -624,4 +628,238 @@ it('REMOTE0278-RESUME: remote resume planning checks the worktrees with one SSH 
   const plan = await planResume(w.ctx, ['R-1']); assert.equal(plan.items[0]!.host, 'pc');
   const checks = w.commands.slice(before).filter(c => c[0] === 'test' || (c[0] === 'sh' && c.includes('agentctl-resume')));
   assert.deepEqual(checks.map(c => c[0]), ['sh'], JSON.stringify(checks));
+});
+
+/*
+ * REMOTEENV0279 (agentctl-692): a remote Codex task got CODEX_HOME of the Mac (usage.codex_dir, agents.codex.env, env:) in its launch
+ * script, so codex on the host looked for its sessions and config in a Mac directory. The host keeps hosts.<h>.env or the CLI default.
+ */
+it('REMOTEENV0279: Mac provider homes are never forwarded to a host; hosts.<h>.env homes are; doctor warns on a Mac path in a host env', async () => {
+  const mac = '/Users/owner';
+  const w = world('codex', `env: {CLAUDE_CONFIG_DIR: ${mac}/.claude}\nagents:\n  codex:\n    env: {CODEX_HOME: ${mac}/.codex, CODEX_MARKER: kept}\n`);
+  await startAtTrust(w);
+  const script = fs.readFileSync(path.join(w.record().remoteDir!, 'start.sh'), 'utf8');
+  assert.doesNotMatch(script, /CODEX_HOME|CLAUDE_CONFIG_DIR/, script);
+  assert.match(script, /CODEX_MARKER=/);
+  assert.equal(w.record().env.CODEX_HOME, undefined);
+  assert.equal(w.record().env.CLAUDE_CONFIG_DIR, undefined);
+  const own = world('codex', '');
+  own.config.hosts.pc!.env = { ...own.config.hosts.pc!.env, CODEX_HOME: '~/.codex-pc' };
+  await startAtTrust(own);
+  const ownScript = fs.readFileSync(path.join(own.record().remoteDir!, 'start.sh'), 'utf8');
+  assert.match(ownScript, new RegExp(`CODEX_HOME='?${own.remoteHome}/\\.codex-pc`), ownScript);
+  own.config.hosts.pc!.env = { CODEX_HOME: `${mac}/.codex` };
+  const { runDoctor } = await import('../src/core/doctor.ts');
+  const checks = await runDoctor(own.runner, () => own.config, null, undefined, undefined, mac, { AGENTCTL_HOME: path.dirname(own.config.path) }, { cachedOnly: true });
+  const warn = checks.find(c => c.name === 'host pc env');
+  assert.equal(warn?.status, 'warn', JSON.stringify(checks.filter(c => c.name.startsWith('host'))));
+  assert.match(warn!.detail, /CODEX_HOME=\/Users\/owner\/\.codex points at a Mac path/);
+});
+
+/*
+ * REMOTESTART0279 (agentctl-692): a remote start that failed (readiness timeout, or a host check before TASK.md) left its checkout and its
+ * window on the host. A retry or a replacement with another agent and the same task id then failed on "remote worktree … already exists"
+ * or "task window already exists". The failed start's window goes, its checkout is taken over or removed.
+ */
+const claudeSpec = (w: ReturnType<typeof world>) => resolveSpec(splitSpecs(`---\ntask: R-1\nhost: pc\nagent: claude\nmodel: opus\neffort: high\nrepos: [{path: app, base: origin/main, branch: remote-feature}]\n---\nRun a deterministic remote task.`)[0]!, { config: w.config });
+it('REMOTESTART0279: after a readiness failure on the host, the same task id starts again with another agent', async () => {
+  const w = world('codex', 'providers_config:\n  codex: {ready_timeout_s: 1}\n');
+  w.tmux.newWindowScreen = 'Loading codex...\n';
+  await assert.rejects(newTasks(w.ctx, [w.spec()], { waitTrust: false }), /did not show its input prompt/);
+  assert.equal(w.record().promptDelivery, 'needs-attention');
+  assert.match(fs.readFileSync(path.join(w.config.stateDir, 'r-1', 'start-failure-screen.txt'), 'utf8'), /Loading codex/);
+  w.tmux.newWindowScreen = TRUST;
+  await assert.rejects(newTasks(w.ctx, [claudeSpec(w)], { waitTrust: false }), /waits for folder trust/);
+  assert.equal(w.record().agent, 'claude');
+  assert.equal(w.tmux.windows.length, 1, 'the failed start window is closed before the new one opens');
+  assert.equal((await peekTask(w.ctx, 'R-1')).task, 'R-1');
+});
+it('REMOTESTART0279: a remote start that fails before TASK.md removes the checkout it created', async () => {
+  const w = world('codex');
+  const exec = w.runner.exec.bind(w.runner);
+  let broken = true;
+  w.runner.exec = (cmd, args, opts) => broken && cmd === 'ssh' && /codex'? --version/.test(args.at(-1) ?? '') ? Promise.resolve({ code: 127, stdout: '', stderr: 'codex: not found' }) : exec(cmd, args, opts);
+  await assert.rejects(newTasks(w.ctx, [w.spec()], { waitTrust: false }), /codex/);
+  const worktree = path.join(w.work, 'app-r-1');
+  assert.ok(w.commands.some(c => c[0] === 'git' && c.includes('worktree') && c.includes('remove')), JSON.stringify(w.commands.filter(c => c[0] === 'git')));
+  assert.equal(fs.existsSync(path.join(worktree, '.agentctl.yaml')) && !w.commands.some(c => c.includes('remove')), false);
+  broken = false;
+  w.tmux.newWindowScreen = TRUST;
+  await assert.rejects(newTasks(w.ctx, [claudeSpec(w)], { waitTrust: false }), /waits for folder trust/);
+  assert.equal(w.record().agent, 'claude');
+});
+
+/*
+ * REMOTEREPORT0279 (agentctl-698): a host task whose spec said `report: ~/…` (and whose prompt named that path) wrote its report on the host
+ * at that path or under <work_dir>/reports/<TASK>/; watch only read <work_dir>/reports/<window>/<TASK>.md, so the task stayed `working`.
+ */
+it('REMOTEREPORT0279: the agent is told the host report path; a report under <work_dir>/reports/<TASK>/ is mirrored and the task is report-ready', async () => {
+  const w = world();
+  const spec = w.spec('R-1');
+  const mac = spec.report, home = path.dirname(w.config.cache), tilde = `~/${path.relative(home, mac)}`;
+  spec.prompt = `Write the report to ${tilde} when done (absolute: ${mac}).`;
+  const { remoteReportPrompt } = await import('../src/core/host-task.ts');
+  assert.equal(remoteReportPrompt({ ...spec, remoteReport: '/h/work/reports/r-1/R-1.md' }, home).includes(tilde), false);
+  const original = spec.prompt;
+  spec.prompt = original.replace(tilde, mac);
+  await assert.rejects(newTasks(w.ctx, [spec], { waitTrust: false }), /waits for folder trust/);
+  await acceptTrust(w);
+  const pasted = w.pastes[0]!;
+  assert.equal(w.record().report, mac);
+  assert.ok(!pasted.includes(mac), pasted);
+  assert.match(pasted, new RegExp(`runs on host pc: write the report to ${w.record().remoteReport!.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`));
+  assert.equal((await collectStatus(w.ctx, { progress: false }))[0]!.state, 'working');
+  const text = `Werdykt: PASS\n<!-- agentctl:attempt ${w.record().attemptId} -->\n\n\`\`\`agentctl-outputs\nversion: 1\nverdict: PASS\ncommits: []\nintegrate: []\ndecisions: []\nactions: []\nchecks: []\nnotes: []\n\`\`\`\n<!-- agentctl:report-end -->\n`;
+  const byTask = path.join(w.work, 'reports', 'R-1');
+  fs.mkdirSync(byTask, { recursive: true });
+  fs.writeFileSync(path.join(byTask, 'R-1.md'), text);
+  w.tmux.windows[0]!.screen = ready();
+  const rows = await collectStatus(w.ctx, { progress: false });
+  assert.equal(rows[0]!.state, 'report-ready');
+  assert.equal(fs.readFileSync(mac, 'utf8'), text);
+});
+
+/*
+ * PERF0279 (agentctl-698, prod 03.12): an exclusive perf task held the PC for 1h38m while it waited for folder trust; 11 PC tasks queued
+ * behind it and nothing said who held the host or why. The holder, its age and state are shown; a holder waiting for the owner longer
+ * than perf.holder_wait_max is said once; `perf: {exclusive: false}` shares the host; a report frees it.
+ */
+it('PERF0279: the perf holder is shown with its state, said once after holder_wait_max, freed by its report; exclusive: false shares the host', async () => {
+  const { statusBanners } = await import('../src/core/status-banners.ts');
+  const { checkHostLimit } = await import('../src/core/host-limits.ts');
+  const w = world('claude', 'perf: {holder_wait_max: 10m}\n');
+  await assert.rejects(newTasks(w.ctx, [w.spec('R-1', 'class: perf')], { waitTrust: false, trackStart: true }), /waits for folder trust/);
+  const rows = await collectStatus(w.ctx, { progress: false });
+  assert.equal(rows[0]!.state, 'needs-trust');
+  const banner = statusBanners(w.config, rows, w.runner.now()).join('\n');
+  assert.match(banner, /perf \[pc\]: R-1 trzyma rezerwację od \d\d:\d\d \(.*\), stan needs-trust – czeka na zaufanie folderu/);
+  assert.match(checkHostLimit(w.config, { host: 'pc', agent: 'codex' }, await liveWindows(w.ctx)) ?? '', /exclusive perf reservation/);
+  const notices: string[] = [], memory = new WatchMemory(), notify = { notify: async (_t: string, text: string) => { notices.push(text); } };
+  await watchTick(w.ctx, memory, notify);
+  await w.runner.sleep(600_001);
+  await watchTick(w.ctx, memory, notify);
+  await w.runner.sleep(60_000);
+  await watchTick(w.ctx, memory, notify);
+  assert.equal(notices.filter(n => n.includes('perf.holder_wait_max')).length, 1, JSON.stringify(notices));
+  assert.equal(readJournal(w.config).filter(e => e.kind === 'perf-holder').length, 1);
+  await acceptTrust(w);
+  const text = `Werdykt: PASS\n<!-- agentctl:attempt ${w.record().attemptId} -->\n\n\`\`\`agentctl-outputs\nversion: 1\nverdict: PASS\ncommits: []\nintegrate: []\ndecisions: []\nactions: []\nchecks: []\nnotes: []\n\`\`\`\n<!-- agentctl:report-end -->\n`;
+  fs.writeFileSync(w.record().remoteReport!, text);
+  w.tmux.windows[0]!.screen = ready();
+  const done = await collectStatus(w.ctx, { progress: false });
+  assert.equal(done[0]!.state, 'report-ready');
+  assert.equal(checkHostLimit(w.config, { host: 'pc', agent: 'codex' }, await liveWindows(w.ctx, done)), undefined, 'the report frees the host');
+  assert.deepEqual(statusBanners(w.config, done, w.runner.now()), []);
+  const shared = world('claude');
+  await assert.rejects(newTasks(shared.ctx, [shared.spec('R-1', 'class: perf\nperf: {exclusive: false}')], { waitTrust: false, trackStart: true }), /waits for folder trust/);
+  assert.equal(shared.record().perf?.exclusive, false);
+  assert.equal(checkHostLimit(shared.config, { host: 'pc', agent: 'codex' }, await liveWindows(shared.ctx)), undefined, 'a shared perf task does not hold the host');
+  assert.deepEqual(statusBanners(shared.config, await collectStatus(shared.ctx, { progress: false }), shared.runner.now()), []);
+});
+
+/*
+ * REMOTEPEEK0279 (prod 03.12: `peek PC-SMOKE-1` → "no tmux window in session agentctl"): a leftover window of an earlier attempt on the host
+ * made the window identity ambiguous, and an MCP read trusted a stale cached host listing; peek and send then found no window at all.
+ */
+it('REMOTEPEEK0279: peek and send reach a host window despite a leftover window of the same name and a stale cached listing', async () => {
+  const w = world(); await startAtTrust(w); await acceptTrust(w);
+  w.tmux.windows[0]!.screen = ready('claude', '');
+  w.tmux.add('r-1', 'leftover of an earlier attempt\n');
+  const peek = await peekTask(w.ctx, 'R-1');
+  assert.equal(peek.task, 'R-1');
+  assert.ok(!peek.lines.join('\n').includes('leftover'), peek.lines.join('\n'));
+  const sent = await sendPrompts(w.ctx, [{ task: 'R-1', window: 'r-1', prompt: 'A follow-up on the host.' }]);
+  assert.equal(sent[0]!.warning, undefined, sent[0]!.message);
+  w.ctx.hosts.connection('pc').windows = [];
+  fakeWatcher(w.config);
+  const deps = { context: () => w.ctx, notify: async () => {}, budgetClock: { now: () => w.runner.now(), schedule: () => () => {} } };
+  const mcp = await MCP_TOOLS.find(tool => tool.name === 'peek')!.run(deps, { task: 'R-1' });
+  assert.match(mcp.text, /R-1: last \d+ lines of its window/, mcp.text);
+  w.tmux.windows.length = 0;
+  await assert.rejects(peekTask(w.ctx, 'R-1'), /no tmux window on host pc \(session "agentctl-pc"\)/);
+  // A remote start that fails readiness saves the last screen it saw even when the host pane cannot be read any more.
+  const { saveStartFailureScreen } = await import('../src/core/start-failure.ts');
+  const file = await saveStartFailureScreen(w.ctx, 'r-1', undefined, 'codex starting...\n');
+  assert.equal(fs.readFileSync(file!, 'utf8'), 'codex starting...\n');
+});
+
+/*
+ * QUEUEHOLD0279 (prod incident 03.12): "perf: przekroczono wait_max (queue retry)" was a dead end. The entry stayed queued with a sticky hold,
+ * queue_retry said "is queued, not failed", unblock said "not blocked", queue_up kept it, and the hold stayed for hours with the PC idle.
+ */
+const freshSample = (w: ReturnType<typeof world>) => writeHostsCache(w.runner, [{ name: 'pc', state: 'reachable', probedAt: new Date(w.runner.now()).toISOString(), load: 0, cpus: 8, clis: [{ id: 'claude', present: true, loggedIn: 'in' }], tmux: { present: true }, repos: [{ name: 'app', present: true }], disk: { workDir: w.work, freeKb: 256 * 1024 ** 2, totalKb: 1024 ** 3 } } as never]);
+async function heldPerf() {
+  const w = world();
+  await startAtTrust(w);
+  await freshSample(w);
+  const raws = splitSpecs('---\ntask: R-9\nhost: pc\nagent: claude\nclass: perf\nrepos: [{path: app, base: origin/main, branch: remote-perf}]\n---\nMeasure.');
+  await commitQueueAdd(w.ctx, (await planQueueAdd(w.ctx, raws)).items);
+  const memory = new QueueMemory(), notify = { notify: async () => {} };
+  await queueTick(w.ctx, memory, notify);
+  assert.ok(readQueue(w.config)[0]!.perfWaitSince, 'the perf entry waits for the running task');
+  await w.runner.sleep(w.config.perf.waitMaxMs + 1000);
+  await freshSample(w);
+  await queueTick(w.ctx, memory, notify);
+  const entry = readQueue(w.config)[0]!;
+  assert.equal(entry.holdNotified, true);
+  const view = describeQueue(w.config, [entry], await liveWindows(w.ctx))[0]!;
+  assert.match(view.condition.text, /agentctl queue retry R-9/);
+  return { w, memory, notify };
+}
+it('QUEUEHOLD0279: a perf hold clears by itself when the host becomes free; the entry starts within one tick', async () => {
+  const { w, memory, notify } = await heldPerf();
+  await closeTask(w.ctx, 'R-1');
+  await freshSample(w);
+  const began = await queueTick(w.ctx, memory, notify);
+  assert.deepEqual(began, ['R-9']);
+  await Promise.all([...memory.inflight.values()].map(item => item.promise));
+  assert.ok(readJournal(w.config).some(e => e.kind === 'unblocked' && e.task === 'R-9'));
+});
+it('QUEUEHOLD0279: queue retry (CLI and MCP) accepts a held queued task and clears its hold', async () => {
+  const { w } = await heldPerf();
+  const tool = MCP_TOOLS.find(t => t.name === 'queue_retry')!;
+  fakeWatcher(w.config);
+  const deps = { context: () => w.ctx, notify: async () => {}, budgetClock: { now: () => w.runner.now(), schedule: () => () => {} } };
+  const preview = await tool.run(deps, { task: 'R-9' });
+  assert.doesNotMatch(preview.text, /not failed/, preview.text);
+  const { retryEntry } = await import('../src/core/queue.ts');
+  const again = await retryEntry(w.ctx, 'R-9');
+  assert.equal(again.status, 'queued');
+  const entry = readQueue(w.config)[0]!;
+  assert.equal(entry.perfWaitSince, undefined);
+  assert.equal(entry.holdNotified, undefined);
+  assert.equal(entry.holdReason, undefined);
+});
+
+/*
+ * WATCHHOST0279 (agentctl-698): after `watch --restart` status collection and host sampling were skipped for > 30 min ("brak świeżej próbki
+ * hosta"): remote mirrors were read one task after another inside status collection, and a hung host probe kept the sampling guard set.
+ */
+it('WATCHHOST0279: a hung remote mirror does not hold status collection; a hung host probe does not block the next sample', { timeout: 60_000 }, async () => {
+  const w = world(); await startAtTrust(w); await acceptTrust(w);
+  const exec = w.runner.exec.bind(w.runner);
+  let hang = true;
+  w.runner.exec = (cmd, args, opts) => hang && cmd === 'ssh' && /node' -e|node -e/.test(args.at(-1) ?? '') && (args.at(-1) ?? '').includes('remote-transfers') === false && (args.at(-1) ?? '').includes('receipt.json')
+    ? new Promise(() => {}) : exec(cmd, args, opts);
+  // A ceiling, not a timing assertion: before the fix the collection never returned.
+  const ceiling = new Promise<never>((_, reject) => { const t = setTimeout(() => reject(Error('status collection waited on the hung host')), 20_000); t.unref(); });
+  const rows = await Promise.race([collectStatus(w.ctx, { progress: false, remoteSyncBudgetMs: 50 } as Parameters<typeof collectStatus>[1]), ceiling]);
+  assert.equal(rows[0]!.task, 'R-1');
+  const { refreshHostHealth } = await import('../src/core/disk.ts');
+  const { readHostsCache } = await import('../src/core/hosts.ts');
+  // The hosts cache is per AGENTCTL_HOME (shared by the tests of this file): start from an old sample.
+  await writeHostsCache(w.runner, [{ name: 'pc', state: 'reachable', probedAt: new Date(0).toISOString() } as never, { name: 'local', state: 'reachable', probedAt: new Date(0).toISOString() } as never]);
+  let probes = 0;
+  w.runner.exec = (cmd, args, opts) => {
+    if (cmd === 'ssh' && hang) { probes++; return new Promise(() => {}); }
+    return exec(cmd, args, opts);
+  };
+  void (refreshHostHealth as (ctx: unknown, force: boolean, budget: number) => Promise<void>)(w.ctx, true, 50);
+  await new Promise(resolve => setTimeout(resolve, 200));
+  assert.ok(probes > 0, 'the first sample probes the host and hangs');
+  hang = false;
+  await w.runner.sleep(31_000);
+  await (refreshHostHealth as (ctx: unknown, force: boolean, budget: number) => Promise<void>)(w.ctx, true, 5000);
+  const cache = readHostsCache();
+  assert.ok(cache?.hosts.some(h => h.name === 'pc' && Date.parse(h.probedAt) > 0), 'a later sample writes the hosts cache although the first probe still hangs');
 });

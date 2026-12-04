@@ -6,6 +6,7 @@ import { cohortKey } from './util.ts';
 export interface PerfOrder {
   queuedAt: string;
   perf?: boolean;
+  perfShared?: boolean;
   startAfter?: string;
   dailyAt?: string;
   onPass?: string;
@@ -13,7 +14,7 @@ export interface PerfOrder {
 }
 
 export function perfScheduleHold(order: PerfOrder, rows: readonly StatusRow[], now: number): string | undefined {
-  if (!order.perf) return undefined;
+  if (!order.perf && !order.perfShared) return undefined;
   const earliest = Math.max(Date.parse(order.queuedAt), order.startAfter ? Date.parse(order.startAfter) : 0);
   const due = new Date(earliest);
   if (order.dailyAt) {

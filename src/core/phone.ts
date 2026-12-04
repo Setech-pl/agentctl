@@ -52,6 +52,7 @@ export const NTFY_TAGS: Record<PhoneEvent, string> = {
   orphan: 'ghost',
   dead: 'skull',
   'usage-critical': 'warning',
+  'watch-dead': 'rotating_light',
 };
 
 const MAX_VERDICT_PHONE = 100;
@@ -145,6 +146,10 @@ export function phoneMessage(event: PhoneEvent, input: PhoneInput, ntfy: Pick<Nt
     case 'disk-ok':
       title = event;
       body = input.text ?? event;
+      break;
+    case 'watch-dead':
+      title = 'watch nie działa';
+      body = input.text ? clip(input.text, 200) : 'watch nie działa – uruchom go ponownie';
       break;
     case 'usage-critical':
       title = 'limit planu';

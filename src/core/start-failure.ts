@@ -106,12 +106,16 @@ export function readStartFailureScreen(config: GlobalConfig, window: string): st
   try { return fs.readFileSync(startFailureScreenFile(config, window), 'utf8'); } catch { return undefined; }
 }
 
-/** Save the last ≈200 lines of the window to the task folder. Returns the file; nothing when the window cannot be read (or on a dry run). */
-export async function saveStartFailureScreen(ctx: Context, window: string, windowId?: string): Promise<string | undefined> {
+/**
+ * Save the last ≈200 lines of the window to the task folder. Returns the file; nothing when the window cannot be read (or on a dry run).
+ * REMOTESTART0279: `fallback` is the last screen the readiness wait saw; it is saved when the window (local or on a host) cannot be read.
+ */
+export async function saveStartFailureScreen(ctx: Context, window: string, windowId?: string, fallback?: string): Promise<string | undefined> {
   if (ctx.runner.dryRun) return undefined;
   const screen = await ctx.tmux.capture(window, START_FAILURE_LINES, undefined, windowId).catch(() => undefined);
-  if (!screen || screen.code !== 0) return undefined;
-  const lines = screen.stdout.split('\n');
+  const text = screen && screen.code === 0 && screen.stdout.trim() ? screen.stdout : fallback;
+  if (!text) return undefined;
+  const lines = text.split('\n');
   while (lines.length > 0 && lines.at(-1)!.trim() === '') lines.pop();
   if (lines.length === 0) return undefined;
   const file = startFailureScreenFile(ctx.config, window);
@@ -126,10 +130,26 @@ export async function saveStartFailureScreen(ctx: Context, window: string, windo
  */
 export async function closeFailedStartWindow(ctx: Context, task: string): Promise<boolean> {
   const record = readTaskRecord(ctx.config, windowName(task));
-  if (!record || record.host || (record.promptDelivery !== 'needs-attention' && record.promptDelivery !== 'launching') || record.deliveryStartedAt) return false;
+  if (!record || (record.promptDelivery !== 'needs-attention' && record.promptDelivery !== 'launching') || record.deliveryStartedAt) return false;
+  if (record.host) return closeFailedRemoteWindows(ctx, record);
   if (!(await ctx.tmux.windows()).some((w) => w.plain === record.window)) return false;
   await saveStartFailureScreen(ctx, record.window, record.windowId);
   // Record the intentional closure first: the missing window must not surface as a false tmux loss (tmux-loss.ts).
   await expectWindowClosure(ctx, record);
   return (await ctx.tmux.killWindow(record.window)).code === 0;
+}
+
+/**
+ * REMOTESTART0279 (agentctl-692): a failed start on a host left its window there, so a retry made a second window of the same name; the
+ * host listing then saw an ambiguous identity and peek, send and the retry itself found no window. Every window of the task on the host goes.
+ */
+async function closeFailedRemoteWindows(ctx: Context, record: TaskRecord): Promise<boolean> {
+  const tmux = ctx.hosts.tmux(record.host!);
+  const found = (await tmux.windows()).filter(w => w.role === record.window || w.plain === record.window);
+  if (!found.length) return false;
+  await saveStartFailureScreen(ctx, record.window, record.windowId);
+  await expectWindowClosure(ctx, record);
+  let closed = true;
+  for (const w of found) closed = (await ctx.hosts.forHost(record.host!).exec('tmux', ['kill-window', '-t', w.id])).code === 0 && closed;
+  return closed;
 }

@@ -16,6 +16,21 @@ export const ANTHROPIC_SECRET_ENV = ['ANTHROPIC_BASE_URL', 'ANTHROPIC_AUTH_TOKEN
  */
 export const GLM_DEFAULT_ENV: Readonly<Record<string, string>> = { CLAUDE_CODE_AUTO_MODE_SERVER: '0' };
 
+/**
+ * REMOTEENV0279 (agentctl-692): the provider homes of the Mac. A host task never gets them from the Mac (process env, `env:`,
+ * `agents.<p>.env`, `usage.*_dir`); the host uses `hosts.<h>.env` (or its project `.agentctl.yaml`) or the CLI default.
+ */
+export const PROVIDER_HOME_ENV = ['CODEX_HOME', 'CLAUDE_CONFIG_DIR', 'KIMI_CODE_HOME', 'GLM_CONFIG_DIR'] as const;
+export function withoutProviderHomes(env: Record<string, string> | undefined): Record<string, string> {
+  const copy = { ...env };
+  for (const key of PROVIDER_HOME_ENV) delete copy[key];
+  return copy;
+}
+/** A value that names a directory of the Mac (its home or /Users/...): never meaningful on a Linux host. */
+export function isMacPath(value: string, home: string): boolean {
+  return value.startsWith('/Users/') || value === home || value.startsWith(`${home}/`);
+}
+
 /** `glm` tasks get the Z.ai endpoint and token only from the claude-glm wrapper; every other provider's environment stays exactly as configured. */
 export function launchEnvFor(config: GlobalConfig, order: LaunchOrder & { agent: ProviderId }, env: Record<string, string>): Record<string, string> {
   if (order.agent !== 'glm') return env;
@@ -67,7 +82,13 @@ export function launchEnvironment(config: GlobalConfig, order: LaunchOrder & { a
   // SPEED0277-GUARD: a host where a Codex task ran outside allowed_speeds starts no Codex task until a Standard reading.
   assertSpeedClear(config, { task: order.task, agent: order.agent, host: (order as LaunchOrder & { host?: string }).host });
   const adapter = provider(order.agent), settings = config.agents[order.agent];
-  if ((order as LaunchOrder & { host?: string }).host && order.agent === 'kimi') return { ...settings.env, ...env, KIMI_CODE_NO_AUTO_UPDATE: '1', KIMI_DISABLE_TELEMETRY: '1', AGENTCTL_TASK: order.task };
+  const host = (order as LaunchOrder & { host?: string }).host;
+  // REMOTEENV0279: `env` of a host task already holds the host's own homes (prepareRemoteTask); the Mac's settings never add one.
+  if (host && order.agent === 'kimi') return { ...withoutProviderHomes(settings.env), ...env, KIMI_CODE_NO_AUTO_UPDATE: '1', KIMI_DISABLE_TELEMETRY: '1', AGENTCTL_TASK: order.task };
+  if (host) {
+    const remote = { ...withoutProviderHomes(launchEnvFor(config, order, withoutProviderHomes(settings.env))), ...env };
+    return { ...remote, AGENTCTL_TASK: order.task, ...adapter.launchEnv(order, settings, remote) };
+  }
   const merged = launchEnvFor(config, order, { ...settings.env, ...env });
   if (adapter.safety.validate && adapter.usage.homeEnv) merged[adapter.usage.homeEnv] = adapter.usage.home(config, { ...process.env, ...merged });
   const required = adapter.launchEnv(order, settings, merged);

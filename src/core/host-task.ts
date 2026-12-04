@@ -3,6 +3,7 @@ import { fetchMacBase } from './host-branches.ts';
 import { fillTaskLinkTargets, projectDefaultLinkPolicy } from './links.ts';
 import { parseKimiConfigText, kimiConfigProblem, configuredModel } from './providers/kimi-config.ts';
 import { matrixKimiModels } from './matrix.ts';
+import os from 'node:os';
 import path from 'node:path';
 import { resolveTaskBases } from './base-ref.ts';
 import type { Context } from './context.ts';
@@ -11,9 +12,11 @@ import { parseProjectConfigText } from './config.ts';
 import { missingBaseFailure, gitErrorLine } from './git.ts';
 import { buildClaudeSettings, unsupportedSessionStartHooks } from './providers/claude-events.ts';
 import { parseTomlNotify, tomlArray } from './providers/codex-events.ts';
+import { readTaskRecord } from './taskstore.ts';
 import type { TaskRecord } from './taskstore.ts';
 import { AgentctlError, fillPlaceholders } from './util.ts';
 import { inferredWorktreeMount } from './worktree-volume.ts';
+import { PROVIDER_HOME_ENV, withoutProviderHomes } from './safety.ts';
 
 /** Resolve remote HOME on the host; never expand it with the dispatcher's home directory. */
 export function remotePath(value: string, home: string, root = home): string {
@@ -31,7 +34,8 @@ export async function prepareRemoteTask(ctx: Context, spec: ResolvedSpec, reuse 
   const home = homeResult.stdout.trim();
   if (!path.posix.isAbsolute(home)) throw new AgentctlError(`host ${spec.host}: could not resolve remote HOME`);
   if (spec.agent === 'kimi' && !runner.dryRun) {
-    const kimiHome = remotePath(spec.env.KIMI_CODE_HOME ?? host.env?.KIMI_CODE_HOME ?? ctx.config.agents.kimi.env?.KIMI_CODE_HOME ?? '~/.kimi-code', home);
+    // REMOTEENV0279: the host's Kimi home is hosts.<h>.env or the CLI default, never a Mac setting.
+    const kimiHome = remotePath(host.env?.KIMI_CODE_HOME ?? '~/.kimi-code', home);
     const file = path.posix.join(kimiHome, 'config.toml');
     const source = await runner.checked('sh', ['-c', 'if [ -f "$1" ]; then cat "$1"; fi', 'agentctl-kimi', file], { readOnly: true });
     const config = parseKimiConfigText(source.stdout, file), problem = kimiConfigProblem(config);
@@ -48,9 +52,15 @@ export async function prepareRemoteTask(ctx: Context, spec: ResolvedSpec, reuse 
   const dir = path.posix.join(root, '.agentctl', spec.window);
   const report = path.posix.join(root, 'reports', spec.window, `${spec.task}.md`);
   const repos: ResolvedSpec['repos'] = [];
+  const created: NonNullable<ResolvedSpec['remoteCreated']> = [];
+  // REMOTESTART0279: the checkout of an earlier start of the same task that never reached the agent is the task's own: a retry or a
+  // replacement (another agent, the same task id) takes it over instead of refusing it as foreign.
+  const previous = readTaskRecord(ctx.config, spec.window);
+  const failedBefore = previous && previous.host === spec.host && !previous.deliveryStartedAt && (previous.cancelled || ['needs-attention', 'launching'].includes(previous.promptDelivery ?? '')) ? previous : undefined;
   let projectEnv: Record<string, string> = {};
   const links = [...spec.links];
   const defaults: ResolvedSpec['links'] = [];
+  try {
   for (const [index, raw] of spec.repos.entries()) {
     let repo = { ...raw, path: remotePath(raw.path, home), worktree: remotePath(raw.worktree, home, root) };
     if (repo.worktree === repo.path || repo.worktree === root || !repo.worktree.startsWith(`${root}/`)) throw new AgentctlError(`${spec.task}: remote worktree must be a separate directory inside hosts.${spec.host}.work_dir (${root})`);
@@ -70,12 +80,15 @@ export async function prepareRemoteTask(ctx: Context, spec: ResolvedSpec, reuse 
     if (exists.code === 0) {
       const list = await runner.checked('git', ['-C', repo.path, 'worktree', 'list', '--porcelain'], { readOnly: true });
       const head = await runner.exec('git', ['-C', repo.worktree, 'symbolic-ref', '--quiet', '--short', 'HEAD'], { readOnly: true });
-      if (!reuse || !list.stdout.split('\n').includes(`worktree ${repo.worktree}`) || (repo.branch ? head.stdout.trim() !== repo.branch : head.code === 0)) throw new AgentctlError(`${spec.task}: remote worktree ${repo.worktree} already exists or does not match the requested registered checkout; inspect it before --reuse`);
+      const own = !reuse && failedBefore?.repos.some(r => r.worktree === repo.worktree);
+      if (own) ctx.info(`${spec.task}: [${spec.host}] taking over the checkout ${repo.worktree} of the earlier start that never reached the agent`);
+      if (!(reuse || own) || !list.stdout.split('\n').includes(`worktree ${repo.worktree}`) || (repo.branch ? head.stdout.trim() !== repo.branch : head.code === 0)) throw new AgentctlError(`${spec.task}: remote worktree ${repo.worktree} already exists or does not match the requested registered checkout; inspect it before --reuse`);
     } else {
       if (spec.reuseWorktree) throw new AgentctlError(`missing borrowed worktree ${repo.worktree}`);
       await runner.mkdir(path.posix.dirname(repo.worktree));
       const added = await runner.exec('git', ['-C', repo.path, 'worktree', 'add', ...(repo.branch ? branch.code === 0 ? [repo.worktree, repo.branch] : ['-b', repo.branch, repo.worktree, repo.base ?? 'HEAD'] : ['--detach', repo.worktree, repo.base ?? 'HEAD'])], { timeoutMs: ctx.config.git.timeoutS * 1000 });
       if (added.code !== 0) throw new AgentctlError(`host ${spec.host}: git worktree add failed for ${repo.worktree}: ${gitErrorLine(added.stderr) || `exit ${added.code}`}`, 'Fix the cause above (branch name, base ref, repo path, disk) on the host and start again.');
+      created.push({ path: repo.path, worktree: repo.worktree, ...(repo.branch && branch.code !== 0 ? { branch: repo.branch } : {}) });
     }
     const file = path.posix.join(repo.worktree, '.agentctl.yaml');
     const configFile = await runner.exec('sh', ['-c', 'if [ -f "$1" ]; then cat -- "$1"; fi', 'agentctl-project', file], { readOnly: true });
@@ -98,6 +111,7 @@ export async function prepareRemoteTask(ctx: Context, spec: ResolvedSpec, reuse 
     repo.setup = repo.setup?.map(fill);
     repos.push(repo);
   }
+  } catch (error) { await removeRemoteWorktrees(ctx, spec.host!, created); throw error; }
   const intentional = new Set<string>();
   const filledDefaults = defaults.map(link => {
     const target = fillTaskLinkTargets(link.to, ctx.config, {allowMissingClosed: true}).replace(/\{worktree:([^{}|]+)(?:\|([^{}]+))?\}/g, (_match, name: string, fallback: string | undefined) => {
@@ -112,7 +126,49 @@ export async function prepareRemoteTask(ctx: Context, spec: ResolvedSpec, reuse 
   await runner.mkdir(dir);
   await runner.mkdir(path.posix.dirname(report));
   const remoteCwd = spec.perf ? await stagePerfArtifacts(ctx, { ...spec, remoteDir: dir }) : undefined;
-  return { ...spec, repos, ...(remoteCwd ? { remoteCwd } : {}), env: Object.fromEntries(Object.entries({ ...host.env, ...projectEnv, ...spec.env }).map(([k, v]) => [k, v === '~' || v.startsWith('~/') ? remotePath(v, home) : v])), links: links.map(l => ({ from: l.from, to: remotePath(l.to, home, repos[0]!.worktree) })), remoteReport: report, remoteDir: dir };
+  // REMOTEENV0279: provider homes come from hosts.<h>.env or the host's project config; one set on the Mac (env:, spec) is dropped.
+  const hostHomes = Object.fromEntries(PROVIDER_HOME_ENV.flatMap(key => (projectEnv[key] ?? host.env?.[key]) !== undefined ? [[key, projectEnv[key] ?? host.env![key]!]] : []));
+  const dropped = PROVIDER_HOME_ENV.filter(key => spec.env[key] !== undefined && spec.env[key] !== hostHomes[key] && !(key === 'KIMI_CODE_HOME' && spec.agent === 'kimi'));
+  if (dropped.length) ctx.info(`${spec.task}: ${dropped.join(', ')} of the Mac not forwarded to host ${spec.host}; set hosts.${spec.host}.env to choose a home there`);
+  const specEnv = { ...withoutProviderHomes(spec.env), ...(spec.agent === 'kimi' && spec.env.KIMI_CODE_HOME ? { KIMI_CODE_HOME: spec.env.KIMI_CODE_HOME } : {}) };
+  return { ...spec, repos, ...(created.length ? { remoteCreated: created } : {}), ...(remoteCwd ? { remoteCwd } : {}), env: Object.fromEntries(Object.entries({ ...host.env, ...projectEnv, ...specEnv, ...hostHomes, ...(specEnv.KIMI_CODE_HOME ? { KIMI_CODE_HOME: specEnv.KIMI_CODE_HOME } : {}) }).map(([k, v]) => [k, v === '~' || v.startsWith('~/') ? remotePath(v, home) : v])), links: links.map(l => ({ from: l.from, to: remotePath(l.to, home, repos[0]!.worktree) })), remoteReport: report, remoteDir: dir };
+}
+
+/**
+ * REMOTEREPORT0279 (agentctl-698): the report path of a host task is the host's mirror path. A spec `report: ~/…` (or a prompt that names the
+ * Mac path) made the agent write the report somewhere watch never looked; every mention of the Mac path in the prompt becomes the host path,
+ * and the prompt says so explicitly.
+ */
+export function remoteReportPrompt(spec: Pick<ResolvedSpec, 'prompt' | 'report' | 'remoteReport' | 'host'>, macHome: string = os.homedir()): string {
+  if (!spec.remoteReport || spec.remoteReport === spec.report) return spec.prompt;
+  const forms = [spec.report, ...(spec.report.startsWith(`${macHome}/`) ? [`~/${spec.report.slice(macHome.length + 1)}`, `$HOME/${spec.report.slice(macHome.length + 1)}`] : [])];
+  let prompt = spec.prompt;
+  for (const form of forms) prompt = prompt.split(form).join(spec.remoteReport);
+  return `This task runs on host ${spec.host}: write the report to ${spec.remoteReport} on that host; a report path in the order below means this path (agentctl mirrors the report to the Mac).\n\n${prompt}`;
+}
+
+/** REMOTEREPORT0279: where an agent on the host may have put the report besides the mirror path (`<work_dir>/reports/<TASK>/…`, `~/…` of the spec). */
+export function remoteReportCandidates(record: Pick<TaskRecord, 'task' | 'report' | 'remoteReport'>, macHome: string = os.homedir()): string[] {
+  if (!record.remoteReport || !record.task || !record.report) return [];
+  const reports = path.posix.dirname(path.posix.dirname(record.remoteReport)), base = path.basename(record.report);
+  const byTask = path.posix.join(reports, record.task);
+  return [...new Set([path.posix.join(byTask, path.posix.basename(record.remoteReport)), path.posix.join(byTask, base), ...(record.report.startsWith(`${macHome}/`) ? [`~/${record.report.slice(macHome.length + 1)}`] : [])])].filter(f => f !== record.remoteReport);
+}
+
+/**
+ * REMOTESTART0279 (agentctl-692): a remote start that fails before its TASK.md exists removes the worktrees (and the branches) it created on
+ * the host, so a retry or a replacement with the same task id does not meet a foreign checkout. Best effort: the error of the start stays the error.
+ */
+export async function removeRemoteWorktrees(ctx: Context, host: string, created: NonNullable<ResolvedSpec['remoteCreated']>): Promise<void> {
+  if (!created.length) return;
+  try {
+    const runner = ctx.hosts.forHost(host);
+    for (const item of created) {
+      const removed = await runner.exec('git', ['-C', item.path, 'worktree', 'remove', '--force', item.worktree], { timeoutMs: ctx.config.git.timeoutS * 1000 });
+      if (removed.code === 0 && item.branch) await runner.exec('git', ['-C', item.path, 'branch', '-D', item.branch], { timeoutMs: ctx.config.git.timeoutS * 1000 });
+      ctx.info(`[${host}] ${removed.code === 0 ? `removed the checkout ${item.worktree} of the failed start` : `could not remove ${item.worktree}: ${gitErrorLine(removed.stderr) || `exit ${removed.code}`}`}`);
+    }
+  } catch (error) { ctx.info(`[${host}] checkout cleanup after the failed start: ${error instanceof Error ? error.message : String(error)}`); }
 }
 
 /** Task-owned settings merge with the owner's settings; repeated installs overwrite only our own files. */

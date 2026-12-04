@@ -278,7 +278,6 @@ export async function diskTick(ctx: Context, notifier: Notifier, log?: (line: st
   const background = (label: string, work: Promise<void>) => {
     void work.catch(error => log?.(`${label}: ${error instanceof Error ? error.message : String(error)}`)).catch(() => undefined);
   };
-  background('host health', refreshHostHealth(ctx));
   background('worktree measurement', refreshDiskMeasurements(ctx, records));
   const file = path.join(path.dirname(ctx.config.path), 'disk-state.json');
   // L1: a disk hold met by a CLI or MCP process is run here, under the watcher's stop signal.
@@ -322,20 +321,35 @@ export async function confirmDiskStart(ctx: Context, yes = false): Promise<boole
 
 const hostRefreshing = new Set<string>();
 const hostRefreshed = new Map<string, number>();
-/** Watch owns host probes; UI reads only their bounded cache. */
-export async function refreshHostHealth(ctx: Context, forceSample = false): Promise<void> {
+const remoteGcPlanning = new Set<string>();
+/** WATCHHOST0279: one host sample may take this long; after it the next sample is allowed even if a probe still hangs. */
+export const HOST_SAMPLE_BUDGET_MS = 30_000;
+/**
+ * Watch owns host probes; UI reads only their bounded cache. WATCHHOST0279 (agentctl-698): a probe or the remote GC planning that hung kept
+ * `hostRefreshing` set, so no host was sampled again ("brak świeżej próbki hosta", stale hosts cache for > 30 min). The sample is bounded and
+ * the remote GC planning runs on its own, never holding the next sample back.
+ */
+export async function refreshHostHealth(ctx: Context, forceSample = false, budgetMs = HOST_SAMPLE_BUDGET_MS): Promise<void> {
   if (ctx.runner.dryRun || (!forceSample && !Object.keys(ctx.config.hosts).length && !ctx.config.localHost && ctx.config.placement.default !== 'auto') || hostRefreshing.has(ctx.config.path) || ctx.runner.now() - (hostRefreshed.get(ctx.config.path) ?? -Infinity) < 30_000) return;
   const now = ctx.runner.now();
   const recent = readHostsCache()?.hosts ?? [];
   if (['local', ...Object.keys(ctx.config.hosts)].every(name => recent.some(sample => sample.name === name && now - Date.parse(sample.probedAt) < 30_000))) return;
-  hostRefreshing.add(ctx.config.path);
-  hostRefreshed.set(ctx.config.path, now);
-  try {
+  const key = ctx.config.path;
+  hostRefreshing.add(key);
+  hostRefreshed.set(key, now);
+  let timer: NodeJS.Timeout | undefined;
+  const sample = (async () => {
     const [local, remote] = await Promise.all([probeLocalHost(ctx.runner, ctx.config), probeHosts(ctx.runner, ctx.config.hosts, ctx.config, { timeoutMs: 5000 })]);
     await writeHostsCache(ctx.runner, [local, ...remote]);
-    await planRemoteGc(ctx, {}, 7 * 86400_000);
+  })();
+  try {
+    await Promise.race([sample, new Promise<void>(resolve => { timer = setTimeout(resolve, budgetMs); timer.unref?.(); })]);
+  } finally { clearTimeout(timer); hostRefreshing.delete(key); }
+  void sample.catch(() => undefined);
+  if (!remoteGcPlanning.has(key)) {
+    remoteGcPlanning.add(key);
+    void planRemoteGc(ctx, {}, 7 * 86400_000).catch(() => undefined).finally(() => remoteGcPlanning.delete(key));
   }
-  finally { hostRefreshing.delete(ctx.config.path); }
 }
 interface StartVolume { target: string; floor: number; label: string }
 

@@ -714,6 +714,10 @@
           "all": {
             "description": "true: also hidden and closed (and archived) tasks. Default false.",
             "type": "boolean"
+          },
+          "detail": {
+            "description": "Every report with all fields, pretty-printed (the default is compact and fits 8 KiB).",
+            "type": "boolean"
           }
         },
         "additionalProperties": false

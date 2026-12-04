@@ -110,6 +110,7 @@ Per-chat ceilings and floor-first admission are configured in `quotas:`. See the
 | `watch.window_icons` | `true`, `false` or mapping | `true` | g | State icon in front of tmux window names. A mapping replaces single icons by state name (`{working: "▶", needs-input: "❓"}`); `false` leaves the names alone. |
 | `watch.status_line` | boolean | `true` | g | `watch --tmux` shows the task counts in the status bar of the agentctl session. |
 | `watch.native_state` | boolean | `true` | g | Settle working and idle task windows from the agents' own files (Claude session registry + transcript, Codex rollout) and reuse their last screen instead of `tmux capture-pane` on every collection; the screen is read again when the files change or disagree, a hook event arrives, a Codex turn stays silent 30 s, or the capture is a minute old (see [details](details.md#native-signals-0275)). `false`: capture every live window, as before 0.27.5. |
+| `watch.stale_alarm_s` | number | `300` | g | Dead-watch alarm (0.27.9): when the watch snapshot of this instance is older than this many seconds, `status`, `events_since`, the board and `doctor` show one top line `⚠ WATCH NIE DZIAŁA (<instance>) … – uruchom: cd ~ && agentctl watch --tmux --restart` (a non-default instance adds `AGENTCTL_HOME=<dir>`), and one desktop + ntfy notification (`watch-dead`) is sent per incident; a watch that publishes again ends the incident. |
 
 Default icons: `working` ⚙, `background` ⏳, `waiting` ⏸, `needs-input` ?, `needs-trust` 🔒, `limited` ⛔, `report-ready` ✓, `superseded` ↪, `orphan` and `dead` ✗, `closed` ⊘.
 
@@ -126,8 +127,8 @@ Default icons: `working` ⚙, `background` ⏳, `waiting` ⏸, `needs-input` ?, 
 | `notify.ntfy.server` | URL | `https://ntfy.sh` | g | The ntfy server; your own for a private one. |
 | `notify.ntfy.topic` | text | none | g | The topic the phone subscribes to (letters, digits, `_`, `-`). On the public server its name is the only protection: keep it long and random. |
 | `notify.ntfy.token` | text | none | g | Bearer token for a private server or an ntfy account. |
-| `notify.ntfy.events` | list | all ten | g | `needs-input`, `needs-trust`, `limited`, `blocked`, `report-ready`, `cohort-done`, `queue-failed`, `orphan`, `dead`, `usage-critical`. |
-| `notify.ntfy.priority` | mapping | `needs-input`, `limited`, `usage-critical`: `high`; the rest `default` | g | ntfy priority per event: `min`, `low`, `default`, `high`, `urgent`. |
+| `notify.ntfy.events` | list | all ten | g | `needs-input`, `needs-trust`, `limited`, `blocked`, `report-ready`, `cohort-done`, `queue-failed`, `orphan`, `dead`, `usage-critical`, `watch-dead` (the dead-watch alarm, 0.27.9). |
+| `notify.ntfy.priority` | mapping | `needs-input`, `limited`, `usage-critical`, `watch-dead`: `high`; the rest `default` | g | ntfy priority per event: `min`, `low`, `default`, `high`, `urgent`. |
 | `notify.ntfy.include_question` | boolean | `false` | g | Opt in to sending question text to the phone (clipped to 120 characters). By default only the opening instructions and session hints are sent; local notifications, board, peek and status/MCP retain the question. Reloads live, including queued retries. |
 | `notify.ntfy.include_verdict` | boolean | `true` | g | The first line of the verdict goes into "report ready". Never more of the report; no paths or file names. |
 | `notify.ntfy.click_url` | URL | none | g | Opened by a tap on the notification, for example the address of the chat. |
@@ -344,6 +345,7 @@ The header of a spec file, between `---` lines, followed by the prompt. Several 
 | `agent` | `claude` or `codex` | `defaults.agent` | s | Agent that runs the task. Required unless a `defaults.agent` is set. |
 | `class` | one of the matrix classes | none | s | Task class from [data/model-matrix.yaml](../data/model-matrix.yaml) (`report`, `simple`, `gate`, `smoke`, `feature`, `bugfix`, `review`, `merge`, `hard`, `sim`, `visual`, `visual-compare`, `design`, `creative`, `escalate`): with `agent`, the model and effort come from the matrix, before configured defaults. An explicit `model`/`effort` wins, with a preview warning when it contradicts the matrix. An unknown class is an error listing the classes; a class whose cell is `none` refuses that agent. |
 | `model_pin` | boolean | `false` | s | `true`: keep `model`/`effort` even when they are outside the model matrix of an enforcing provider (see [Model matrix enforcement](#model-matrix-enforcement)). The preview says `model_pin: … kept outside the matrix`. |
+| `pin_reason` | text | none | s | One line (at most 200 characters) why `model_pin: true` keeps this model outside the matrix (0.27.9); the preview shows it (`model_pin: … kept outside the matrix (class …): <reason>`). Needs `model_pin: true`. A banned model is replaced all the same. |
 | `effort_pin` | boolean | `false` | s | `true` (with `effort_pin_reason`): keep a Codex effort above high (`xhigh`, `max`); without it `xhigh`, `max` and `ultra` run as `high` and the preview says `rewritten: codex effort xhigh → high (no effort_pin)`. `ultra` cannot be pinned (Codex accepts up to `xhigh`). |
 | `effort_pin_reason` | string | — | s | One line (≤ 200 characters): why the task needs more than high. Required with `effort_pin: true`; the preview shows `effort_pin: codex effort xhigh kept: <reason>`. |
 | `model` | string | `defaults.model`, else `default` | s | Model name passed to the agent. `default`: no model flag. |
@@ -436,6 +438,7 @@ The guide ships in npm `docs/dispatcher*.md`, with no dependency on a developmen
 | `start_lock_stale_s` | `180` | Seconds before reclaiming a lock without an owner. A lock with an exited PID can be reclaimed immediately. |
 | `setup.timeout_s` | `900` | Total per-task budget for setup, in seconds. |
 | `gc.delete_mode` | `delete` | `trash` records and purges the exact item it moved. Use `agentctl gc --purge-trash` to preview older agentctl items. |
+| `gc.protect` | `[]` | Folders gc and auto-gc never remove (0.27.9), e.g. the dev instance's `devtest` worktree. Always protected as well: this instance's AGENTCTL_HOME, `~/.agentctl`, `~/.agentctl-dev`, the stable copy (`AGENTCTL_STABLE_DIR` or `~/Projects/agentctl-stable`), the running package, and the working directory and install of every running agentctl process; a symlinked `node_modules` protects its store entry. `gc --preview` lists such candidates as skipped: `protected: instance (<path>)`. |
 | `git.timeout_s` | `600` | Positive timeout in seconds for the Git checkout stage. |
 
 `capacity` (including JSON/MCP), MCP `status`, CLI `status`, `doctor`, and the board show disk facts. Unknown readings are `null` / `n/d`. Filesystems holding the global worktree root, known projects' `.agentctl.yaml` roots, recorded worktrees, cache and state are deduplicated by device. `statfs` falls back to `df -kP`. Worktree sizes are cached for five minutes; symlinks are not followed. The watcher checks every five minutes, persists the previous level, and records `disk-warn`, `disk-critical`, `disk-ok` once per transition. These events can be selected in `notify.ntfy.events`.
@@ -595,7 +598,7 @@ PL: `ui.instance_name` nadpisuje automatyczną etykietę `agentctl` / `agentctl-
 | `review.prompt_template` | built-in | global, project, spec | Template path. Placeholders: `{task}`, `{report}`, `{delta}`. |
 | `review.rerun` | `false` | global, project, spec | A new author report schedules `TASK-REV2`, then `REV3`, etc.; the previous scheduled review SHA becomes the next delta base. |
 | `limited` | see below | global | Recovery of windows stopped at a provider usage limit; never changes provider or model. |
-| `limited.auto_resume` | `true` | global | Send `limited.message` after confirmed recovery at an idle, empty composer. |
+| `limited.auto_resume` | `true` | global | Send `limited.message` after confirmed recovery at an idle, empty composer. Since 0.27.9 `status` (CLI and MCP) and the board show one line per exhausted provider plan: the reason, the reset time, the waiting tasks (limited windows and queued tasks) and what happens after the reset. |
 | `limited.resume_above_percent` | `5` | global | Remaining percentage must be strictly above this threshold (0–<100), from a fresh reading since the episode; a known elapsed reset also permits recovery. Unknown/stale readings do not imply recovery. |
 | `limited.message` | `kontynuuj` | global | Recovery message. Uses overload retry delay, maximum attempts, give-up interval and sustained recovery duration. |
 | `agents.<agent>.accepts_busy_prompt` | `true` | global | Claude/Codex accept follow-ups while working. Set `false` for an adapter that needs idle; messages remain in a durable FIFO, visible in status/peek. |
@@ -749,7 +752,7 @@ Usage accounting is separate (benchmark/statistics rows show `glm`). Z.ai docume
 
 | Key | Meaning |
 |---|---|
-| `read_only` | Task spec boolean: detached worktrees only; skip setup and links, install a task-scoped commit-refusing Git hook, retain a HEAD baseline for CONSULT report findings. This is a cooperative guard, not an OS sandbox. |
+| `read_only` | Task spec boolean: detached worktrees only; skip setup and links, install a task-scoped commit-refusing Git hook, retain a HEAD baseline for CONSULT report findings. This is a cooperative guard, not an OS sandbox. Example (a repo entry without `branch:`): see [docs/examples/spec.md](examples/spec.md#read-only-task-in-a-detached-worktree) and `agentctl spec example`. |
 
 ### 0.22.8 settings
 

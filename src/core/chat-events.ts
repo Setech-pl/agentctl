@@ -119,6 +119,8 @@ export interface EventsReport {
   /** ISO time the events start after. */
   since: string;
   sinceLabel: string;
+  /** WATCHDEAD0279: the dead-watch alarm, the first line. */
+  watch_alarm?: string;
   /** Why the list is empty although a time was asked for (HH:MM later today). */
   note?: string;
   cohort: string | null;
@@ -285,9 +287,11 @@ const KIND_LABEL: Record<JournalEntry['kind'], string> = {
   'host-sync': 'Synchronizacja gałęzi',
   'host-availability': 'Dostępność hosta',
   'perf-transfer': 'Transfer perf',
+  'perf-holder': 'REZERWACJA PERF',
   'host-unreachable': 'HOST NIEDOSTĘPNY',
   'host-recovered': 'HOST OSIĄGALNY',
   'watch-resumed': 'WATCH',
+  'watch-dead': 'WATCH NIE DZIAŁA',
   'watch-stage-restarted': 'WATCH',
   'watch-stalled': 'WATCH',
   'start-lock-recovered': 'BLOKADA STARTU',
@@ -358,6 +362,7 @@ export function summaryLine(s: EventsSummary): string {
 export function renderEvents(report: EventsReport): string[] {
   const head = `Zdarzenia ${report.sinceLabel}${report.cohort ? `, kohorta ${report.cohort}` : ''}: ${report.events.length === 0 ? 'brak zmian' : String(report.events.length)}`;
   return [
+    ...(report.watch_alarm ? [report.watch_alarm] : []),
     head,
     ...(report.note ? [report.note] : []),
     ...(report.wallOpen ? ['WALL do Ciebie (open)', ...report.wallOpen.map(m => `${m.id}: ${m.subject} (${m.age})${m.from === report.wallIdentity ? ' (yours)' : ''}`), ...(!report.wallOpen.length ? ['brak'] : [])] : []),

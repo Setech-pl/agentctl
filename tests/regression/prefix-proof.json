@@ -875,6 +875,16 @@
       "G1b: codex fixture 4 marks limited and holds starts without usage data"
     ]
   },
+  "GCINSTANCE0279": {
+    "rev": "v0.27.8",
+    "outcome": "IMPORT-ERROR",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "tests/field0279-gc.test.ts",
+      "tests/field0279-gc.test.ts"
+    ]
+  },
   "H1": {
     "rev": "v0.22.3",
     "outcome": "FAILS",
@@ -1267,6 +1277,17 @@
     "failing": [
       "MCP-WRITE-PREVIEW: every registered write previews without changing state or sending keys",
       "MCP-WRITE-PREVIEW: every registered write previews without changing state or sending keys"
+    ]
+  },
+  "MODELPIN0279": {
+    "rev": "v0.27.8",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "MODELPIN0279: pin_reason is accepted, kept and shown by the preview; without model_pin it is refused; a banned model is replaced",
+      "MODELPIN0279: model_pin with pin_reason keeps a model outside the matrix; a banned model is still replaced",
+      "MODELPIN0279: pin_reason is accepted, kept and shown by the preview; without model_pin it is refused; a banned model is replaced"
     ]
   },
   "NATIVE0275-CAPTURE": {
@@ -1737,6 +1758,26 @@
       "ready timeout: the window stays, start-failure-screen.txt is saved, the failure line, queue_list and peek name it; queue_retry closes the window and starts again"
     ]
   },
+  "PERF0279": {
+    "rev": "v0.27.8",
+    "outcome": "IMPORT-ERROR",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "PERF0279: the perf holder is shown with its state, said once after holder_wait_max, freed by its report; exclusive: false shares the host",
+      "PERF0279: the perf holder is shown with its state, said once after holder_wait_max, freed by its report; exclusive: false shares the host"
+    ]
+  },
+  "PLANWAIT0279": {
+    "rev": "v0.27.8",
+    "outcome": "IMPORT-ERROR",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "PLANWAIT0279: tasks waiting on an exhausted plan show the reason, the reset time and the waiting tasks in status and board; after the reset watch continues them by itself",
+      "PLANWAIT0279: tasks waiting on an exhausted plan show the reason, the reset time and the waiting tasks in status and board; after the reset watch continues them by itself"
+    ]
+  },
   "POLL0276-WARN": {
     "rev": "v0.27.5",
     "outcome": "FAILS",
@@ -1759,6 +1800,18 @@
       "PREAMBLE0277-CODEX: the Standard-speed gate opens every Codex prompt",
       "PREAMBLE0277-CODEX: a Codex task prompt starts with the gate, before the Model header",
       "PREAMBLE0277-CODEX: Claude gets no preamble; prompt_preamble switches it off or sets one per provider"
+    ]
+  },
+  "QUEUEHOLD0279": {
+    "rev": "v0.27.8",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "QUEUEHOLD0279: a perf hold clears by itself when the host becomes free; the entry starts within one tick",
+      "QUEUEHOLD0279: queue retry (CLI and MCP) accepts a held queued task and clears its hold",
+      "QUEUEHOLD0279: a perf hold clears by itself when the host becomes free; the entry starts within one tick",
+      "QUEUEHOLD0279: queue retry (CLI and MCP) accepts a held queued task and clears its hold"
     ]
   },
   "QUOTA0250-CEILINGS": {
@@ -2442,6 +2495,48 @@
       "REMOTE0278-RESUME: remote resume planning checks the worktrees with one SSH command per host"
     ]
   },
+  "REMOTEENV0279": {
+    "rev": "v0.27.8",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "REMOTEENV0279: Mac provider homes are never forwarded to a host; hosts.<h>.env homes are; doctor warns on a Mac path in a host env",
+      "REMOTEENV0279: Mac provider homes are never forwarded to a host; hosts.<h>.env homes are; doctor warns on a Mac path in a host env"
+    ]
+  },
+  "REMOTEPEEK0279": {
+    "rev": "v0.27.8",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "REMOTEPEEK0279: peek and send reach a host window despite a leftover window of the same name and a stale cached listing",
+      "REMOTEPEEK0279: peek and send reach a host window despite a leftover window of the same name and a stale cached listing"
+    ]
+  },
+  "REMOTEREPORT0279": {
+    "rev": "v0.27.8",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "REMOTEREPORT0279: the agent is told the host report path; a report under <work_dir>/reports/<TASK>/ is mirrored and the task is report-ready",
+      "REMOTEREPORT0279: the agent is told the host report path; a report under <work_dir>/reports/<TASK>/ is mirrored and the task is report-ready"
+    ]
+  },
+  "REMOTESTART0279": {
+    "rev": "v0.27.8",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "REMOTESTART0279: after a readiness failure on the host, the same task id starts again with another agent",
+      "REMOTESTART0279: a remote start that fails before TASK.md removes the checkout it created",
+      "REMOTESTART0279: after a readiness failure on the host, the same task id starts again with another agent",
+      "REMOTESTART0279: a remote start that fails before TASK.md removes the checkout it created"
+    ]
+  },
   "REVIEW0256-DOWNGRADE": {
     "rev": "v0.27.1",
     "outcome": "FAILS",
@@ -2605,6 +2700,16 @@
       "STATUS0275-FSYNC: a working window keeps the same idle-observation.json file across collections"
     ]
   },
+  "STATUSFIT0279": {
+    "rev": "v0.27.8",
+    "outcome": "IMPORT-ERROR",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "tests/watch-snapshot.test.ts",
+      "tests/watch-snapshot.test.ts"
+    ]
+  },
   "UPDATE0278-LINKS": {
     "rev": "v0.27.7",
     "outcome": "FAILS",
@@ -2682,6 +2787,16 @@
     "failing": [
       "UX0228: queued selection closes its cohort and manager selection has no implicit cohort",
       "UX0228: queued selection closes its cohort and manager selection has no implicit cohort"
+    ]
+  },
+  "VANISHED0279": {
+    "rev": "v0.27.8",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "VANISHED0279: a window that vanished after a session end (SessionEnd other) is dead with a one-line resume hint; the event logs the Mac load at the moment of loss",
+      "VANISHED0279: a window that vanished after a session end (SessionEnd other) is dead with a one-line resume hint; the event logs the Mac load at the moment of loss"
     ]
   },
   "W102-VOLUME": {
@@ -2860,6 +2975,49 @@
     "passed": 0,
     "failing": [
       "tests/wall-lifecycle.test.ts"
+    ]
+  },
+  "WALLNOISE0279": {
+    "rev": "v0.27.8",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "WALLNOISE0279: a stage that stalls, recovers and stalls again is an event each time but one WALL note a day",
+      "WATCHSTALL0278: a held consultation is not a stalled stage; one notice per stall incident",
+      "WALLNOISE0279: a stage that stalls, recovers and stalls again is an event each time but one WALL note a day",
+      "WALLNOISE0279: an auto-GC plan is posted to WALL only when it changes materially; byte drift is an event only",
+      "WALLNOISE0279: an auto-GC plan is posted to WALL only when it changes materially; byte drift is an event only"
+    ]
+  },
+  "WATCHCWD0279": {
+    "rev": "v0.27.8",
+    "outcome": "IMPORT-ERROR",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "tests/watch-snapshot.test.ts",
+      "tests/watch-snapshot.test.ts"
+    ]
+  },
+  "WATCHDEAD0279": {
+    "rev": "v0.27.8",
+    "outcome": "IMPORT-ERROR",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "tests/watch-snapshot.test.ts",
+      "tests/watch-snapshot.test.ts"
+    ]
+  },
+  "WATCHHOST0279": {
+    "rev": "v0.27.8",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WATCHHOST0279: a hung remote mirror does not hold status collection; a hung host probe does not block the next sample",
+      "WATCHHOST0279: a hung remote mirror does not hold status collection; a hung host probe does not block the next sample"
     ]
   },
   "WATCHSTALL0278": {

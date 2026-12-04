@@ -1,3 +1,4 @@
+import { protectedInstancePaths, protectInstances } from './gc-protect.ts';
 import { claimGcPath, pathsOverlap } from './start-paths.ts';
 import { pendingStarts } from './start-lock.ts';
 import { recordJournal } from './journal.ts';
@@ -387,6 +388,8 @@ export async function planGc(ctx: Context, opts: GcOptions = {}): Promise<GcPlan
     items.push(...remote.items); skipped.push(...remote.skipped);
   }
   if (cohort === undefined && selected('node-modules')) items.push(...staleNodeModules(config, olderThanMs, runner.now()).map(entry => ({ ...entry, kind: 'node-modules' as const, task: 'nm-store', detail: `unused for ${opts.olderThan ?? DEFAULT_OLDER_THAN}` })));
+  // GCINSTANCE0279: the cwd and install of running agentctl processes and of configured instances are never removed.
+  items.splice(0, items.length, ...protectInstances(items, skipped, await protectedInstancePaths(ctx)));
   const freeBytes = items.reduce((n, i) => n + i.bytes, 0);
   const foreignWorktrees = skipped.filter(s => s.kind === 'worktree-foreign').length;
   return { deleteMode: config.gc.deleteMode, keep: opts.keep ?? [], includeCache: opts.includeCache === true, keepCache: opts.keepCache ?? [], forceDirty: mine.filter(r => permitsDirty(opts.forceDirty, r.task)).map(r => r.task), ...(opts.cachedSizes ? { cachedSizes: true } : {}), autoCacheFreedBytes: all.filter(r => cohort === undefined || (r.cohort && cohortKey(r.cohort) === cohortKey(cohort))).reduce((sum, r) => sum + worktreeCacheFreed(ctx, r), 0), ...(opts.forceLinks ? { forceLinks: true } : {}), items, skipped: cohort === undefined ? skipped : skipped.filter(s => s.kind !== 'worktree-foreign'), freeBytes, olderThanMs, unknownCacheDirs, ...(cohort !== undefined ? { foreignWorktrees } : {}) };

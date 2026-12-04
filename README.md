@@ -2,12 +2,13 @@
 
 Local task dispatch for Claude Code, OpenAI Codex CLI, Kimi Code CLI and Z.ai GLM. A Markdown spec becomes a Git worktree, an interactive tmux agent and a reviewable report. Watch services the queue, delivery, notifications and consultations.
 
-[Polski](README.pl.md) · **[English manual](docs/en/overview.md)** · [From zero](docs/en/tutorial.md) · [0.27.8 release notes](docs/release-notes/0.27.8.md) · [Changelog](CHANGELOG.md)
+[Polski](README.pl.md) · **[English manual](docs/en/overview.md)** · [From zero](docs/en/tutorial.md) · [0.27.9 release notes](docs/release-notes/0.27.9.en.md) · [0.27.8](docs/release-notes/0.27.8.md) · [Changelog](CHANGELOG.md)
 
 ![Real board, synthetic tasks, no inference](docs/img/board-main.png)
 
-## What it does (0.27.8)
+## What it does (0.27.9)
 
+- **Field fixes (0.27.9).** Queue holds clear by themselves when the cause is gone (`queue retry` clears a held task); perf reservations show their holder and state; a dead watch is the first line of status, events, board and doctor with the restart command; watch runs in a stable directory and GC never removes a running instance; Mac provider homes are never forwarded to remote hosts; `peek`/`send` reach remote windows; less WALL noise. [0.27.9 release notes](docs/release-notes/0.27.9.en.md).
 - **Tasks and reports.** Dependencies and verdict gates, provider slots and plan holds, safe follow-ups, cohorts, WALL and CONSULT. [All features](docs/en/features.md), [every TUI view](docs/en/screenshots.md).
 - **Remote hosts.** `host: pc` or `host: auto` runs the worktree, setup and agent on an SSH worker (PC/WSL); placement rules, branch fetch-back, owner availability windows, `agentctl hosts pause|resume`. [Hosts](docs/en/hosts.md).
 - **State from session files and hooks.** Status and watch read Claude and Codex session files and hook events instead of capturing the screen on every poll; the screen is the fallback for questions and dialogs. `usage` answers from a watch snapshot.
@@ -43,11 +44,11 @@ git clone https://github.com/Setech-pl/agentctl.git
 cd agentctl
 npm ci
 npm run build
-./bin/agentctl-update --ref v0.27.8 --dry-run
+./bin/agentctl-update --ref v0.27.9 --dry-run
 agentctl doctor
 ~~~
 
-`agentctl-update` accepts a tag, branch or SHA and fails early when the ref is missing on origin. `./bin/agentctl-dev-update v0.27.8` rebuilds a dev copy with its own home (`--status`, `--rollback`, `--no-restart`, `--skip-ci`). Upgrading from an older release: [0.27.8 release notes](docs/release-notes/0.27.8.md#upgrade-notes-configuration).
+`agentctl-update` accepts a tag, branch or SHA and fails early when the ref is missing on origin. `./bin/agentctl-dev-update v0.27.9` rebuilds a dev copy with its own home (`--status`, `--rollback`, `--no-restart`, `--skip-ci`). Upgrading from an older release: [0.27.8 release notes](docs/release-notes/0.27.8.md#upgrade-notes-configuration).
 
 ## Boundaries
 

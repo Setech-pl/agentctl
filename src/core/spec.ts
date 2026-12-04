@@ -123,6 +123,8 @@ export interface ResolvedSpec {
   remoteReport?: string;
   remoteDir?: string;
   remoteCwd?: string;
+  /** REMOTESTART0279: worktrees (and branches) this start created on the host: removed again when the start fails before TASK.md. */
+  remoteCreated?: { path: string; worktree: string; branch?: string }[];
   /** The order as written in the spec; agent/model/effort above are the effective values. */
   requested: Order;
   /** Why the effective order differs from the requested one. */
@@ -137,6 +139,8 @@ export interface ResolvedSpec {
   matrixRewrite?: { from: string; to: string; banned?: string };
   /** `model_pin: true` kept an order that is outside the matrix. */
   matrixPinned?: boolean;
+  /** MODELPIN0279: `pin_reason:` of a `model_pin: true` spec (a banned model is replaced all the same). */
+  pinReason?: string;
   /** EFFORT0277-PIN: an effort above high without `effort_pin` ran as high ("xhigh" → "high"). */
   effortCap?: { from: string; to: string };
   /** EFFORT0277-PIN: `effort_pin: true` kept an effort above high; the one-line reason. */
@@ -233,7 +237,7 @@ export interface ResolveContext {
 /** Task IDs whose window name is one agentctl uses for itself (`watch`, `board`, `manager`). */
 export const RESERVED_TASK_IDS = ['WATCH', 'BOARD', 'MANAGER'];
 
-export const SPEC_KEYS = ['task', 'agent', 'class', 'model', 'effort', 'repos', 'links', 'setup', 'env', 'review_of', 'review', 'merge_base_check', 'report', 'pin', 'remote_control', 'weight', 'priority', 'after', 'after_verdict', 'touches', 'cohort', 'owner', 'wall', 'read_only', 'host', 'integration', 'keep_cache', 'peak_ok', 'base_task', 'reuse_worktree', 'artifacts', 'results', 'start_after', 'at', 'on_pass', 'model_pin', 'effort_pin', 'effort_pin_reason'];
+export const SPEC_KEYS = ['task', 'agent', 'class', 'model', 'effort', 'repos', 'links', 'setup', 'env', 'review_of', 'review', 'merge_base_check', 'report', 'pin', 'remote_control', 'weight', 'priority', 'after', 'after_verdict', 'touches', 'cohort', 'owner', 'wall', 'read_only', 'host', 'integration', 'keep_cache', 'peak_ok', 'base_task', 'reuse_worktree', 'artifacts', 'results', 'start_after', 'at', 'on_pass', 'perf', 'model_pin', 'pin_reason', 'effort_pin', 'effort_pin_reason'];
 export const REPO_KEYS = ['path', 'worktree', 'base', 'base_task', 'branch', 'setup'];
 
 function label(raw: RawSpec): string {
@@ -305,6 +309,10 @@ export function resolveSpec(raw: RawSpec, ctx: ResolveContext): ResolvedSpec {
   if (h.integration !== undefined && typeof h.integration !== 'boolean') p.add('integration must be boolean');
   if (h.read_only !== undefined && typeof h.read_only !== 'boolean') p.add('read_only must be boolean');
   if (h.model_pin !== undefined && typeof h.model_pin !== 'boolean') p.add('model_pin must be boolean');
+  // MODELPIN0279 (agentctl-662, VS65): `pin_reason:` says why model_pin keeps an order outside the matrix; the preview shows it.
+  const modelPinReason = typeof h.pin_reason === 'string' ? h.pin_reason.trim() : undefined;
+  if (h.pin_reason !== undefined && (!modelPinReason || /[\r\n]/.test(modelPinReason) || modelPinReason.length > 200)) p.add('pin_reason must be one non-empty line (at most 200 characters)');
+  if (h.pin_reason !== undefined && h.model_pin !== true) p.add('pin_reason needs model_pin: true (it says why the model is kept outside the matrix)');
   const specAgent = (typeof h.agent === 'string' && (AGENT_NAMES as readonly string[]).includes(h.agent) ? h.agent as AgentName : parseEnumValue(h.agent, activeProviders(config), 'agent', p));
   if (h.effort_pin !== undefined && typeof h.effort_pin !== 'boolean') p.add('effort_pin must be boolean');
   // EFFORT0277-PIN: an effort above high (xhigh, max, ultra) on a capped provider needs effort_pin: true and a one-line reason.
@@ -671,6 +679,7 @@ export function resolveSpec(raw: RawSpec, ctx: ResolveContext): ResolvedSpec {
   if (banned) spec.matrixRewrite = { from: `${orderedModel}/${orderedEffort}`, to: `${banned.model}/${banned.effort}`, banned: banned.glob };
   else if (decision?.rewrittenFrom) spec.matrixRewrite = { from: decision.rewrittenFrom, to: `${decision.model}/${decision.effort}` };
   if (decision?.pinned && !banned) spec.matrixPinned = true;
+  if (h.model_pin === true && modelPinReason && !banned) spec.pinReason = modelPinReason;
   if (capped?.from) spec.effortCap = { from: capped.from, to: effort };
   if (capped?.pinned && effortPinReason) spec.effortPin = effortPinReason;
   if (requestedHost === 'auto' && !ctx.placedHost) spec.placement = 'auto';

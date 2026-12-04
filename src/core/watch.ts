@@ -1,3 +1,5 @@
+import { wallNoteChanged } from './wall-dedupe.ts';
+import { type CwdOps, currentDir, enterStableDir } from './stable-cwd.ts';
 import { reconcileHostYield } from './host-yield.ts';
 import { answerBenignDialogs } from './benign-dialogs.ts';
 import { remoteAttachHint } from './host-runtime.ts';
@@ -5,6 +7,7 @@ import { applyReportDeliveries } from './report-delivery.ts';
 import { attentionTick } from './attention.ts';
 import { tmuxLoss } from './tmux-loss.ts';
 import { maintainWall, OWNER_IDENTITY, postMessage } from './wall.ts';
+import { perfHolderTick } from './perf-holder.ts';
 import { watchIntegrationGc } from './integration-gc.ts';
 import { autoClosePulled } from './pulled-auto-close.ts';
 import { applyAcceptedWrites } from './queue.ts';
@@ -21,7 +24,7 @@ import { reviewTick } from './review.ts';
 import { journalOutputs } from './outputs.ts';
 import { deliverPendingPrompt } from './prompt-delivery.ts';
 import { overloadTick } from './overload.ts';
-import { collectDisk, diskTick } from './disk.ts';
+import { collectDisk, diskTick, refreshHostHealth } from './disk.ts';
 import { autoGcIdle, hostAutoGc } from './auto-gc.ts';
 import { WatchStalled, WatchSteps, type WatchStepObserver } from './watch-steps.ts';
 import { watchSnapshotPath, watchProgressPath, watchStallIncidentPath } from './watch-snapshot.ts';
@@ -156,7 +159,7 @@ const NOTIFY_ON: Partial<Record<TaskState, (row: StatusRow) => string>> = {
   'needs-input': (r) => (r.question ? `${r.task}: ${r.question}` : `${r.task} zadaje pytanie i czeka na odpowiedź`),
   overloaded: r => `${r.task}: dostawca przeciążony (overloaded)`,
   // Limited notifications use a durable provider episode. Hooks only record evidence and hold admission.
-  dead: (r) => `${r.task}: okno zniknęło bez raportu`,
+  dead: (r) => `${r.task}: okno zniknęło bez raportu${r.tmuxLost && r.hint ? ` – ${r.hint}` : ''}`,
   orphan: (r) => `${r.task}: okno bez pliku stanu (orphan) – agentctl adopt ${r.task} --report <ścieżka>`,
 };
 
@@ -496,6 +499,8 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
     ['window decorations', (rows: StatusRow[]) => decorateWindows(ctx, memory, rows)],
   ] as const) stage(name, async () => { const rows = activeRows(); if (rows) await run(rows); }, 'task delivery and reports');
   // DIALOG0278-BENIGN: a tip dialog ("Teach auto mode … 3. Don't show again") is answered and logged, not left in needs-input.
+  // PERF0279: a perf holder waiting for the owner longer than perf.holder_wait_max is said once.
+  stage('perf holders', async () => { const rows = activeRows(); if (rows) for (const l of await perfHolderTick(ctx, rows, notifier, (task, state) => { const seen = memory.tasks.get(task); return seen?.state === state ? seen.since : undefined; })) await startLog(l); }, 'transitions');
   stage('benign dialogs', async () => { const rows = activeRows(); if (rows) for (const l of await answerBenignDialogs(ctx, rows)) await startLog(l); }, 'status collection');
   stage('away', async () => {
     const awayChange = await awayTick(ctx);
@@ -510,6 +515,8 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
   stage('blocked queue', () => processed ? announceBlocked(ctx, notifier, processed, {self: options.self, log: startLog}) : Promise.resolve(), 'task delivery and reports');
   stage('cohorts', async () => { if (processed) await cohortTick(ctx, notifier, processed, startLog, (await inventory()).current); }, 'task delivery and reports');
   stage('collisions', () => collisionTick(ctx, memory.collisions, notifier, startLog));
+  // WATCHHOST0279: host sampling depends on no other stage (status collection, task inventory, disk), so a slow local stage never stops it.
+  stage('host sampling', () => refreshHostHealth(ctx));
   stage('machine load', () => recordMachineLoad(ctx));
   stage('disk alerts', async signal => diskTick(ctx, notifier, startLog, (await inventory()).all, disk, signal));
   stage('report deliveries', () => applyReportDeliveries(ctx));
@@ -605,6 +612,8 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
 }
 
 export interface WatchOptions {
+  /** WATCHCWD0279: pin the working directory to AGENTCTL_HOME at start and every tick (the CLI passes the real process; tests a fake). */
+  pinCwd?: CwdOps;
   titleOutput?: { write(text: string): unknown };
   insideTmux?: boolean;
   /** Where the configuration is read again from; default: config.yaml next to the one this run started with. */
@@ -722,6 +731,12 @@ async function watchLoop(ctx: Context, notifier: Notifier, opts: WatchOptions): 
       if (tick > 0) await ctx.runner.sleep(ctx.config.watch.interval * 1000, opts.signal);
       if (opts.signal?.aborted) break;
       const tickStarted = performance.now();
+      if (opts.pinCwd) {
+        try {
+          const moved = enterStableDir(ctx.config, opts.pinCwd);
+          if (moved) await ctx.runner.appendFile(watchLogPath(ctx), `${new Date(ctx.runner.now()).toISOString()} ${moved}\n`).catch(() => undefined);
+        } catch (error) { ctx.out(`watch cwd: ${errorMessage(error)}`); }
+      }
       await reload();
       if (tick === 0 && backgroundStarts) {
         // Finish one cold inventory before optional scans compete with it. Its time counts toward tick one.
@@ -738,7 +753,7 @@ async function watchLoop(ctx: Context, notifier: Notifier, opts: WatchOptions): 
       }
       if (!ctx.runner.dryRun && !opts.signal?.aborted) {
         try {
-          atomicWriteFile(watchProgressPath(ctx.config), JSON.stringify({version, pid: process.pid, tick: tick + 1, startedAt, at: ctx.runner.now()}));
+          atomicWriteFile(watchProgressPath(ctx.config), JSON.stringify({version, pid: process.pid, tick: tick + 1, startedAt, at: ctx.runner.now(), cwd: currentDir(opts.pinCwd)}));
         } catch (error) { ctx.out(`watch progress: ${errorMessage(error)}`); }
       }
       await opts.onTick?.(tick + 1, memory, performance.now() - tickStarted);
@@ -753,7 +768,9 @@ async function watchLoop(ctx: Context, notifier: Notifier, opts: WatchOptions): 
         if (stalled.some(name => !incident.includes(name))) {
           saveIncident([...new Set([...incident, ...stalled])]);
           await recordJournal(ctx, {kind: 'watch-stage-restarted', owner: 'owner', text});
-          await postMessage(ctx, OWNER_IDENTITY, {kind: 'info', channel: 'agentctl', to: 'owner', subject: 'Watch wznowił pętlę etapów', body: text}).catch(error => ctx.out(errorMessage(error)));
+          // WALLNOISE0279: the same stalled stages again (a stage that stalls, recovers and stalls) stay in the journal only.
+          const stages = [...new Set([...incident])].sort().join(',');
+          if (wallNoteChanged(ctx, 'watch-stage-restarted', stages)) await postMessage(ctx, OWNER_IDENTITY, {kind: 'info', channel: 'agentctl', to: 'owner', subject: 'Watch wznowił pętlę etapów', body: text}).catch(error => ctx.out(errorMessage(error)));
         } else {
           await ctx.runner.appendFile(watchLogPath(ctx), `${new Date(ctx.runner.now()).toISOString()}  ${text} (same incident, owner already told)\n`);
         }

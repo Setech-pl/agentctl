@@ -54,7 +54,7 @@ export interface PlacementConfig {
   cohorts: Record<string, 'auto' | 'local'>;
 }
 
-export interface PerfConfig { waitMaxMs: number; maxArtifactBytes: number }
+export interface PerfConfig { waitMaxMs: number; maxArtifactBytes: number; /** PERF0279: a perf holder waiting for the owner longer than this is said once. */ holderWaitMaxMs: number }
 
 export function positive(raw: unknown, where: string, p: Problems, integer = true): number | undefined {
   if (raw === undefined) return undefined;
@@ -97,8 +97,8 @@ export function parsePlacement(raw: unknown, p: Problems): PlacementConfig {
 export function parsePerf(raw: unknown, p: Problems): PerfConfig {
   if (raw !== undefined && !isObject(raw)) p.add('config.perf must be a mapping');
   const value = isObject(raw) ? raw : {};
-  checkKeys(value, ['wait_max', 'max_artifact_mb'], 'config.perf', p);
-  return { waitMaxMs: duration(value.wait_max, 'config.perf.wait_max', p, 1800_000), maxArtifactBytes: (positive(value.max_artifact_mb, 'config.perf.max_artifact_mb', p) ?? 2048) * 1024 ** 2 };
+  checkKeys(value, ['wait_max', 'max_artifact_mb', 'holder_wait_max'], 'config.perf', p);
+  return { waitMaxMs: duration(value.wait_max, 'config.perf.wait_max', p, 1800_000), holderWaitMaxMs: duration(value.holder_wait_max, 'config.perf.holder_wait_max', p, 900_000), maxArtifactBytes: (positive(value.max_artifact_mb, 'config.perf.max_artifact_mb', p) ?? 2048) * 1024 ** 2 };
 }
 
 function parseHostPolicy(raw: Record<string, unknown>, where: string, p: Problems): LocalHostConfig {

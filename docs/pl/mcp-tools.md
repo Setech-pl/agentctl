@@ -48,7 +48,7 @@ Argumenty z ? są opcjonalne. Pola dostawców obejmują opcjonalnych; uruchomion
 | `reserve` | zapis | `as?`, `claude?`, `codex?`, `note?`, `until?`, `release?`, `confirm?`, `preview_token?`, `kimi?`, `glm?` | Zarezerwuj sloty dla agentów uruchamianych ręcznie. |
 | `version` | odczyt | `as?` | Wersja procesu MCP, skrypt, PID, czas startu i wersja stabilnej kopii na dysku. |
 | `peek` | odczyt | `as?`, `task`, `lines?` | Ostatnie linie okna bez stopki, pytanie, stan kolejki promptów lub zapis błędu startu. |
-| `list_reports` | odczyt | `as?`, `all?` | Lista raportów, rozmiar/czas, źródło i informacja o odebraniu. |
+| `list_reports` | odczyt | `as?`, `all?`, `detail?` | Lista raportów, rozmiar/czas, źródło i informacja o odebraniu; domyślnie zwięźle w 8 KiB, detail: true pokazuje wszystkie (0.27.9). |
 | `get_report` | odczyt | `as?`, `task`, `mark_pulled?`, `detail?`, `mode?`, `section?`, `byte_offset?`, `offset?`, `limit?` | Raport; podsumowanie/pierwsza pełna strona domyślnie pulled, mark_pulled steruje potwierdzeniem. |
 | `pull_ready` | odczyt | `as?`, `cohort?`, `all?`, `detail?`, `mode?`, `ack?`, `cursor?`, `offset?`, `limit?` | Nowe raporty: domyślnie podsumowanie; full/ack oznacza pełne odebranie. |
 | `task_spec` | odczyt | `as?`, `task` | Zapisany nagłówek i prompt zadania. |

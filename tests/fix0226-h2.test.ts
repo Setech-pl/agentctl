@@ -18,7 +18,9 @@ it('H2: snapshot starts with age and a three-hour snapshot returns queue/journal
   await runner.sleep(3 * 3600000);
   await recordJournal(ctx, {kind: 'queue-start', task: 'NEW', text: 'new task started'});
   const read = await tool.run(deps, {});
-  assert.match(read.text.split('\n')[0]!, /3h 0m temu/);
+  // WATCHDEAD0279: a three-hour-old snapshot is a dead watch: the alarm is the first line, the snapshot age follows.
+  assert.match(read.text.split('\n')[0]!, /^⚠ WATCH NIE DZIAŁA/);
+  assert.match(read.text.split('\n')[1]!, /3h 0m temu/);
   assert.match(read.text, /fallback/); assert.match(read.text, /NEW: queue-start/);
   assert.doesNotMatch(read.text, /OLD claude/);
 });

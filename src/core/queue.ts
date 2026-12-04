@@ -3,6 +3,7 @@ import { matrixPreviewLines, promptSizeLines } from './matrix.ts';
 import { speedHoldText } from './speed.ts';
 import { HostUnreachable } from './host-runner.ts';
 import { choosePlacement } from './placement.ts';
+import { exclusivePerf } from './perf-spec.ts';
 import { perfExpired, perfScheduleHold } from './perf-queue.ts';
 import { refreshHostHealth } from './disk.ts';
 import { linkBaseWarnings } from './links.ts';
@@ -78,6 +79,8 @@ export interface QueueEntry {
   placement?: 'auto';
   placementReason?: string;
   perf?: boolean;
+  /** PERF0279: a perf task with `perf: {exclusive: false}`: its schedule applies, the host is shared. */
+  perfShared?: boolean;
   startAfter?: string;
   dailyAt?: string;
   onPass?: string;
@@ -409,7 +412,7 @@ async function commitQueueAddLocked(ctx: Context, items: QueueAddItem[], opts: P
       host: spec.host,
       ...(spec.reuseWorktree ? { reuseWorktree: spec.reuseWorktree } : {}),
       ...(spec.placement ? { placement: spec.placement } : {}),
-      ...(spec.perf ? { perf: true, startAfter: spec.perf.startAfter, dailyAt: spec.perf.at, onPass: spec.perf.onPass } : {}),
+      ...(spec.perf ? { ...(exclusivePerf(spec.perf) ? { perf: true } : { perfShared: true }), startAfter: spec.perf.startAfter, dailyAt: spec.perf.at, onPass: spec.perf.onPass } : {}),
       agent: spec.agent,
       model: spec.model,
       effort: spec.effort,
@@ -771,7 +774,7 @@ export async function unblockEntry(ctx: Context, input: string, opts: { dropAfte
     dropped = entry.after.filter((t) => t.toLowerCase() === wanted);
     if (dropped.length === 0) throw new AgentctlError(`${entry.task} does not wait for ${opts.dropAfter}`, entry.after.length > 0 ? `Its after: ${entry.after.join(', ')}` : `${entry.task} has no after.`);
   } else {
-    if (!blocked) throw new AgentctlError(`${entry.task} is not blocked`, entry.after.length > 0 ? `It waits for ${entry.after.join(', ')}; "agentctl unblock ${entry.task} --drop-after <task>" removes one of them.` : undefined);
+    if (!blocked) throw new AgentctlError(`${entry.task} is not blocked`, entry.after.length > 0 ? `It waits for ${entry.after.join(', ')}; "agentctl unblock ${entry.task} --drop-after <task>" removes one of them.` : entry.status === 'queued' ? `A held entry (WSTRZYMANE) clears by itself once its cause is gone; "agentctl queue retry ${entry.task}" clears the hold now.` : undefined);
     dropped = [...blocked.cancelled, ...(blocked.dead ?? []), ...blocked.blocked, ...(blocked.verdicts ?? []).map(v => v.task)];
   }
   const after = entry.after.filter((t) => !dropped.includes(t));
@@ -855,6 +858,7 @@ export async function moveToFront(ctx: Context, input: string): Promise<QueueEnt
   const rows = await queueDependencyRows(ctx, [entry]);
   const rejected = findBlocked([entry], rows, verdictClock(ctx.config, ctx.runner.now())).get(entry.task)?.verdicts ?? [];
   if (rejected.length) entry = (await unblockEntry(ctx, entry.task, { rows: await queueDependencyRows(ctx, readQueue(ctx.config)) })).entry;
+  entry = await clearEntryHold(ctx, entry, 'queue up', false);
   const lowest = readQueue(ctx.config).reduce((n, e) => Math.min(n, e.order), entry.order);
   const moved = { ...entry, order: lowest - 1 };
   await writeEntry(ctx, moved);
@@ -868,11 +872,9 @@ export async function retryEntry(ctx: Context, input: string): Promise<QueueEntr
 async function retryEntryLocked(ctx: Context, input: string): Promise<QueueEntry> {
   const original = findEntry(ctx.config, input);
   let entry = original;
-  if (entry.status === 'queued' && perfExpired(ctx.config, entry, ctx.runner.now())) {
-    const { perfWaitSince: _wait, holdNotified: _hold, holdReason: _reason, ...again } = entry;
-    await writeEntry(ctx, again);
-    return again;
-  }
+  // QUEUEHOLD0279: `queue retry` of a queued entry clears its hold (an expired perf wait, a retry delay, a sticky hold notice) and puts it back
+  // in line now; before, a held entry answered "is queued, not failed" and nothing cleared the hold.
+  if (entry.status === 'queued' && entryHeld(entry)) return clearEntryHold(ctx, entry, 'queue retry', false);
   if (entry.status !== 'failed') throw new AgentctlError(`${entry.task} is ${entry.status}, not failed`);
   // An old-format automatic review is rebuilt BEFORE any residue check: the residue it complains about is the author's checkout it must not use.
   if (entry.unvalidated) {
@@ -1026,7 +1028,7 @@ export function describeQueue(config: GlobalConfig, entries: QueueEntry[], live:
     const peak = entryPeakHold(config, entry, nowMs);
     if (peak) return {position, entry, condition: {kind: 'hold', text: peak}, since: entry.queuedAt};
     const scheduled = perfScheduleHold(entry, rows, nowMs);
-    if (scheduled || perfExpired(config, entry, nowMs)) return { position, entry, condition: { kind: 'hold', text: `[${entry.host}] ${scheduled ?? 'perf: przekroczono wait_max (queue retry)'}` }, since: entry.queuedAt };
+    if (scheduled || perfExpired(config, entry, nowMs)) return { position, entry, condition: { kind: 'hold', text: `[${entry.host}] ${scheduled ?? `perf: przekroczono wait_max – rezerwacja zwolniona; start, gdy host będzie wolny (albo agentctl queue retry ${entry.task})`}` }, since: entry.queuedAt };
     const placement = queuePlacement(config, entry, hostSlots, entries, rows, nowMs);
     if (placement.hold) return { position, entry, condition: { kind: /host .* limit reached/.test(placement.hold) ? 'slot' : 'hold', text: placement.hold }, since: entry.queuedAt };
     entry = { ...entry, host: placement.host, placementReason: placement.reason };
@@ -1194,6 +1196,45 @@ async function recordHeldOrders(ctx: Context, reasons: ReadonlyMap<number, strin
     if (!events.length) return;
     if (await recordJournalChanges(ctx, events)) await ctx.runner.writeFile(holdNoticeFile(ctx.config), `${JSON.stringify(holds)}\n`);
   });
+}
+
+/**
+ * QUEUEHOLD0279: a hold notice is re-evaluated every tick. When its cause is gone (the entry would start now) the notice goes; when the cause
+ * changed, the notice says the current one. Before, a hold noted once stayed on the entry until it left the queue.
+ */
+async function refreshHeldOrders(ctx: Context, live: Awaited<ReturnType<typeof liveWindows>>, rows: StatusRow[]): Promise<void> {
+  const notices = readHoldNotices(ctx.config);
+  if (!Object.keys(notices).length) return;
+  const entries = readQueue(ctx.config);
+  const views = new Map(describeQueue(ctx.config, entries, live, rows, ctx.runner.now()).map(view => [view.entry.seq, view]));
+  const next: Record<string, string> = {};
+  for (const entry of entries) {
+    const key = holdNoticeKey(entry), reason = notices[key];
+    if (reason === undefined || (entry.status !== 'queued' && entry.status !== 'accepted')) continue;
+    const view = views.get(entry.seq);
+    if (!view || ['ready', 'starting', 'accepted'].includes(view.condition.kind)) continue;
+    next[key] = view.condition.text.replace(/^WSTRZYMANE: /, '');
+  }
+  if (JSON.stringify(next) === JSON.stringify(notices)) return;
+  await withStartLock(ctx, async () => { await ctx.runner.writeFile(holdNoticeFile(ctx.config), `${JSON.stringify(next)}\n`); });
+}
+
+/** QUEUEHOLD0279: a queued entry that carries a hold (a perf wait, a retry delay, a hold notice). */
+export const entryHeld = (entry: QueueEntry): boolean => Boolean(entry.perfWaitSince || entry.holdNotified || entry.holdReason || entry.retryAt);
+
+/** QUEUEHOLD0279: take every hold off a queued entry (perf wait, retry delay, the hold notice); `locked`: the caller holds the start lock. */
+async function clearEntryHold(ctx: Context, entry: QueueEntry, why: string, lock = true): Promise<QueueEntry> {
+  const { perfWaitSince: _wait, holdNotified: _hold, holdReason: _reason, retryAt: _retry, ...cleared } = entry;
+  const write = async () => {
+    const notices = readHoldNotices(ctx.config), key = holdNoticeKey(entry);
+    if (notices[key] !== undefined) { delete notices[key]; await ctx.runner.writeFile(holdNoticeFile(ctx.config), `${JSON.stringify(notices)}\n`); }
+    await writeEntry(ctx, cleared);
+  };
+  if (entryHeld(entry)) {
+    if (lock) await withStartLock(ctx, write); else await write();
+    await recordJournal(ctx, { kind: 'unblocked', task: entry.task, text: `${entry.task}: wstrzymanie zdjęte (${why})` });
+  }
+  return cleared;
 }
 
 async function recordUndispatchedOrders(ctx: Context, live: Awaited<ReturnType<typeof liveWindows>>, rows: StatusRow[]): Promise<void> {
@@ -1381,7 +1422,7 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
     if (config.quotas) candidates.push(entry);
     else await start(entry);
   };
-  for (const entry of waiting(entries)) {
+  for (let entry of waiting(entries)) {
     if (entry.volumeBlock) continue;
     if (paused && !entry.direct) continue;
     if (entry.retryAt && Date.parse(entry.retryAt) > ctx.runner.now()) continue;
@@ -1391,6 +1432,11 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
     if (memory.inflight.size >= config.queue.parallelStarts) break;
     if (heldProviders[entry.agent]) continue;
     if (occupiedSetups >= config.queue.maxParallelSetups) continue;
+    // QUEUEHOLD0279 (prod 03.12): an expired perf wait is not a dead end. The reservation was released at wait_max; once the host has no
+    // running task the wait is over and the entry starts in this tick (before: the hold stayed for hours with the PC idle).
+    if (perfExpired(config, entry, ctx.runner.now()) && !live.some(slot => slot.agent && slot.host === entry.host && !slot.reportReady)) {
+      entry = await clearEntryHold(ctx, entry, 'perf: host wolny po wait_max');
+    }
     if (perfScheduleHold(entry, rows, ctx.runner.now()) || perfExpired(config, entry, ctx.runner.now())) continue;
     if (entry.perf && !entry.perfWaitSince && !unmetAfter(effectiveAfter(config, entry, rows, ctx.runner.now()), rows, entry.afterVerdicts).length && live.some(slot => slot.agent && slot.host === entry.host && !slot.reportReady)) {
       await withStartLock(ctx, async () => {
@@ -1451,6 +1497,7 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
     await start(next);
   }
   for (const task of [...memory.held.keys()]) if (!stillHeld.has(task)) memory.held.delete(task);
+  await refreshHeldOrders(ctx, live, rows);
   await recordUndispatchedOrders(ctx, live, rows);
   return began;
 }

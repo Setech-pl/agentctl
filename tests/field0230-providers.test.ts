@@ -66,3 +66,22 @@ it('F6: immediate CLI/core starts respect the same global provider hold before w
   await assert.rejects(newTasks(f.ctx, [spec]), /provider hold:.*HEMS-2-FDM-7/);
   assert.ok(!f.runner.commands.some(c => c.includes('worktree add')));
 });
+
+it('PLANWAIT0279: tasks waiting on an exhausted plan show the reason, the reset time and the waiting tasks in status and board; after the reset watch continues them by itself', async () => {
+  const {saveEntry} = await import('../src/core/queue.ts');
+  const {boardBanners} = await import('../src/core/status-banners.ts');
+  const {readJournal} = await import('../src/core/journal.ts');
+  const f = fixture('plan-wait');
+  await limitedTick(f.ctx, await collectStatus(f.ctx, {progress: false}), {notify: async () => {}});
+  await saveEntry(f.ctx, {seq: 1, order: 1, task: 'NC-NEXT', cohort: 'NC', status: 'queued', priority: 'normal', queuedAt: new Date(now).toISOString(), agent: 'glm', model: 'default', effort: 'high', after: [], spec: '---\ntask: NC-NEXT\nagent: glm\n---\nFake.'});
+  const line = /limit planu glm wyczerpany \(.*Limit Exhausted.*\): reset \S+ 03:12 \(za .+\); czekają: HEMS-2-FDM-7 \(limited\), NC-NEXT \(kolejka\); po resecie watch wznowi okna i uruchomi kolejkę automatycznie/;
+  const status = await MCP_TOOLS.find(t => t.name === 'status')!.run({context: () => f.ctx, notify: async () => {}}, {});
+  assert.match(status.text, line);
+  assert.match(boardBanners(f.config, await collectStatus(f.ctx, {progress: false}), f.runner.now()).join('\n'), line);
+  const resumes = () => readJournal(f.config).filter(e => e.kind === 'limited-resume' && /limited resume 1\//.test(e.text)).length;
+  await limitedTick(f.ctx, await collectStatus(f.ctx, {progress: false}), {notify: async () => {}});
+  assert.equal(resumes(), 0, 'nothing is resumed before the reset');
+  await f.runner.sleep(Date.parse('2026-11-21T03:13:00') - now);
+  await limitedTick(f.ctx, await collectStatus(f.ctx, {progress: false}), {notify: async () => {}});
+  assert.equal(resumes(), 1, 'after the reset the limited window is continued without the owner');
+});

@@ -1,9 +1,10 @@
 import { waitingPerfReservation } from './queue.ts';
+import { exclusivePerf } from './perf-spec.ts';
 import { resolveBorrowedWorktree } from './borrow-worktree.ts';
 import { hostAvailability } from './host-availability.ts';
 import { readHostsCache } from './hosts.ts';
 import { claimStartPaths } from './start-paths.ts';
-import { prepareRemoteTask, installRemoteHooks } from './host-task.ts';
+import { prepareRemoteTask, installRemoteHooks, remoteReportPrompt, removeRemoteWorktrees } from './host-task.ts';
 import { remoteAttachHint } from './host-runtime.ts';
 import { refreshExpiredStartPlan } from './usage-limits.ts';
 import { providerHolds, providerHoldText } from './provider-hold.ts';
@@ -33,7 +34,7 @@ import { applyLinks, checkLinkTargets, planLinks } from './links.ts';
 import { planBatch } from './plan.ts';
 import type { PlanOptions } from './plan.ts';
 import { scaledReadyTimeout, waitForReady } from './ready.ts';
-import { LaunchExited, launchExitText, saveLaunchTail, saveStartFailureScreen, storeLaunchExit, trackLaunch } from './start-failure.ts';
+import { closeFailedStartWindow, LaunchExited, launchExitText, saveLaunchTail, saveStartFailureScreen, storeLaunchExit, trackLaunch } from './start-failure.ts';
 import { RC_CONFIRM, RC_FIRST_TIME } from './remote-control.ts';
 import type { ResolvedSpec } from './spec.ts';
 import { recordFromSpec, renderTaskMd, readTaskRecord, setHeaderField, setHeaderFields, taskDir, taskFile } from './taskstore.ts';
@@ -183,14 +184,14 @@ export async function newTasks(ctx: Context, requested: ResolvedSpec[], opts: Ne
     for (const spec of specs) {
       if (!spec.host) assertWorktreeVolumes(spec.repos, spec.task, true);
       const name = spec.host ?? 'local';
-      const perf = spec.host && !spec.perf ? waitingPerfReservation(ctx.config, spec.host, ctx.runner.now()) : undefined;
+      const perf = spec.host && !exclusivePerf(spec.perf) ? waitingPerfReservation(ctx.config, spec.host, ctx.runner.now()) : undefined;
       if (perf) throw new AgentctlError(`host ${name} limit reached: exclusive perf reservation (${perf})`);
       const health = readHostsCache()?.hosts.find(h => h.name === name);
       const held = hostAvailability(ctx.config, name, health, ctx.runner.now());
       if (held) throw new AgentctlError(`host ${name} limit reached: ${held}`);
     }
     const release = await claimStartPaths(ctx, 'start', localStartPaths(specs));
-    try { return { specs, release, ids: opts.queueReservation ? [] : await reserveStarts(ctx, specs.map(s => ({ ...s, perf: Boolean(s.perf) }))) }; }
+    try { return { specs, release, ids: opts.queueReservation ? [] : await reserveStarts(ctx, specs.map(s => ({ ...s, perf: exclusivePerf(s.perf) }))) }; }
     catch (error) { release(); throw error; }
   }, requested.map(spec => spec.task).join(', '));
   try {
@@ -229,7 +230,13 @@ async function startTasks(ctx: Context, requested: ResolvedSpec[], opts: NewOpti
   const prepared = new Map<string, ResolvedSpec['repos']>();
   let sessionUp = await tmux.hasSession();
   for (const [index, original] of specs.entries()) {
+    // REMOTESTART0279: a remote start that fails before its TASK.md removes the checkouts it made on the host (see removeRemoteWorktrees).
+    let current: ResolvedSpec | undefined, committed = false;
+    try {
+    // A failed earlier start of the same task keeps its window on the host (start_failure.keep_window): it goes before the new one opens.
+    if (original.host && !runner.dryRun && !opts.noAgent) await closeFailedStartWindow(ctx, original.task).catch(() => false);
     let spec = original.host ? await withCommandStage(config.git.timeoutS * 1000, opts.signal, () => prepareRemoteTask(ctx, original, opts.reuse || Boolean(original.reuseWorktree))) : original;
+    current = spec;
     if (spec.reviewMode) {
       const repos = await readonlyReviewRepos(ctx, spec);
       const evidence = readonlyReviewEvidence(ctx, spec.window);
@@ -334,8 +341,9 @@ async function startTasks(ctx: Context, requested: ResolvedSpec[], opts: NewOpti
       await runner.mkdir(taskDir(config, spec.window));
       await runner.writeFile(taskFile(config, spec.window), renderTaskMd(record, spec.prompt));
       if (spec.host) await ctx.hosts.trackHost(spec.host);
-      await queuePrompt(ctx, record, promptWithHeader({ ...spec, report: spec.remoteReport ?? spec.report, ...promptExtras(config, spec) }, record.attemptId, wallContext), 'launching');
+      await queuePrompt(ctx, record, promptWithHeader({ ...spec, report: spec.remoteReport ?? spec.report, ...(spec.host ? { prompt: remoteReportPrompt(spec) } : {}), ...promptExtras(config, spec) }, record.attemptId, wallContext), 'launching');
     }, spec.task, opts.signal);
+    committed = true;
     // The agent's own folder: only the report goes there (agentctl's state is in state_dir).
     await runner.mkdir(path.dirname(spec.report));
 
@@ -436,7 +444,7 @@ async function startTasks(ctx: Context, requested: ResolvedSpec[], opts: NewOpti
       );
     }
     if (ready.dialog) {
-      const capture = await saveStartFailureScreen(ctx, spec.window, windowId);
+      const capture = await saveStartFailureScreen(ctx, spec.window, windowId, ready.screen);
       const seen = capture ? ` (screen: ${capture})` : '';
       if (spec.agent === 'codex') {
         const which = ' ("Update available": choose "Skip until next version")';
@@ -456,7 +464,7 @@ async function startTasks(ctx: Context, requested: ResolvedSpec[], opts: NewOpti
       );
     }
     if (!ready.ready) {
-      const capture = await saveStartFailureScreen(ctx, spec.window, windowId);
+      const capture = await saveStartFailureScreen(ctx, spec.window, windowId, ready.screen);
       const seen = capture ? `; last screen: ${capture}` : '';
       await setHeaderFields(runner, taskFile(config, spec.window), { prompt_delivery: 'needs-attention', prompt_error: `${spec.agent} did not become ready; original prompt remains in TASK.md${seen}` });
       throw new AgentctlError(
@@ -465,7 +473,7 @@ async function startTasks(ctx: Context, requested: ResolvedSpec[], opts: NewOpti
           `a recognized structural composer is required before any paste; if the prompt looks normal, adjust agents.${spec.agent}.ready_pattern or providers_config.${spec.agent}.ready_timeout_s in ${config.path}. Recovery: with agentctl watch running, the original prompt is delivered by itself once the window shows a recognized empty composer; otherwise agentctl queue retry ${spec.task} starts a fresh window.`,
       );
     }
-    if (runner.dryRun) await taskTmux.submitPrompt(spec.window, promptWithHeader({ ...spec, report: spec.remoteReport ?? spec.report, ...promptExtras(config, spec) }, record.attemptId, wallContext));
+    if (runner.dryRun) await taskTmux.submitPrompt(spec.window, promptWithHeader({ ...spec, report: spec.remoteReport ?? spec.report, ...(spec.host ? { prompt: remoteReportPrompt(spec) } : {}), ...promptExtras(config, spec) }, record.attemptId, wallContext));
     const delivery = runner.dryRun ? 'sent' : await deliverPendingPrompt(ctx, spec.window);
     ctx.info(`${spec.task}: ${delivery === 'sent' ? 'prompt sent' : DELIVERY_WARNING + '; watch confirms within delivery_confirm_s; do not repeat new'}`);
 
@@ -481,6 +489,10 @@ async function startTasks(ctx: Context, requested: ResolvedSpec[], opts: NewOpti
     };
     if (spec.switchedBy) result.switchedBy = spec.switchedBy;
     results.push(result);
+    } catch (error) {
+      if (current?.host && current.remoteCreated && !committed) await removeRemoteWorktrees(ctx, current.host, current.remoteCreated);
+      throw error;
+    }
   }
   if (!opts.noAgent && specs.some(s => !s.host)) ctx.info(`attach with: ${attachHint(config)}`);
   return results;
