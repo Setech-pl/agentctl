@@ -168,6 +168,10 @@ Wzorce auth/limit/overload/background Kimi, stopka kolejki w trakcie pracy, pozo
 
 Rzeczywisty model/effort Kimi 2.5.0 pochodzi z pasywnego `llm.request.modelAlias/thinkingEffort`, obok zamówienia w TASK.md i status JSON. Stopka może pokazywać `high`, gdy wire potwierdza `low`; rozbieżność z zamówieniem daje ostrzeżenie. Sesje wiążemy przez `state.json` i indeks sesji; tokeny pochodzą z `usage.record`.
 
+### Klasy dla kosztownej pracy
+
+Zamawiaj `gpt-6.2-astra` (codex) przez `class: escalate` (aliasy `architecture`, `migration`, `audit`) albo nazwę zadania ze słowem ARCH, ARCHITECTURE, AUDIT, MIGRATION, MIGRATE lub ESCALATE; każda inna klasa przepisze go na swoją komórkę, a podgląd wskaże escalate (`use class: escalate or model_pin: true`). `equivalents` pokazuje komórki, które dispatch naprawdę uruchamia dla każdej klasy.
+
 ### agy (Google Antigravity CLI)
 
 `agent: agy` działa tylko lokalnie (nigdy na zdalnym hoście), z `--mode=accept-edits`: edycje są akceptowane, każde polecenie powłoki czeka na zgodę w oknie (`needs-input`; odpowiada właściciel, nigdy Ty). Pisz `model: gemini-4-hydrogen` i `effort: low|medium|high`; xhigh tylko z `effort_pin: true` i `effort_pin_reason`. Macierz jest egzekwowana: report/simple/smoke/gate medium, pozostałe klasy high. Gemini 4 Neon jest wyłączony (`providers_config.agy.models.neon: false`) i niedostępny w agy 1.5.24 na koncie właściciela; model, którego CLI nie wypisuje, jest odrzucany w podglądzie, nigdy zastępowany innym dostawcą. Procent planu pochodzi z `agy usage --json` (okno tygodniowe).

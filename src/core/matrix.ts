@@ -72,6 +72,22 @@ export const classNames = (matrix: MatrixClass[] = modelMatrix()): string[] => m
 
 export const matrixClass = (name: string, matrix: MatrixClass[] = modelMatrix()): MatrixClass | undefined => matrix.find((c) => c.name === name);
 
+/** MATRIXUX02710 (WALL agentctl-713/-714): spec `class:` names that mean another class. */
+export const CLASS_ALIASES: Readonly<Record<string, string>> = { architecture: 'escalate', migration: 'escalate', audit: 'escalate' };
+
+/** The class a `class:` value names: itself, or the class its alias stands for. */
+export const resolveClassName = (name: string): string => CLASS_ALIASES[name] ?? name;
+
+/**
+ * The other classes whose cell for `agent` is the ordered model: exact model/effort first, then the model alone
+ * (gpt-6.2-astra is the cell of escalate, gpt-6.2-sol/high of hard). Used to name the class in a rewrite preview.
+ */
+export function classesWithCell(agent: ProviderId, model: string, effort: Effort, except: string, matrix: MatrixClass[]): string[] {
+  const others = matrix.filter((c) => c.name !== except && c.cells[agent]?.model === model);
+  const exact = others.filter((c) => c.cells[agent]?.effort === effort);
+  return (exact.length ? exact : others).map((c) => c.name);
+}
+
 /**
  * The descriptive tier of a class (doctor/capacity lists; not a quality guarantee): the codex cell decides —
  * gpt-6-luna is light, a high effort is strong, everything else is medium.
@@ -186,7 +202,8 @@ export const ENFORCE_MATRIX_DEFAULT: Readonly<Record<ProviderId, boolean>> = { c
 
 /**
  * The class a spec without `class:` gets from its task name (a spec with `review_of` is a review): -REVIEW → review, -FIX-n / -HOTFIX → bugfix, MERGE-TRAIN /
- * INTEGRATION / -MERGE → merge, PERF / -GATE → gate, -REPORT → report, -SMOKE → smoke, -SIM → sim, -DESIGN → design; else feature.
+ * INTEGRATION / -MERGE → merge, PERF / -GATE → gate, -REPORT → report, -SMOKE → smoke, -SIM → sim, -DESIGN → design, ARCH / ARCHITECTURE /
+ * AUDIT / MIGRATION / MIGRATE / ESCALATE → escalate; else feature.
  */
 export function inferClass(task: string): string {
   const t = task.toUpperCase();
@@ -199,6 +216,8 @@ export function inferClass(task: string): string {
   if (word('SMOKE')) return 'smoke';
   if (word('SIM')) return 'sim';
   if (word('DESIGN')) return 'design';
+  // MATRIXUX02710: architecture, audits and migrations are escalate work (the class whose codex cell is gpt-6.2-astra).
+  if (['ARCH', 'ARCHITECTURE', 'AUDIT', 'MIGRATION', 'MIGRATE', 'ESCALATE'].some(word)) return 'escalate';
   return 'feature';
 }
 
@@ -245,10 +264,10 @@ export function capEffort(input: { agent: ProviderId; effort: Effort; label?: st
 }
 
 /** Preview lines: the class (and where it came from) and the rewrite to the matrix. */
-export function matrixPreviewLines(spec: { agent: string; model: string; effort: string; class?: string | undefined; classInferred?: boolean | undefined; matrixRewrite?: { from: string; to: string; banned?: string } | undefined; matrixPinned?: boolean | undefined; pinReason?: string | undefined; effortCap?: { from: string; to: string } | undefined; effortPin?: string | undefined }): string[] {
+export function matrixPreviewLines(spec: { agent: string; model: string; effort: string; class?: string | undefined; classInferred?: boolean | undefined; matrixRewrite?: { from: string; to: string; banned?: string; classHint?: string } | undefined; matrixPinned?: boolean | undefined; pinReason?: string | undefined; effortCap?: { from: string; to: string } | undefined; effortPin?: string | undefined }): string[] {
   const lines: string[] = [];
   if (spec.class && spec.classInferred) lines.push(`  class:    ${spec.class} (inferred from the task name)`);
-  if (spec.matrixRewrite) lines.push(`  rewritten: ${spec.agent} ${spec.matrixRewrite.from} → ${spec.matrixRewrite.to} (${spec.matrixRewrite.banned ? 'banned' : 'matrix'})`);
+  if (spec.matrixRewrite) lines.push(`  rewritten: ${spec.agent} ${spec.matrixRewrite.from} → ${spec.matrixRewrite.to} (${spec.matrixRewrite.banned ? 'banned' : 'matrix'})${spec.matrixRewrite.classHint ? `; ${spec.matrixRewrite.from} is the cell of class ${spec.matrixRewrite.classHint}: use class: ${spec.matrixRewrite.classHint.split(', ')[0]} or model_pin: true` : ''}`);
   if (spec.matrixPinned) lines.push(`  model_pin: ${spec.agent} ${spec.model}/${spec.effort} kept outside the matrix (class ${spec.class})${spec.pinReason ? `: ${spec.pinReason}` : ''}`);
   else if (spec.pinReason) lines.push(`  model_pin: ${spec.agent} ${spec.model}/${spec.effort} pinned: ${spec.pinReason}`);
   if (spec.effortCap) lines.push(`  rewritten: ${spec.agent} effort ${spec.effortCap.from} → ${spec.effortCap.to} (no effort_pin)`);

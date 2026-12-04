@@ -81,7 +81,7 @@ Arguments marked ? are optional. Provider fields below include enabled optional 
 | `mcp_check` | read | `as?` | Inspect stale MCP server processes without stopping them |
 | `spec_example` | read | `as?` | Read an example spec before writing a new order |
 | `doctor` | read | `as?`, `project?` | Diagnose the installation, permissions and disk |
-| `equivalents` | read | `as?` | Read the equivalents table for active providers. Kimi effort medium is mapped to high with a warning (low/high/max supported) |
+| `equivalents` | read | `as?` | Read what each task class runs per active provider (dispatch: MODEL-MATRIX v1.9 cells, aliases, explicit-only classes) and the translation table move/--agent use. Kimi effort medium is mapped to high with a warning (low/high/max supported) |
 | `config_show` | read | `as?` | Read effective configuration, queue holds and chat ceilings with secrets masked |
 | `hosts` | read | `as?`, `refresh?` | Read host health, placement slots, availability and perf reservations. Prefer host: auto for routine tasks. Pin pc for GPU or Windows and local for Mac-only tools such as Keychain |
 | `hosts_pause` | write | `as?`, `host?`, `until?`, `confirm?`, `preview_token?` | Reserve a host for the owner |

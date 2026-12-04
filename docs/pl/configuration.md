@@ -87,7 +87,7 @@ Typy/domysły sprawdzono z [config.ts](../../src/core/config.ts), [spec.ts](../.
 | `wall` | mapping · see below · g | Globalnie kanały/czaty/subskrypcje; w spec kontekst tylko do odczytu. |
 | `task` | string · required · s | ID: litera, wielkie litery/cyfry/-/_, do 40; okno małe litery. |
 | `agent` | active claude/codex/kimi/glm/agy · `defaults.agent` · s | Aktywny dostawca. |
-| `class` | one of the matrix classes · none · s | Klasa macierzy model/effort; jawne pola wygrywają, none odmawia. |
+| `class` | one of the matrix classes · none · s | Klasa macierzy model/effort; jawne pola wygrywają, none odmawia. Aliasy: `architecture`, `migration`, `audit` → `escalate`; bez `class:` słowa ARCH, ARCHITECTURE, AUDIT, MIGRATION, MIGRATE, ESCALATE w nazwie zadania dają `escalate`. Gdy macierz przepisuje model będący komórką innej klasy (gpt-6.2-astra: escalate), podgląd mówi `use class: escalate or model_pin: true`. `agentctl equivalents` (MCP `equivalents`) pokazuje komórki, które dispatch uruchamia dla każdej klasy. |
 | `model_pin` | boolean · `false` · s | Zachowaj `model`/`effort` spoza macierzy modeli dostawcy, który ją egzekwuje (domyślnie codex). |
 | `pin_reason` | tekst · brak · s | Jedna linia (do 200 znaków), dlaczego `model_pin: true` zostawia model poza macierzą (0.27.9); podgląd ją pokazuje. Wymaga `model_pin: true`; zakazany model i tak jest zastępowany. |
 | `effort_pin` | boolean · `false` · s | Z `effort_pin_reason`: zachowaj effort Codexa powyżej high (`xhigh`, `max`); bez niego `xhigh`/`max`/`ultra` działają jako `high`, a podgląd pokazuje `rewritten: codex effort xhigh → high (no effort_pin)`. `ultra` nie da się przypiąć. |

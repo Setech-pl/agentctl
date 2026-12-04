@@ -11,6 +11,7 @@ Task IDs are case-insensitive and a unique prefix is enough for `attach`, `peek`
 |---|---|
 | [`version`](#agentctl-version) | Print the installed version (alias of --version). |
 | [`guide`](#agentctl-guide) | Read the dispatcher guide and optional project overlay. |
+| [`equivalents`](#agentctl-equivalents) | What each task class runs per active provider: the dispatch cells (MODEL-MATRIX v1.9, model_matrix), aliases and explicit-only classes. |
 | [`capacity`](#agentctl-capacity) | Current plan windows, pace, slots, queue, equivalents and seven-day model statistics; no provider selection. |
 | [`hosts`](#agentctl-hosts) | Remote hosts over SSH (config section "hosts"): reachability, latency, GPU, disk in work_dir, tmux, provider CLIs (+ version, best-effort logged-in) and repo clones. Probes in parallel with a per-host timeout and caches the result for the board; a spec with "host: \<name>" starts its worktree, setup and agent there. |
 | [`hosts add`](#agentctl-hosts-add) | Register a remote worker in config.yaml |
@@ -142,6 +143,25 @@ Examples:
 ```sh
 agentctl guide --project /path/to/repo --lang en --clip
 agentctl guide --lang pl
+```
+
+## agentctl equivalents
+
+What each task class runs per active provider: the dispatch cells (MODEL-MATRIX v1.9, model_matrix), aliases and explicit-only classes.
+
+```
+agentctl equivalents [options]
+```
+
+| Option | Meaning | Notes |
+|---|---|---|
+| `--json` | machine-readable: {dispatch, translation} |  |
+
+Examples:
+
+```sh
+agentctl equivalents
+agentctl equivalents --json
 ```
 
 ## agentctl capacity

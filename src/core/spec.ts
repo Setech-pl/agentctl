@@ -8,7 +8,7 @@ import { provider, isActive, activeProviders } from './providers/registry.ts';
 import { agyMatrixOverrides, agyNeonOverrides } from './providers/agy.ts';
 import { PROVIDER_IDS } from './providers/types.ts';
 import { pollWarning } from './poll-hint.ts';
-import { classNames, matrixClass, explicitOnlyModel, dispatchMatrix, enforceOrder, inferClass, ENFORCE_MATRIX_DEFAULT, bannedModelsOf, replaceBanned, capEffort } from './matrix.ts';
+import { classNames, matrixClass, explicitOnlyModel, dispatchMatrix, enforceOrder, inferClass, ENFORCE_MATRIX_DEFAULT, bannedModelsOf, replaceBanned, capEffort, CLASS_ALIASES, resolveClassName, classesWithCell } from './matrix.ts';
 import { normalizeDependencyVerdict, VERDICTS } from './outputs.ts';
 import { resolveSpecWall } from './wall-config.ts';
 import type { OutputVerdict } from './outputs.ts';
@@ -137,7 +137,7 @@ export interface ResolvedSpec {
   /** `modelClass` came from the task name (shown in the preview). */
   classInferred?: boolean;
   /** The order was outside the matrix of an enforcing provider, or named a banned model, and was rewritten: "model/effort" before and after; `banned`: the glob that banned it. */
-  matrixRewrite?: { from: string; to: string; banned?: string };
+  matrixRewrite?: { from: string; to: string; banned?: string; classHint?: string };
   /** `model_pin: true` kept an order that is outside the matrix. */
   matrixPinned?: boolean;
   /** MODELPIN0279: `pin_reason:` of a `model_pin: true` spec (a banned model is replaced all the same). */
@@ -324,8 +324,9 @@ export function resolveSpec(raw: RawSpec, ctx: ResolveContext): ResolvedSpec {
   const specEffort = ultra ? 'max' as const : parseEnumValue(h.effort, EFFORTS, 'effort', p);
   let specClass: string | undefined;
   if (h.class !== undefined && h.class !== null) {
-    if (typeof h.class === 'string' && (h.class === 'perf' || matrixClass(h.class))) specClass = h.class;
-    else p.add(`unknown class ${JSON.stringify(h.class)}: class must be one of: ${[...classNames(), 'perf'].join(', ')}`);
+    // MATRIXUX02710: architecture, migration and audit are aliases of escalate.
+    if (typeof h.class === 'string' && (h.class === 'perf' || matrixClass(resolveClassName(h.class)))) specClass = h.class === 'perf' ? h.class : resolveClassName(h.class);
+    else p.add(`unknown class ${JSON.stringify(h.class)}: class must be one of: ${[...classNames(), 'perf'].join(', ')} (aliases: ${Object.entries(CLASS_ALIASES).map(([a, c]) => `${a} → ${c}`).join(', ')})`);
   }
   let specModel: string | undefined;
   if (h.model !== undefined && h.model !== null) {
@@ -516,7 +517,9 @@ export function resolveSpec(raw: RawSpec, ctx: ResolveContext): ResolvedSpec {
   if (effortMapping.warning) classWarnings.push(effortMapping.warning);
   // Restricted models (k3.1-pro*, gpt-6-astra): an explicit `model:` or an explicit-only class, never a default.
   if (agent && (specModel === undefined || decision?.rewrittenFrom || banned) && explicitOnlyModel(agent, model)) {
-    const fromExplicitClass = matrixEntry?.explicit === true && classCell?.model === model;
+    // MATRIXUX02710: an explicit-only class inferred from the task name (ARCH, AUDIT, MIGRATION…) is as deliberate as `class: escalate`.
+    const inferredExplicit = decision !== undefined && !banned && decision.model === model && matrixClass(decision.class, dispatch)?.explicit === true;
+    const fromExplicitClass = (matrixEntry?.explicit === true && classCell?.model === model) || inferredExplicit;
     if (!fromExplicitClass) p.add(`${agent} ${model} runs only with an explicit model: in the spec, or from an explicit-only class (${classNames().filter((n) => matrixClass(n)?.explicit).join(', ')}); it came from ${matrixEntry ? `class ${matrixEntry.name}` : 'the configured defaults'}`);
   }
 
@@ -680,7 +683,11 @@ export function resolveSpec(raw: RawSpec, ctx: ResolveContext): ResolvedSpec {
   // The inferred class decides something (and is shown) only where the provider enforces the matrix; it is recorded either way.
   if (modelClass && !specClass && enforced) spec.classInferred = true;
   if (banned) spec.matrixRewrite = { from: `${orderedModel}/${orderedEffort}`, to: `${banned.model}/${banned.effort}`, banned: banned.glob };
-  else if (decision?.rewrittenFrom) spec.matrixRewrite = { from: decision.rewrittenFrom, to: `${decision.model}/${decision.effort}` };
+  else if (decision?.rewrittenFrom) {
+    // MATRIXUX02710: an ordered model that is the cell of another class (gpt-6.2-astra: escalate) names that class in the preview.
+    const hint = agent ? classesWithCell(agent, orderedModel, orderedEffort, decision.class, dispatch) : [];
+    spec.matrixRewrite = { from: decision.rewrittenFrom, to: `${decision.model}/${decision.effort}`, ...(hint.length ? { classHint: hint.join(', ') } : {}) };
+  }
   if (decision?.pinned && !banned) spec.matrixPinned = true;
   if (h.model_pin === true && modelPinReason && !banned) spec.pinReason = modelPinReason;
   if (capped?.from) spec.effortCap = { from: capped.from, to: effort };
