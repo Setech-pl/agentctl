@@ -104,11 +104,13 @@ All notable changes to this project are documented here. The format follows [Kee
 - SNAP0247 was prepared for 0.23.3. / Poprawka SNAP0247 została przygotowana do wydania 0.23.3.
 - DISK0248 was prepared for 0.24.0. / Zmiany DISK0248 zostały przygotowane do wydania 0.24.0.
 
+## [0.27.11]
+
+[Release notes](docs/release-notes/0.27.11.en.md) · [Informacje o wydaniu](docs/release-notes/0.27.11.pl.md).
+
 ## [0.27.10] - 2026-12-04
 
 New optional provider agy (Google Antigravity CLI) with Gemini 4 Hydrogen, and model matrix UX / Nowy opcjonalny dostawca agy (Google Antigravity CLI) z Gemini 4 Hydrogen oraz czytelniejsza macierz modeli.
-
-- WATCHSTALL0286: Slow disk and GC work no longer holds snapshot publication. The automatic GC cooldown applies before planning. After two stall restarts in 30 minutes, safe mode keeps status, queue and delivery running. / Wolne pomiary i GC nie wstrzymują publikowania migawek. Odstęp dla automatycznego GC obowiązuje przed planowaniem. Po dwóch restartach po zawieszeniu w ciągu 30 minut tryb awaryjny utrzymuje status, kolejkę i dostarczanie.
 
 - AGY0284: new optional provider `agy` (Google Antigravity CLI, tested 1.5.24). Task windows start `agy --mode=accept-edits --model gemini-4-hydrogen-<effort> --add-dir <report folder>` (the effort is part of the model ID; `--dangerously-skip-permissions`, `--mode=auto`, `-p`, `--settings` and `agy update` are refused) with `AGY_CLI_DISABLE_AUTO_UPDATE=1`; screens (ready, working, trust, shell approval, queued busy prompt, interrupt) come from real captures in `tests/fixtures/agy/`. Matrix column `agy` (enforced like codex): report/simple/smoke/gate `gemini-4-hydrogen/medium`, the other classes high, xhigh only with `effort_pin`; Gemini 4 Neon cells (feature/review medium, hard/escalate high) are off until `providers_config.agy.models.neon: true` and doctor sees Neon in `agy models`. A model the CLI does not list is a preview error, never a fallback. `limits.agy` defaults to 2, local host only; `usage.queue_hold.agy`, `usage.agy_dir`, `providers_config.agy` (peak, peak_policy, ready_timeout_s, enforce_matrix, banned_models, prompt_preamble, models). Doctor checks install, version, sign-in and the listed models; the plan comes from `agy usage --json` (weekly window); tokens from agy `transcript.jsonl`; resume uses `--conversation=<id>` bound from agy's own process log; follow-ups are confirmed by agy's transcript; agy's scrolled long-paste composer (`> ↑ N more lines`) is recognised. / Nowy opcjonalny dostawca `agy` (Google Antigravity CLI, testowane 1.5.24): okna `agy --mode=accept-edits --model gemini-4-hydrogen-<effort>` z blokadą samoaktualizacji, ekrany z prawdziwych przechwyceń, kolumna macierzy `agy` (egzekwowana jak codex, xhigh tylko z `effort_pin`), komórki Gemini 4 Neon wyłączone do `providers_config.agy.models.neon: true` i potwierdzenia przez doctor, model spoza `agy models` to błąd podglądu bez fallbacku; `limits.agy` domyślnie 2, tylko host lokalny; plan z `agy usage --json`, tokeny z `transcript.jsonl`, wznowienie przez `--conversation=<id>`.
 
