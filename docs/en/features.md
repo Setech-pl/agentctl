@@ -52,6 +52,8 @@ CONSULT orchestrates 2–26 panel members from at least two active providers, 1�
 
 For a proposal review, enclose the YAML header in `---` lines and put the proposal in Markdown after the closing line. Every round and synthesis receives the frozen text first, under “Brief from the owner.” The preview shows its UTF-8 byte count and first line, and warns when both the body and `context:` are empty. The brief and references share a 128 KiB snapshot limit.
 
+Set `agent`, `model` and `effort` for each `panel` member and for `synthesis`. CONSULT generates `model_pin: true` and `pin_reason: consult panel` to preserve the owner's choices during matrix enforcement. It refuses banned models and applies the provider's effort rules. The preview lists every panelist and the synthesis with the effective model and effort, and warns when an order would change.
+
 ## Economics, maintenance and regression
 
 `limits` controls concurrent windows; `capacity` combines observed plan windows, slots, queue, disk/load and labeled estimates. `usage` reads tokens and plan observations, including separate GLM bookkeeping. MCP `set_limits` requests a `queue_hold` change, and the owner can apply it from the board or CLI. [Economics](token-economics.md) explains unknowns and benchmark cost.

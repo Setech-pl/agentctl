@@ -52,6 +52,8 @@ CONSULT prowadzi 2–26 panelistów z co najmniej dwóch aktywnych dostawców, 1
 
 Aby skonsultować koncepcję, zamknij nagłówek YAML między wierszami `---` i wpisz koncepcję w Markdown pod drugim wierszem. Każda runda i synteza dostają zamrożony opis na początku kontekstu, pod nagłówkiem „Brief from the owner”. Podgląd pokazuje rozmiar opisu w bajtach UTF-8 i jego pierwszy wiersz oraz ostrzega, gdy nie ma ani opisu, ani wpisów w `context:`. Opis i referencje mają wspólny limit 128 KiB.
 
+Podaj `agent`, `model` i `effort` dla każdej osoby w `panel` oraz dla `synthesis`. CONSULT ustawia w zadaniach `model_pin: true` i `pin_reason: consult panel`, aby macierz zachowała wybór właściciela. Odrzuca zablokowane modele i stosuje reguły wysiłku dostawcy. Podgląd pokazuje faktyczny model i poziom wysiłku każdego panelisty oraz syntezy i ostrzega o zmianach względem zlecenia.
+
 ## Ekonomia, utrzymanie i regresje
 
 `limits` kontroluje liczbę równoległych okien; `capacity` łączy odczytane okna planu, sloty, kolejkę, dysk/load i oznaczone estymacje. `usage` czyta tokeny i plan, w tym osobne dane GLM. MCP `set_limits` składa wniosek o zmianę `queue_hold`, a właściciel może ją zastosować z tablicy lub CLI. [Ekonomia](token-economics.md) wyjaśnia braki danych i koszt benchmarku.
