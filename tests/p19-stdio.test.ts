@@ -7,6 +7,8 @@ import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
 import YAML from 'yaml';
 import { Harness, commandV, defaultCacheRoot } from '../scripts/live-harness.ts';
+import { loadGlobalConfig } from '../src/core/config.ts';
+import { watchAlive } from '../src/core/queue.ts';
 import { shellQuote } from '../src/core/util.ts';
 import { REPO_ROOT } from './helpers.ts';
 
@@ -51,9 +53,7 @@ describe('P19 over stdio: the MCP server is never held by a setup', () => {
         return dir;
       });
       const spec = `---\n${YAML.stringify({ task: 'SLOW-1', agent: 'claude', model: 'sonnet', effort: 'high', repos: repos.map((p) => ({ path: p, worktree: `${p}-SLOW-1`, branch: 'slow-1' })) })}---\nDo the thing.\n`;
-      const watcher = h.spawnAgentctl(['watch', '--tmux'], path.join(h.root, 'watch.log'));
-      void watcher;
-      await sleep(2500);
+      h.spawnAgentctl(['watch', '--tmux'], path.join(h.root, 'watch.log'));
       const connect = async (name: string): Promise<{ client: Client; transport: StdioClientTransport }> => {
         const transport = new StdioClientTransport({ command: process.execPath, args: ['--experimental-strip-types', '--no-warnings', path.join(REPO_ROOT, 'bin', 'agentctl.ts'), 'mcp'], env: h.env as Record<string, string>, stderr: 'pipe' });
         const client = new Client({ name, version: '1' });
@@ -68,6 +68,11 @@ describe('P19 over stdio: the MCP server is never held by a setup', () => {
       };
       const a = await connect('chat-a');
       const b = await connect('chat-b');
+      // The tmux launcher can return while the supervisor is still starting its worker.
+      const config = loadGlobalConfig(h.agentctlHome);
+      const workerDeadline = performance.now() + 60_000;
+      while (!watchAlive(config, Date.now()) && performance.now() < workerDeadline) await sleep(100);
+      assert.ok(watchAlive(config, Date.now()), `watch never published a live queue-worker heartbeat; see ${h.root}/watch.log`);
       const preview = await call(a.client, 'new', { spec });
       assert.ok(!preview.error, preview.text);
       const t0 = Date.now();

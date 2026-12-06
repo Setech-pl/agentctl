@@ -8,6 +8,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - CONSULTPIN0287: CONSULT pins explicit panel and synthesis models, rejects banned models, and previews effective models, efforts and effort changes. / CONSULT przypina jawnie wybrane modele panelu i syntezy, odrzuca zablokowane modele i pokazuje faktyczne modele, poziomy wysiłku oraz ich zmiany.
 
+- P19START0287: The P19 stdio fixture waits for the watcher's live queue heartbeat before timing the MCP confirm. / Test P19 przez stdio czeka na sygnał gotowości kolejki watch przed pomiarem potwierdzenia MCP.
+
 - WATCHSTALL0286: Watch publishes degraded snapshots while maintenance is slow. Disk and GC scans run in bounded subprocesses, automatic GC observes `disk.auto_gc.report_every` before planning, and two stall restarts within 30 minutes activate safe mode. / Watch publikuje migawki z oznaczeniem braków mimo wolnych prac w tle. Pomiary dysku i GC działają w procesach z limitem czasu, automatyczne GC sprawdza `disk.auto_gc.report_every` przed planowaniem, a dwa restarty po zawieszeniu w ciągu 30 minut włączają tryb awaryjny.
 
 - Live release checks follow the 0.27.4 config-rejection wording and replay deferred report acknowledgements through watch before asserting them. / Testy live wydania sprawdzają nowy komunikat o odrzuconej konfiguracji i przed asercją odtwarzają przez watch odroczone potwierdzenia raportów.
