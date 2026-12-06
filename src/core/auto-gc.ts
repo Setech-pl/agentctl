@@ -23,6 +23,8 @@ import { recordJournal } from './journal.ts';
 import { postMessage, OWNER_IDENTITY } from './wall.ts';
 import { WALL_TOOL_CHANNEL } from './wall-config.ts';
 import { errorMessage } from './util.ts';
+import { watchMaintenance } from './watch-maintenance.ts';
+import { RealRunner } from './runner.ts';
 
 const GiB = 1024 ** 3;
 const lastHeldKick = new Map<string, number>();
@@ -31,7 +33,7 @@ const kinds: Record<AutoGcCategory, GcKind> = {
   closed_clean_worktrees: 'worktree', stale_node_modules: 'node-modules', own_trash: 'trash', closed_task_cache: 'cache',
 };
 
-export interface AutoGcVolume { device: string; path: string }
+export interface AutoGcVolume { device: string; path: string; availableBytes?: number; sampledAt?: number }
 interface AutoGcSummary {
   /** WALLNOISE0279: what the plan says, without the exact bytes and times: the WALL note is posted again only when this changes. */
   material?: string;
@@ -132,7 +134,7 @@ async function categoryCandidates(ctx: Context, run: AutoGcRun, kind: GcKind, ol
 }
 
 let running: Promise<void> | undefined;
-interface AutoGcHost { signal?: AbortSignal; log?: (line: string) => Promise<void>; inventory?: () => Promise<RecordScan> }
+interface AutoGcHost { signal?: AbortSignal; log?: (line: string) => Promise<void>; inventory?: () => Promise<RecordScan>; disabled?: boolean }
 let host: AutoGcHost | undefined;
 
 /**
@@ -140,11 +142,15 @@ let host: AutoGcHost | undefined;
  * hold leaves a kick file for the watcher instead of deleting in a process that may exit or be interrupted mid-tree.
  */
 export function hostAutoGc(opts: AutoGcHost): () => void {
-  host = opts;
+  const stop = new AbortController();
+  const signal = opts.signal ? AbortSignal.any([opts.signal, stop.signal]) : stop.signal;
+  const active = { ...opts, signal };
+  host = active;
   return () => {
-    if (host !== opts) return;
+    stop.abort();
+    if (host !== active) return;
     host = undefined;
-    for (const [key, plan] of previews) if (plan.owner === opts) { plan.discard(); previews.delete(key); }
+    for (const [key, plan] of previews) if (plan.owner === active) { plan.discard(); previews.delete(key); }
   };
 }
 
@@ -220,7 +226,7 @@ const previewKey = (ctx: Context, volumes: AutoGcVolume[]) => JSON.stringify([
 ]);
 
 /** One invocation at a time. A deadline slice releases the lock, and the next preview resumes without rescanning. */
-export async function runAutoGc(ctx: Context, volumes: AutoGcVolume[], held = false, signal?: AbortSignal): Promise<void> {
+export async function runAutoGc(ctx: Context, volumes: AutoGcVolume[], held = false, signal?: AbortSignal, slice = true): Promise<void> {
   const policy = ctx.config.disk.autoGc;
   if (ctx.runner.dryRun || !volumes.length) return;
   const key = ctx.config.stateDir;
@@ -250,7 +256,7 @@ export async function runAutoGc(ctx: Context, volumes: AutoGcVolume[], held = fa
         preview = undefined;
       }
     }
-    if (!policy.dryRun) return await executeAutoGc(ctx, volumes, held, new AutoGcRun(ctx, policy, signal, undefined, host?.inventory));
+    if (!policy.dryRun || !slice) return await executeAutoGc(ctx, volumes, held, new AutoGcRun(ctx, policy, signal, undefined, host?.inventory));
     preview ??= new AutoGcPreview(ctx, volumes, held, signal);
     try {
       if (await preview.advance(signal)) previews.delete(key);
@@ -276,7 +282,9 @@ async function executeAutoGc(ctx: Context, volumes: AutoGcVolume[], held: boolea
   const next = { ...previous };
   for (const volume of volumes) {
     if (deviceAt(volume.path) !== volume.device) continue;
-    const free = await GcSpace.available(volume.path);
+    const age = run.startedAt - (volume.sampledAt ?? -Infinity);
+    const free = policy.dryRun && Number.isFinite(volume.availableBytes) && age >= 0 && age < 60_000
+      ? volume.availableBytes : await GcSpace.available(volume.path);
     if (free !== undefined && free < threshold && free < target) active.set(volume.device, free);
     else if (free !== undefined) delete next[volume.device];
   }
@@ -416,13 +424,14 @@ async function executeAutoGc(ctx: Context, volumes: AutoGcVolume[], held: boolea
 }
 
 export function kickAutoGc(ctx: Context, volumes: AutoGcVolume[], opts: { held?: boolean; signal?: AbortSignal; log?: (line: string) => Promise<void>; watcher?: boolean } = {}): void {
-  if (!ctx.config.disk.autoGc.enabled || ctx.runner.dryRun || !volumes.length) return;
+  if (!ctx.config.disk.autoGc.enabled || ctx.runner.dryRun || !volumes.length || host?.disabled) return;
   if (!opts.watcher && !opts.signal && !host) {
     // L1: not the watcher. Leave the request; the watcher runs it with its own stop signal on its next disk tick.
     try { atomicWriteFile(kickFile(ctx), JSON.stringify({ at: new Date(ctx.runner.now()).toISOString(), held: Boolean(opts.held), volumes })); } catch { /* the periodic disk tick still runs auto_gc */ }
     return;
   }
-  const signal = host?.signal ?? opts.signal, log = opts.log ?? host?.log;
+  const owner = host;
+  const signal = owner?.signal ?? opts.signal, log = opts.log ?? owner?.log;
   if (opts.held) {
     const now = ctx.runner.now();
     volumes = volumes.filter(volume => {
@@ -434,9 +443,30 @@ export function kickAutoGc(ctx: Context, volumes: AutoGcVolume[], opts: { held?:
     if (!volumes.length) return;
   }
   if (running) return;
-  const work = nextTurn().then(() => commandStage.exit(() => withoutFileLockOwnership(() => withoutResponseBudget(() =>
-    runAutoGc(ctx, volumes, opts.held, signal)))))
+  const work = nextTurn().then(() => commandStage.exit(() => withoutFileLockOwnership(() => withoutResponseBudget(async () => {
+    if (!owner || signal?.aborted || !ctx.config.disk.autoGc.enabled) return;
+    const config = ctx.config, policy = config.disk.autoGc;
+    if (!await claimAutoGcPlan(ctx)) return;
+    if (signal?.aborted || ctx.config !== config) return;
+    if (ctx.runner instanceof RealRunner) {
+      await watchMaintenance(ctx, {kind: 'auto-gc', volumes, held: opts.held === true}, policy.maxRunS * 1000 + 5000, signal);
+    } else await runAutoGc(ctx, volumes, opts.held, signal, false);
+  }))))
     .catch(error => log?.(`auto_gc: ${errorMessage(error)}`) ?? ctx.info(`auto_gc: ${errorMessage(error)}`)).catch(() => undefined)
     .finally(() => { if (running === work) running = undefined; });
   running = work;
+}
+
+/** Reserve the cooldown before scanning so failures and watch restarts cannot retry the same plan every tick. */
+async function claimAutoGcPlan(ctx: Context): Promise<boolean> {
+  const file = path.join(ctx.config.stateDir, 'auto-gc-plan-start.json');
+  const release = tryFileLock(`${file}.lock`);
+  if (!release) return false;
+  try {
+    const now = ctx.runner.now();
+    const previous = await fs.promises.readFile(file, 'utf8').then(JSON.parse, () => undefined);
+    if (typeof previous?.at === 'number' && now >= previous.at && now - previous.at < parseAge(ctx.config.disk.autoGc.reportEvery)) return false;
+    await ctx.runner.writeFile(file, JSON.stringify({at: now}));
+    return true;
+  } finally { release(); }
 }

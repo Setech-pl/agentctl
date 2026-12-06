@@ -6,11 +6,12 @@ import { fileVersion } from './file-version.ts';
 export const WATCH_STALE_MS = 120_000;
 export const watchSnapshotPath = (config: GlobalConfig): string => path.join(config.stateDir, 'mcp-state-snapshot.json');
 export const watchHeartbeatPath = (config: GlobalConfig): string => path.join(config.stateDir, 'watch-heartbeat.json');
+export const WATCH_SAFE_MODE_TEXT = 'Watch działa w trybie awaryjnym po dwóch restartach w ciągu 30 min: status, kolejka i dostarczanie. Automatyczne GC i propozycje GC po integracji są wstrzymane do restartu watch.';
 
 /** WATCHSTALL0278: the stages of the current stall incident; the owner hears of an incident once, not at every restart. */
 export const watchStallIncidentPath = (config: GlobalConfig): string => path.join(config.stateDir, 'watch-stall-incident.json');
 export const watchProgressPath = (config: GlobalConfig): string => path.join(config.stateDir, 'watch-progress.json');
-export interface WatchProgress { version: string; pid: number; tick: number; startedAt: number; at: number; /** WATCHCWD0279: the watch's working directory at the tick. */ cwd?: string }
+export interface WatchProgress { version: string; pid: number; tick: number; startedAt: number; at: number; safeMode?: boolean; /** WATCHCWD0279: the watch's working directory at the tick. */ cwd?: string }
 
 export function readWatchProgress(config: GlobalConfig): WatchProgress | undefined {
   try {
@@ -34,18 +35,22 @@ export function watchSnapshotWarning(at: number, now: number): string | undefine
   if (now - at > WATCH_STALE_MS) return `watch nie odpowiada od ${Math.floor((now - at) / 60_000)} min – agentctl watch --tmux --restart`;
 }
 
-const cached = new Map<string, { version: string; at: number | undefined }>();
+const cached = new Map<string, { version: string; at: number | undefined; publishedAt: number | undefined }>();
 
-/** Read the timestamp of the last atomic publication, including snapshots from older versions. */
-export function watchSnapshotTime(config: GlobalConfig): number | undefined {
+function watchSnapshotTimes(config: GlobalConfig): {at: number | undefined; publishedAt: number | undefined} | undefined {
   const file = watchSnapshotPath(config);
   try {
     const version = fileVersion(fs.statSync(file, { bigint: true }));
     const known = cached.get(file);
-    if (known && known.version === version) return known.at;
+    if (known && known.version === version) return known;
     const snap = JSON.parse(fs.readFileSync(file, 'utf8'));
     const at = snap.version === 1 && Number.isFinite(snap.at) ? snap.at as number : undefined;
-    if (version) cached.set(file, { version, at });
-    return at;
+    const publishedAt = at !== undefined && Number.isFinite(snap.degraded_at) ? Math.max(at, snap.degraded_at) : at;
+    if (version) cached.set(file, { version, at, publishedAt });
+    return { at, publishedAt };
   } catch { return undefined; }
 }
+
+/** Time of the status data and time of the last publication serve different diagnostics. */
+export const watchSnapshotTime = (config: GlobalConfig): number | undefined => watchSnapshotTimes(config)?.at;
+export const watchPublicationTime = (config: GlobalConfig): number | undefined => watchSnapshotTimes(config)?.publishedAt;

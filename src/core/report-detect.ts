@@ -199,6 +199,13 @@ const canonicalFresh = (record: TaskRecord): boolean => {
 export async function syncReport(ctx: Context, record: TaskRecord, opts: SyncOptions = {}): Promise<SyncResult> {
   return ctx.runner.dryRun || opts.dryRun ? syncReportLocked(ctx, record, opts) : withFileLock(taskLock(taskFile(ctx.config, record.window)), () => syncReportLocked(ctx, record, opts));
 }
+
+export async function syncWatchReport(ctx: Context, record: TaskRecord, knownCandidate?: string): Promise<boolean> {
+  if (record.host || (!record.reportCandidate && !knownCandidate && !hasConfiguredCandidate(record))) return false;
+  const copy = {...record};
+  const result = await syncReport(ctx, copy).catch(() => undefined);
+  return Boolean(result && (result.action === 'copied' || result.action === 'updated' || copy.reportCandidate !== record.reportCandidate));
+}
 async function syncReportLocked(ctx: Context, record: TaskRecord, opts: SyncOptions): Promise<SyncResult> {
   const { runner } = ctx;
   const file = taskFile(ctx.config, record.window);

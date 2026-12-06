@@ -25,6 +25,10 @@ export interface ExecOptions {
   /** What a dry run pretends a read-only query returned. */
   dryResult?: Partial<ExecResult>;
   timeoutMs?: number;
+  /** Allow a maintenance process to stop at a safe checkpoint before escalation. */
+  killGraceMs?: number;
+  /** Reap descendants which inherited this maintenance process's group. */
+  cleanProcessGroup?: boolean;
   signal?: AbortSignal;
   /** Kept for callers that say so; every command except `interactive` runs without blocking the event loop (the MCP server answers other calls meanwhile). */
   async?: boolean;
@@ -77,6 +81,8 @@ export function gitEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 
 export class RealRunner implements Runner {
   readonly dryRun = false;
+  private readonly inheritProcessGroup: boolean;
+  constructor(inheritProcessGroup = false) { this.inheritProcessGroup = inheritProcessGroup; }
 
   async exec(cmd: string, args: string[], opts: ExecOptions = {}): Promise<ExecResult> {
     const timeoutMs = Math.min(opts.timeoutMs ?? (opts.rpc ? 3000 : 30_000), commandStageRemaining(), 2 ** 31 - 1);
@@ -97,14 +103,15 @@ export class RealRunner implements Runner {
       let size = 0;
       const stdout: Buffer[] = [];
       const stderr: Buffer[] = [];
-      const child = spawn(cmd, args, { cwd: opts.cwd, env, detached: process.platform !== 'win32', stdio: 'pipe' });
+      const ownGroup = process.platform !== 'win32' && !this.inheritProcessGroup;
+      const child = spawn(cmd, args, { cwd: opts.cwd, env, detached: ownGroup, stdio: 'pipe' });
       const track = (active: boolean) => {
         if (child.pid && process.env.AGENTCTL_WATCH_WORKER === '1' && process.connected) process.send?.({ watchCommand: child.pid, active }, () => {});
       };
       track(true);
       const signalGroup = (signal: NodeJS.Signals): void => {
         if (!child.pid) return;
-        try { process.kill(process.platform === 'win32' ? child.pid : -child.pid, signal); } catch { /* already exited */ }
+        try { process.kill(ownGroup ? -child.pid : child.pid, signal); } catch { /* already exited */ }
       };
       let escalation: NodeJS.Timeout | undefined;
       let settled = false;
@@ -122,7 +129,8 @@ export class RealRunner implements Runner {
       const stop = (reason: string): void => {
         if (stopReason || settled) return;
         stopReason = reason;
-        signalGroup('SIGTERM');
+        if (opts.killGraceMs) child.kill('SIGTERM');
+        else signalGroup('SIGTERM');
         escalation = setTimeout(() => {
           signalGroup('SIGKILL');
           // A descendant can retain the pipes or a process can be stuck in kernel I/O.
@@ -131,7 +139,7 @@ export class RealRunner implements Runner {
           child.stdin.destroy();
           child.unref();
           finish(1);
-        }, 1000);
+        }, opts.killGraceMs ?? 1000);
       };
       const abort = () => stop('interrupted');
       const timeout = setTimeout(() => stop(`ETIMEDOUT after ${timeoutMs}ms`), timeoutMs);
@@ -147,7 +155,7 @@ export class RealRunner implements Runner {
       child.stderr.on('data', (chunk: Buffer) => collect(stderr, chunk));
       child.on('error', (error: NodeJS.ErrnoException) => { failure = error; });
       child.on('close', (code) => {
-        if (stopReason) signalGroup('SIGKILL');
+        if (stopReason || opts.cleanProcessGroup) signalGroup('SIGKILL');
         finish(code ?? 1);
       });
       child.stdin.on('error', () => { /* a child that exits before reading stdin may close the pipe */ });

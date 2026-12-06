@@ -92,12 +92,12 @@ export class WatchSteps {
     }
   }
 
-  async run<T>(ctx: Context, log: string, name: string, step: (signal: AbortSignal) => Promise<T>, timer = clock): Promise<T | undefined> {
-    const execute = () => this.execute(ctx, log, name, step, timer);
+  async run<T>(ctx: Context, log: string, name: string, step: (signal: AbortSignal) => Promise<T>, timer = clock, budget = WATCH_STEP_TIMEOUT_MS): Promise<T | undefined> {
+    const execute = () => this.execute(ctx, log, name, step, timer, budget);
     return this.observe ? this.observe(name, execute) : execute();
   }
 
-  private async execute<T>(ctx: Context, log: string, name: string, step: (signal: AbortSignal) => Promise<T>, timer: BudgetClock): Promise<T | undefined> {
+  private async execute<T>(ctx: Context, log: string, name: string, step: (signal: AbortSignal) => Promise<T>, timer: BudgetClock, budget: number): Promise<T | undefined> {
     const at = ctx.runner.now();
     const heartbeat = (state: string, since: number, reason?: string): void => {
       if (state === 'skipped') {
@@ -126,13 +126,13 @@ export class WatchSteps {
     this.running.set(name, at);
     heartbeat('running', at);
     const abort = new AbortController();
-    const deadline = timer.now() + WATCH_STEP_TIMEOUT_MS;
+    const deadline = timer.now() + budget;
     let cancel = () => {};
     const expired = new Promise<undefined>(resolve => {
       cancel = timer.schedule(() => {
         abort.abort();
         resolve(undefined);
-      }, WATCH_STEP_TIMEOUT_MS);
+      }, budget);
     });
     try {
       const work = Promise.resolve().then(() => step(abort.signal)).finally(() => {
@@ -143,7 +143,7 @@ export class WatchSteps {
       });
       const result = await Promise.race([work, expired]);
       if (abort.signal.aborted || timer.now() >= deadline) {
-        heartbeat('skipped', at, `timed out after ${WATCH_STEP_TIMEOUT_MS} ms`);
+        heartbeat('skipped', at, `timed out after ${budget} ms`);
         return undefined;
       }
       heartbeat('done', at);

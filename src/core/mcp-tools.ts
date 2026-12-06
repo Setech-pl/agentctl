@@ -11,7 +11,7 @@ import { chatOwner, effectiveChatCeilings, quotaWarnings } from './chat-quotas.t
 import { accountTasks, taskNames } from './task-accounting.ts';
 import { planRemoteGc } from './host-gc.ts';
 import { refreshDiskFreeSpace, taskDiskStartHold, worktreeCostEstimates } from './disk.ts';
-import { watchSnapshotPath, watchSnapshotTime, watchSnapshotWarning, watchStepWarning } from './watch-snapshot.ts';
+import { WATCH_SAFE_MODE_TEXT, watchSnapshotPath, watchSnapshotTime, watchSnapshotWarning, watchStepWarning } from './watch-snapshot.ts';
 import { peakLines, peakHold } from './peak.ts';
 import { pulledOpen, pulledSummary, pulledCohortTasks, checkPulledClose } from './pulled.ts';
 import { holdUntil, readProviderHoldState, providerHoldText, providerHoldLines } from './provider-hold.ts';
@@ -2708,6 +2708,11 @@ function durableStatus(ctx: Context, scopedChat?: string): string {
 }
 export async function publishMcpSnapshot(ctx: Context, rows?: StatusRow[], at?: number, signal?: AbortSignal, disk?: DiskReport): Promise<void> {
   if (ctx.runner.dryRun) return;
+  const snapshot = await buildMcpSnapshot(ctx, rows, at, disk);
+  if (!signal?.aborted) writeWatchSnapshot(ctx, snapshot);
+}
+
+export async function buildMcpSnapshot(ctx: Context, rows?: StatusRow[], at?: number, disk?: DiskReport, safeMode?: boolean): Promise<object> {
   const deps: McpDeps = { context: () => ctx, notify: async () => {} };
   const observed = rows ?? await collectStatus(ctx, {archived: true});
   const live = await liveWindows(ctx, observed);
@@ -2721,6 +2726,7 @@ export async function publishMcpSnapshot(ctx: Context, rows?: StatusRow[], at?: 
     {name: 'disk', status: capacity.disk.level === 'critical' ? 'fail' : capacity.disk.level === 'ok' ? 'ok' : 'warn', detail: diskLine(capacity.disk)},
     {name: 'config', status: ctx.config.reloadWarning ? 'warn' : 'ok', detail: `${ctx.config.path}${ctx.config.reloadWarning ? `; ${ctx.config.reloadWarning}` : ''}`},
     {name: 'MCP permissions', status: 'ok', detail: ctx.config.mcp.allow.join(', ') || 'writes off'},
+    ...(safeMode ? [{name: 'watch safe mode', status: 'warn', detail: WATCH_SAFE_MODE_TEXT}] : []),
     {name: 'task inventory', status: 'ok', detail: `${observed.length} records; per-task report/link checks skipped in snapshot mode`},
     ...(() => { const s = statusCollectStats(); return s ? [{name: 'status collection', status: 'ok', detail: `pollMs ${s.pollMs}; ${s.windows} live windows: ${s.captures} screen captures, ${s.reused} settled by session files (Claude registry ${s.registry} live sessions)`}] : []; })(),
     {name: 'tools/providers', status: 'warn', detail: 'Version, registration and provider probes deferred; run CLI doctor for installation diagnostics. Watch never starts provider CLIs for this snapshot.'},
@@ -2730,29 +2736,35 @@ export async function publishMcpSnapshot(ctx: Context, rows?: StatusRow[], at?: 
     try { fs.accessSync(dir!, fs.constants.W_OK); doctor.push({name: name!, status: 'ok', detail: dir!}); }
     catch { doctor.push({name: name!, status: fs.existsSync(dir!) ? 'fail' : 'warn', detail: `${dir}: missing or not writable`}); }
   }
-  const snapshot = { version: 1, at: at ?? ctx.runner.now(), interval: ctx.config.watch.interval,
+  return { version: 1, at: at ?? ctx.runner.now(), interval: ctx.config.watch.interval,
     configHash: createHash('sha256').update(JSON.stringify(ctx.config)).digest('hex'),
     providerHolds: readProviderHoldState(ctx.config).holds,
     reservations: readReservations(ctx.config, ctx.runner.now()),
     rows: observed, live, queue: JSON.parse(queue.text.slice(queue.text.indexOf('\n\n') + 2)), capacity, limits, statusStats: statusCollectStats(),
     config: JSON.parse(config.text), doctor };
-  if (signal?.aborted) return;
-  writeWatchSnapshot(ctx, snapshot);
 }
 
-function writeWatchSnapshot(ctx: Context, snapshot: object): void {
+export function writeWatchSnapshot(ctx: Context, snapshot: object): void {
   fs.mkdirSync(ctx.config.stateDir, { recursive: true });
   atomicWriteFile(watchSnapshotPath(ctx.config), JSON.stringify(snapshot));
 }
 
-export function publishDegradedMcpSnapshot(ctx: Context, disk: DiskReport | undefined, step: string): void {
+export function publishDegradedMcpSnapshot(ctx: Context, disk: DiskReport | undefined, step: string, heartbeat?: {rows?: StatusRow[] | undefined; safeMode?: boolean | undefined}): void {
   let previous: Record<string, unknown> | undefined;
   try {
     previous = JSON.parse(fs.readFileSync(watchSnapshotPath(ctx.config), 'utf8'));
   } catch { /* no previous snapshot */ }
-  if (!previous || !Array.isArray(previous.rows) || typeof previous.at !== 'number') return;
-  const now = ctx.runner.now();
-  writeWatchSnapshot(ctx, { ...previous, version: 1, at: previous.at, degraded: step, degraded_at: now, ...(disk ? {disk} : {}) });
+  const degraded = degradedMcpSnapshot(previous, ctx.runner.now(), step, disk, heartbeat);
+  if (degraded) writeWatchSnapshot(ctx, degraded);
+}
+
+export function degradedMcpSnapshot(previous: Record<string, unknown> | undefined, now: number, step: string, disk: DiskReport | undefined,
+  heartbeat?: {rows?: StatusRow[] | undefined; safeMode?: boolean | undefined}): Record<string, unknown> | undefined {
+  if (!previous || !Array.isArray(previous.rows) || typeof previous.at !== 'number') {
+    if (!heartbeat) return;
+    previous = {at: now, rows: heartbeat.rows ?? []};
+  }
+  return { ...previous, version: 1, at: previous.at, degraded: step, degraded_at: now, safe_mode: heartbeat?.safeMode === true, ...(disk ? {disk} : {}) };
 }
 
 async function snapshotRead(deps: McpDeps, ctx: Context, name: string, args: Record<string, unknown>): Promise<ToolResult | undefined> {
@@ -2769,14 +2781,14 @@ async function snapshotRead(deps: McpDeps, ctx: Context, name: string, args: Rec
         if (limits && provider.expired) limits.plan = provider.staleDescription;
       }
     }
-    const warning = watchSnapshotWarning(snap.at, now);
+    const warning = watchSnapshotWarning(Number.isFinite(snap.degraded_at) ? Math.max(snap.at, snap.degraded_at) : snap.at, now);
     const explicit = args.capacity === true || args.detail === true;
     const disk = snap.disk ?? snap.capacity?.disk;
     const retainedRows = name === 'status' && !!snap.degraded && Array.isArray(snap.rows) && !!snap.capacity && Array.isArray(snap.queue);
     if (!retainedRows && (warning || snap.degraded) && ['status', 'capacity', 'doctor'].includes(name)) {
       const stepWarning = watchStepWarning(ctx.config) ?? (snap.degraded && `Watch: pominięty etap – ${snap.degraded}.`);
       const note = [`${ageLine(snap.at, now)}; Watch snapshot age: ${(age / 1000).toFixed(1)} s.`, warning, stepWarning].filter(Boolean).join(' ');
-      if (name === 'doctor') return ok(JSON.stringify([...snap.doctor ?? [], {name: 'watch snapshot', status: 'warn', detail: note, snapshot_age_s: age / 1000}], null, 2));
+      if (name === 'doctor') return ok(JSON.stringify([...snap.doctor ?? [], ...(snap.safe_mode ? [{name: 'watch safe mode', status: 'warn', detail: WATCH_SAFE_MODE_TEXT}] : []), {name: 'watch snapshot', status: 'warn', detail: note, snapshot_age_s: age / 1000}], null, 2));
       const freshDisk = disk ? await refreshDiskFreeSpace(ctx, disk) : await collectDisk(ctx);
       const capacity = snap.capacity && capacitySnapshot(snap.capacity);
       const fallback = name === 'status' ? `Krótki fallback z kolejki i dziennika.\n${durableStatus(ctx)}` : '';

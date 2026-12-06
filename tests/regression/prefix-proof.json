@@ -3046,6 +3046,19 @@
       "WATCHSTALL0278: a stall that outlives the supervisor restart tells the owner once; a new incident after recovery tells again"
     ]
   },
+  "WATCHSTALL0286": {
+    "rev": "v0.27.9",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "WATCHSTALL0286: publish on budget with 2500 tasks and blocked Git and du",
+      "WATCHSTALL0286: the third worker starts in safe mode after two slow stall restarts",
+      "WATCHSTALL0286: low-disk kicks reuse the persisted plan cooldown across watcher starts",
+      "WATCHSTALL0286: publish on budget with 2500 tasks and blocked Git and du",
+      "WATCHSTALL0286: the third worker starts in safe mode after two slow stall restarts"
+    ]
+  },
   "WORKTREE0278-ERROR": {
     "rev": "v0.27.7",
     "outcome": "IMPORT-ERROR",
