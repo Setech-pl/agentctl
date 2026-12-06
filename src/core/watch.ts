@@ -59,7 +59,7 @@ import { secretRedactor } from './secret-redaction.ts';
 import { randomUUID } from 'node:crypto';
 import { readVerdict } from './verdict.ts';
 import { collectStatus } from './status.ts';
-import type { StatusRow } from './status.ts';
+import type { StatusCollectStats, StatusRow } from './status.ts';
 import type { TaskState } from './state.ts';
 import { decorateName } from './icons.ts';
 import { CollisionMemory, collisionTick } from './collisions.ts';
@@ -103,6 +103,7 @@ export class WatchMemory {
   constructor(observe?: WatchStepObserver) { this.steps = new WatchSteps(observe); }
   statusSweep?: { config: GlobalConfig; rows: StatusRow[] } | undefined;
   statusSample?: Promise<StatusRow[]> | undefined;
+  statusStats?: StatusCollectStats | undefined;
   diskSample?: Promise<DiskReport> | undefined;
   diskReading?: {config: GlobalConfig; report: DiskReport};
   snapshot?: Record<string, unknown>;
@@ -392,6 +393,7 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
   const collect = async () => {
     if (isolated) {
       return memory.statusSample ??= watchMaintenance(ctx, {kind: 'status'}, 90_000, options.signal)
+        .then(sample => { memory.statusStats = sample.stats; return sample.rows; })
         .finally(() => { memory.statusSample = undefined; });
     }
     if (memory.closedConfig !== ctx.config) {
@@ -644,7 +646,7 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
         const sample = memory.diskReading?.config === config ? memory.diskReading.report
           : {volumes: [], worktreeBytes: null, level: 'unknown' as const, measuredAt: new Date(ctx.runner.now()).toISOString()};
         const snapshot = isolated
-          ? await watchMaintenance(ctx, {kind: 'snapshot', rows, disk: sample, safeMode: options.safeMode === true}, WATCH_STEP_TIMEOUT_MS, publishSignal)
+          ? await watchMaintenance(ctx, {kind: 'snapshot', rows, disk: sample, safeMode: options.safeMode === true, statusStats: memory.statusStats}, WATCH_STEP_TIMEOUT_MS, publishSignal)
             .catch(error => { if (!publishSignal.aborted) throw error; })
           : await buildMcpSnapshot(ctx, rows, undefined, sample, options.safeMode);
         if (!snapshot || ctx.config !== config || publishSignal.aborted) return;

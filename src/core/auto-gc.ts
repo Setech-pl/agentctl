@@ -444,7 +444,7 @@ export function kickAutoGc(ctx: Context, volumes: AutoGcVolume[], opts: { held?:
   }
   if (running) return;
   const work = nextTurn().then(() => commandStage.exit(() => withoutFileLockOwnership(() => withoutResponseBudget(async () => {
-    if (!owner || signal?.aborted || !ctx.config.disk.autoGc.enabled) return;
+    if (signal?.aborted || !ctx.config.disk.autoGc.enabled) return;
     const config = ctx.config, policy = config.disk.autoGc;
     if (!await claimAutoGcPlan(ctx)) return;
     if (signal?.aborted || ctx.config !== config) return;

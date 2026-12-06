@@ -102,7 +102,7 @@ import { answerMenu } from './answer.ts';
 import { promptQueueView, withdrawPrompt } from './prompt-queue.ts';
 import { resolveSpec, splitSpecs } from './spec.ts';
 import type { RawSpec, ResolvedSpec } from './spec.ts';
-import { collectStatus as collectStatusFull, shownRows, statusCollectStats } from './status.ts';
+import { collectStatus as collectStatusFull, shownRows, statusCollectStats, type StatusCollectStats } from './status.ts';
 import type { StatusRow } from './status.ts';
 import { summarizeSpecs } from './summary.ts';
 import { archiveDir, listArchivedRecords, listTaskRecords, readTaskRecord, readTaskRecordById, readTaskPrompt, setHeaderField, taskFile } from './taskstore.ts';
@@ -2712,7 +2712,7 @@ export async function publishMcpSnapshot(ctx: Context, rows?: StatusRow[], at?: 
   if (!signal?.aborted) writeWatchSnapshot(ctx, snapshot);
 }
 
-export async function buildMcpSnapshot(ctx: Context, rows?: StatusRow[], at?: number, disk?: DiskReport, safeMode?: boolean): Promise<object> {
+export async function buildMcpSnapshot(ctx: Context, rows?: StatusRow[], at?: number, disk?: DiskReport, safeMode?: boolean, statusStats?: StatusCollectStats): Promise<object> {
   const deps: McpDeps = { context: () => ctx, notify: async () => {} };
   const observed = rows ?? await collectStatus(ctx, {archived: true});
   const live = await liveWindows(ctx, observed);
@@ -2720,6 +2720,7 @@ export async function buildMcpSnapshot(ctx: Context, rows?: StatusRow[], at?: nu
   const capacity = await collectCapacityFull(ctx, {diskBudgetMs: DISK_BUDGET_MS, cachedOnly: true, save: false, rows: observed, live, disk});
   const limits = collectLimits(ctx.config, live, ctx.runner.now(), true, observed);
   const config = await originalRuns.get('config_show')!(deps, {});
+  const stats = statusStats ?? statusCollectStats();
   // Snapshot diagnostics observe state only: spawning provider CLIs each tick both blocks watch and can start a session.
   const doctor: {name: string; status: string; detail: string}[] = [
     {name: 'node/installation', status: 'ok', detail: `${process.version}; ${process.argv[1] ?? 'agentctl watch'}`},
@@ -2728,7 +2729,7 @@ export async function buildMcpSnapshot(ctx: Context, rows?: StatusRow[], at?: nu
     {name: 'MCP permissions', status: 'ok', detail: ctx.config.mcp.allow.join(', ') || 'writes off'},
     ...(safeMode ? [{name: 'watch safe mode', status: 'warn', detail: WATCH_SAFE_MODE_TEXT}] : []),
     {name: 'task inventory', status: 'ok', detail: `${observed.length} records; per-task report/link checks skipped in snapshot mode`},
-    ...(() => { const s = statusCollectStats(); return s ? [{name: 'status collection', status: 'ok', detail: `pollMs ${s.pollMs}; ${s.windows} live windows: ${s.captures} screen captures, ${s.reused} settled by session files (Claude registry ${s.registry} live sessions)`}] : []; })(),
+    ...(stats ? [{name: 'status collection', status: 'ok', detail: `pollMs ${stats.pollMs}; ${stats.windows} live windows: ${stats.captures} screen captures, ${stats.reused} settled by session files (Claude registry ${stats.registry} live sessions)`}] : []),
     {name: 'tools/providers', status: 'warn', detail: 'Version, registration and provider probes deferred; run CLI doctor for installation diagnostics. Watch never starts provider CLIs for this snapshot.'},
     ...[...new Set([...(ctx.config.warnings ?? []), ...quotaWarnings(ctx.config), ...ctx.config.mcp.warnings])].map(detail => ({name: 'config warning', status: 'warn', detail})),
   ];
@@ -2740,7 +2741,7 @@ export async function buildMcpSnapshot(ctx: Context, rows?: StatusRow[], at?: nu
     configHash: createHash('sha256').update(JSON.stringify(ctx.config)).digest('hex'),
     providerHolds: readProviderHoldState(ctx.config).holds,
     reservations: readReservations(ctx.config, ctx.runner.now()),
-    rows: observed, live, queue: JSON.parse(queue.text.slice(queue.text.indexOf('\n\n') + 2)), capacity, limits, statusStats: statusCollectStats(),
+    rows: observed, live, queue: JSON.parse(queue.text.slice(queue.text.indexOf('\n\n') + 2)), capacity, limits, statusStats: stats,
     config: JSON.parse(config.text), doctor };
 }
 

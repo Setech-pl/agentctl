@@ -2,7 +2,7 @@ import { fileURLToPath } from 'node:url';
 import type { AutoGcVolume } from './auto-gc.ts';
 import type { Context } from './context.ts';
 import type { DiskReport } from './disk.ts';
-import type { StatusRow } from './status.ts';
+import type { StatusCollectStats, StatusRow } from './status.ts';
 import { commandStage } from './command-stage.ts';
 
 export const WATCH_SIZE_TIMEOUT_S = 120;
@@ -11,10 +11,10 @@ type Job =
   | { kind: 'disk' | 'sizes' | 'integration' | 'status' }
   | { kind: 'auto-gc'; volumes: AutoGcVolume[]; held: boolean }
   | { kind: 'reports'; windows: string[] }
-  | { kind: 'snapshot'; rows: StatusRow[]; disk?: DiskReport; safeMode?: boolean };
+  | { kind: 'snapshot'; rows: StatusRow[]; disk?: DiskReport; safeMode?: boolean; statusStats?: StatusCollectStats | undefined };
 
 type Result<J extends Job> = J extends {kind: 'disk'} ? DiskReport
-  : J extends {kind: 'status'} ? StatusRow[]
+  : J extends {kind: 'status'} ? {rows: StatusRow[]; stats?: StatusCollectStats}
   : J extends {kind: 'snapshot'} ? object
   : null;
 

@@ -7,7 +7,7 @@ import { collectDisk, refreshDiskMeasurements, restoreDiskMeasurements } from '.
 import { configureMeasurements } from './fs-measure.ts';
 import { watchIntegrationGc } from './integration-gc.ts';
 import { runAutoGc } from './auto-gc.ts';
-import { collectStatus } from './status.ts';
+import { collectStatus, statusCollectStats } from './status.ts';
 import { snapshotRecords } from './taskstore.ts';
 import { buildMcpSnapshot } from './mcp-tools.ts';
 import { syncWatchReport } from './report-detect.ts';
@@ -59,8 +59,10 @@ async function main(): Promise<unknown> {
     case 'auto-gc':
       await runAutoGc(ctx, job.volumes, job.held, stop.signal, false);
       return null;
-    case 'status':
-      return collectStatus(ctx, {progress: false, archived: true, verifyWatchLoss: true, records: await snapshotRecords(config, true), watchClosedRows: new WeakMap()});
+    case 'status': {
+      const rows = await collectStatus(ctx, {progress: false, archived: true, verifyWatchLoss: true, records: await snapshotRecords(config, true), watchClosedRows: new WeakMap()});
+      return {rows, stats: statusCollectStats()};
+    }
     case 'reports': {
       const active = new Set(job.windows);
       for (const record of (await snapshotRecords(config, true)).current) {
@@ -70,7 +72,7 @@ async function main(): Promise<unknown> {
       return null;
     }
     case 'snapshot':
-      return buildMcpSnapshot(ctx, job.rows, undefined, job.disk, job.safeMode);
+      return buildMcpSnapshot(ctx, job.rows, undefined, job.disk, job.safeMode, job.statusStats);
   }
 }
 
