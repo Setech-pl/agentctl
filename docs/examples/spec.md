@@ -5,6 +5,7 @@
 task: TASK-42
 agent: claude
 # agent: glm  # Z.ai GLM Coding Plan via the claude-glm wrapper (models: glm-5.3, glm-5.3-flash)
+# agent: agy  # Google Antigravity CLI, local only (model: gemini-4-hydrogen, effort low|medium|high; xhigh needs effort_pin)
 model: claude-opus-5-5
 effort: high
 repos:

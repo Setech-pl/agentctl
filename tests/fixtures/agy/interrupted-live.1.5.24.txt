@@ -1,0 +1,24 @@
+  were made.
+
+────────────────────────────────────────────────────────────
+> Append a second line to smoke.txt in the worktree: send ok. Do not run shell
+  commands.
+
+● Edited 1 file (smoke.txt)
+● Explored 1 file (smoke.txt) (ctrl+o to expand)
+
+  Appended send ok as the second line of smoke.txt. No shell commands were
+  executed.
+
+────────────────────────────────────────────────────────────
+> Write a 500-word essay about git worktrees into essay.md in the worktree. Do
+  not run shell commands.
+
+▸ Thought for 24s, 3.6k tokens
+  Automated pipelines and multi-agent systems leverage isolated worktrees to...
+
+  ⎿  Interrupted · What should Antigravity CLI do instead?
+────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                        accept-edits · Gemini 4 Hydrogen · medium

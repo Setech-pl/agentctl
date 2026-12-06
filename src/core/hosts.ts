@@ -190,6 +190,7 @@ export function parseHosts(v: unknown, p: Problems): Record<string, HostConfig> 
       for (const id of raw.providers) {
         if (typeof id !== 'string' || !(PROVIDER_IDS as readonly string[]).includes(id)) p.add(`${where}.providers: unknown provider ${JSON.stringify(id)} (${PROVIDER_IDS.join(', ')})`);
         else if (providers.includes(id as ProviderId)) p.add(`${where}.providers: ${id} is listed twice`);
+        else if (id === 'agy') p.add(`${where}.providers: agy runs only on the local host (its sign-in is the local agy profile)`);
         else providers.push(id as ProviderId);
       }
     }

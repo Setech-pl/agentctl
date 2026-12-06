@@ -2,6 +2,7 @@ import { renderChatLoad } from './chat-quotas.ts';
 import { providerHoldText } from './provider-hold.ts';
 import { collectMachine, machineLine } from './machine.ts';
 import { get as providerValue } from './providers/registry.ts';
+import { dispatchModels } from './dispatch-table.ts';
 import { provider as adapter, activeProviders, perProvider } from './providers/registry.ts';
 import { collectDisk, diskLine } from './disk.ts';
 import { collectStatus } from './status.ts';
@@ -100,7 +101,8 @@ export async function collectCapacity(ctx: Context, opts: { diskBudgetMs?: numbe
         taskCounts: { active: load.active ?? [], working: load.working, reports: load.reportReady, reportWindows: load.reportWindows ?? [], slots: load.slotTasks ?? [], queued: load.queuedTasks ?? [] },
         ...(load.chats ? { chats: load.chats } : {}),
         queue: { count: load.queued, next: queue.find((q) => q.agent === provider)?.task ?? null, hold: load.queueHold },
-        models: [...new Map(ctx.config.equivalents.flatMap((e) => e[provider] ? [[`${e[provider].model}/${e[provider].effort}`, e[provider]] as const] : [])).values()],
+        // MATRIXUX02710: the cells dispatch runs (MODEL-MATRIX v1.9), not the translation table.
+        models: dispatchModels(ctx.config, provider),
         stats: stats.filter((s) => s.agent === provider), hints, note: [plan.expired ? null : plan.note, refreshNotes[provider]].filter(Boolean).join('; '),
       };
     }),

@@ -34,6 +34,7 @@ import { assertAgentSpawnAllowed, openAgentWindow } from './window-guard.ts';
 import { AgentctlError, plural } from './util.ts';
 import { banReplacement } from './matrix.ts';
 import { speedLaunchArgs } from './speed.ts';
+import { agyLaunchArgs } from './providers/agy.ts';
 import { promptExtras } from './prompt-extras.ts';
 
 /*
@@ -222,7 +223,7 @@ async function startResumed(ctx: Context, plan: ResumePlan, opts: ResumeOptions)
     if (record.reviewMode) launchEnv = await readonlyReviewEnvironment(ctx, record, launchEnv);
     const launch = { ...order, remoteControl: record.remoteControl, command: providerCommand(config, c.agent) };
     // SPEED0277-GUARD: the Standard-speed overrides come after the user's flags and the hook wiring.
-    const settings = config.agents[c.agent], hooks = [...(remoteArgs ?? wiring?.args ?? []), ...speedLaunchArgs(config, c.agent)];
+    const settings = config.agents[c.agent], hooks = [...(remoteArgs ?? wiring?.args ?? []), ...speedLaunchArgs(config, c.agent), ...agyLaunchArgs(c.agent, record.report)];
     const argv = c.originalPrompt ? buildAgentArgv(launch, settings, hooks) : buildResumeArgv(launch, settings, hooks, c.sessionId);
     const command = await writeLaunchScript(execution, record.remoteDir ?? taskDir(config, c.window), argv, launchEnv, !c.host);
     const report = record.remoteReport ?? record.report;

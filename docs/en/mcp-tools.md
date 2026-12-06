@@ -46,8 +46,8 @@ Arguments marked ? are optional. Provider fields below include enabled optional 
 | `events_since` | read | `as?`, `all?`, `cursor?`, `limit?`, `client?`, `since?`, `cohort?`, `peek?`, `format?`, `detail?` | What changed since the last look |
 | `gc_preview` | read | `as?`, `purge_trash?`, `include_cache?`, `keep_cache?`, `keep?`, `force_dirty?`, `request_id?`, `detail?`, `offset?`, `limit?`, `older_than?`, `merged?`, `cohort?` | Preview of the clean-up |
 | `limits` | read | `as?`, `format?`, `detail?` | Limits of simultaneous agents |
-| `set_limits` | write | `as?`, `quota?`, `overprovision?`, `profile?`, `reason?`, `claude?`, `codex?`, `queue_hold?`, `hold?`, `confirm?`, `preview_token?`, `kimi?`, `glm?` | Request or change limits |
-| `reserve` | write | `as?`, `claude?`, `codex?`, `note?`, `until?`, `release?`, `confirm?`, `preview_token?`, `kimi?`, `glm?` | Reserve places for agents started by hand |
+| `set_limits` | write | `as?`, `quota?`, `overprovision?`, `profile?`, `reason?`, `claude?`, `codex?`, `queue_hold?`, `hold?`, `confirm?`, `preview_token?`, `kimi?`, `glm?`, `agy?` | Request or change limits |
+| `reserve` | write | `as?`, `claude?`, `codex?`, `note?`, `until?`, `release?`, `confirm?`, `preview_token?`, `kimi?`, `glm?`, `agy?` | Reserve places for agents started by hand |
 | `version` | read | `as?` | Version of this server |
 | `peek` | read | `as?`, `task`, `lines?` | Look into a task window |
 | `list_reports` | read | `as?`, `all?`, `detail?` | List the reports |
@@ -81,7 +81,7 @@ Arguments marked ? are optional. Provider fields below include enabled optional 
 | `mcp_check` | read | `as?` | Inspect stale MCP server processes without stopping them |
 | `spec_example` | read | `as?` | Read an example spec before writing a new order |
 | `doctor` | read | `as?`, `project?` | Diagnose the installation, permissions and disk |
-| `equivalents` | read | `as?` | Read the equivalents table for active providers. Kimi effort medium is mapped to high with a warning (low/high/max supported) |
+| `equivalents` | read | `as?` | Read what each task class runs per active provider (dispatch: MODEL-MATRIX v1.9 cells, aliases, explicit-only classes) and the translation table move/--agent use. Kimi effort medium is mapped to high with a warning (low/high/max supported) |
 | `config_show` | read | `as?` | Read effective configuration, queue holds and chat ceilings with secrets masked |
 | `hosts` | read | `as?`, `refresh?` | Read host health, placement slots, availability and perf reservations. Prefer host: auto for routine tasks. Pin pc for GPU or Windows and local for Mac-only tools such as Keychain |
 | `hosts_pause` | write | `as?`, `host?`, `until?`, `confirm?`, `preview_token?` | Reserve a host for the owner |
@@ -105,7 +105,7 @@ Arguments marked ? are optional. Provider fields below include enabled optional 
 | `archive` | write | `as?`, `older_than?`, `cohort?`, `confirm?`, `preview_token?` | Archive the state of closed tasks |
 | `adopt` | write | `as?`, `task?`, `report?`, `host?`, `remoteReport?`, `window?`, `worktree?`, `agent?`, `model?`, `effort?`, `confirm?`, `preview_token?` | Restore missing task metadata from facts supplied by the user |
 | `report_from` | write | `as?`, `task?`, `from?`, `force?`, `confirm?`, `preview_token?` | Copy a regular report from task worktrees or cache to its canonical location; force only overwrites, never permits outside or symlink sources |
-| `limits_release` | write | `as?`, `claude?`, `codex?`, `confirm?`, `preview_token?`, `kimi?`, `glm?` | Release reserved provider places |
+| `limits_release` | write | `as?`, `claude?`, `codex?`, `confirm?`, `preview_token?`, `kimi?`, `glm?`, `agy?` | Release reserved provider places |
 | `manager_start` | write | `as?`, `project?`, `name?`, `model?`, `effort?`, `confirm?`, `preview_token?` | Start the supervising manager session |
 | `manager_stop` | write | `as?`, `confirm?`, `preview_token?` | Stop the manager session |
 | `notify_test` | write | `as?`, `phone?`, `confirm?`, `preview_token?` | Test desktop notifications; phone true explicitly sends to ntfy |

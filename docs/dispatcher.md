@@ -145,7 +145,7 @@ MCP previews have independent `preview_token` values, expire after ten minutes a
 
 ## Active providers and Kimi
 
-Choose among the active `providers` in config: Claude and Codex are required; Kimi and GLM are optional. Use equivalents by model class as dispatch mappings, then check current capacity and slots. With three providers, move requires an explicit `--agent`; auto review follows `review.prefer` or provider order and skips the author, unavailable CLIs and unmapped targets.
+Choose among the active `providers` in config: Claude and Codex are required; Kimi, GLM and agy are optional. Use equivalents by model class as dispatch mappings, then check current capacity and slots. With three providers, move requires an explicit `--agent`; auto review follows `review.prefer` or provider order and skips the author, unavailable CLIs and unmapped targets.
 
 Kimi equivalents: light → `k3-256k/low`, medium → `k3/high`, strong → `k3/max`. Use `k3.1-pro` only when explicitly requested; it consumes about 10× the plan limit.
 
@@ -167,6 +167,14 @@ State the acceptance criteria, constraints and report requirements here.
 Kimi screen auth/limit/overload/background patterns, busy queue footer, other wire interactions are hypotheses backed by synthetic fixtures; do not describe them as verified real 2.5.0 behavior.
 
 Kimi 2.5.0 effective model/effort comes from passive `llm.request.modelAlias/thinkingEffort`, recorded beside requested settings in TASK.md and status JSON. The footer can retain `high` while the effective wire effort is `low`; a wire mismatch warns. Sessions bind via `sessions/<workspace>/<session>/state.json` (session index fallback); `usage.record` supplies input/output/cache tokens and numeric `time`.
+
+### Classes for expensive work
+
+Order `gpt-6.2-astra` (codex) through `class: escalate` (aliases `architecture`, `migration`, `audit`) or a task name with ARCH, ARCHITECTURE, AUDIT, MIGRATION, MIGRATE or ESCALATE; any other class rewrites it to the class cell and the preview names escalate (`use class: escalate or model_pin: true`). Read `equivalents` for the cells dispatch really runs per class.
+
+### agy (Google Antigravity CLI)
+
+`agent: agy` runs locally only (never on a remote host), with `--mode=accept-edits`: edits are approved, every shell command waits for an approval in the window (`needs-input`; the owner answers, never you). Write `model: gemini-4-hydrogen` with `effort: low|medium|high`; xhigh only with `effort_pin: true` and `effort_pin_reason`. The matrix is enforced: report/simple/smoke/gate medium, other classes high. Gemini 4 Neon is off (`providers_config.agy.models.neon: false`) and is not available in agy 1.5.24 on the owner's login; a model the CLI does not list is refused at preview, never replaced by another provider. Plan percentage comes from `agy usage --json` (weekly window).
 
 ## CONSULT: high-cost decisions only
 

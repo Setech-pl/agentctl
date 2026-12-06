@@ -1,6 +1,7 @@
 import { PROVIDER_QUOTA_PATTERN } from '../quota-error.ts';
 import type { AgentSettings } from '../config.ts';
 import { kimiSettings } from './kimi-settings.ts';
+import { agySettings } from './agy-settings.ts';
 import type { ProviderId } from './types.ts';
 
 /** The mark that opens the line an agent prints for an error: bullets, tree corners, warning signs. */
@@ -64,6 +65,7 @@ const SETTINGS: Record<ProviderId, AgentSettings> = {
   claude: CLAUDE_SCREEN,
   glm: CLAUDE_SCREEN,
   kimi: kimiSettings(),
+  agy: agySettings(),
   codex: {
     acceptsBusyPrompt: true,
     flags: [],

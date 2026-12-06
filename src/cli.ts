@@ -19,6 +19,7 @@ import type { DatasetOptions } from './core/dataset.ts';
 import { DEFAULT_PROVIDERS } from './core/providers/types.ts';
 import type { AgentName } from './core/config.ts';
 import { provider, PROVIDER_IDS, activeProviders } from './core/providers/registry.ts';
+import { dispatchTable, renderDispatchTable } from './core/dispatch-table.ts';
 import { reportPathWarnings } from './core/report-path.ts';
 import { planMark, markTasks } from './core/mark.ts';
 import { aggregateOutputs } from './core/outputs.ts';
@@ -448,6 +449,14 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
         line(copy.error ?? 'Clipboard unavailable');
       }
       deps.stdout(result.text);
+    }));
+
+  program.command('equivalents').description('What each task class runs per active provider: the dispatch cells (MODEL-MATRIX v1.9, model_matrix), aliases and explicit-only classes.')
+    .option('--json', 'machine-readable: {dispatch, translation}')
+    .action(guarded(async (opts: { json?: boolean }) => {
+      const ctx = contextFor(false, { migrate: false });
+      if (opts.json) return line(JSON.stringify({ dispatch: dispatchTable(ctx.config), translation: ctx.config.equivalents }, null, 2));
+      line(renderDispatchTable(ctx.config));
     }));
 
   program.command('capacity').description('Current plan windows, pace, slots, queue, equivalents and seven-day model statistics; no provider selection.')

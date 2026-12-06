@@ -17,6 +17,7 @@ export interface Equivalent {
   codex: ModelEffort;
   kimi?: ModelEffort;
   glm?: ModelEffort;
+  agy?: ModelEffort;
   class?: 'light' | 'medium' | 'strong';
 }
 
@@ -84,11 +85,12 @@ export function defaultEquivalents(ids: readonly AgentName[] = DEFAULT_PROVIDERS
   const p = new Problems();
   const table = parseEquivalents(deriveEquivalentRows(), 'DEFAULT_EQUIVALENTS', p, PROVIDER_IDS);
   return table.map((row) => {
-    const { kimi: _kimi, glm: _glm, ...rest } = row;
+    const { kimi: _kimi, glm: _glm, agy: _agy, ...rest } = row;
     return {
       ...rest,
       ...(ids.includes('kimi') && row.kimi ? { kimi: row.kimi } : {}),
       ...(ids.includes('glm') && row.glm ? { glm: row.glm } : {}),
+      ...(ids.includes('agy') && row.agy ? { agy: row.agy } : {}),
     } as Equivalent;
   });
 }

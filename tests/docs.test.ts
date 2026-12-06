@@ -165,7 +165,7 @@ describe('docs: release inventories and screenshots', () => {
     const en = fs.readdirSync(path.join(REPO_ROOT, 'docs/en')).sort();
     assert.deepEqual(fs.readdirSync(path.join(REPO_ROOT, 'docs/pl')).sort(), en);
     const inventory = JSON.parse(read('docs', 'reference', 'mcp-tools.json'));
-    const config = { providers: ['claude', 'codex', 'kimi', 'glm'] } as GlobalConfig;
+    const config = { providers: ['claude', 'codex', 'kimi', 'glm', 'agy'] } as GlobalConfig;
     assert.deepEqual(inventory.tools.map((t: { name: string }) => t.name), MCP_TOOLS.map(t => t.name));
     for (const [i, tool] of MCP_TOOLS.entries()) {
       assert.deepEqual(inventory.tools[i].input, z.toJSONSchema(z.object(providerToolInput(tool, config))), tool.name);

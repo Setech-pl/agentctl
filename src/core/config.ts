@@ -302,6 +302,8 @@ export interface UsageSettings {
   kimiDir?: string | null;
   /** GLM's Claude config directory (holds `projects/`); null: `$CLAUDE_CONFIG_DIR`, else ~/.claude. */
   glmDir?: string | null;
+  /** agy's data directory (holds `log/` and `brain/`); null: ~/.gemini/antigravity-cli. */
+  agyDir?: string | null;
 }
 
 export interface CollisionSettings {
@@ -1107,7 +1109,7 @@ function parseUsage(v: unknown, p: Problems, ids: readonly ProviderId[]): UsageS
   }
   for (const id of PROVIDER_IDS) {
     const key = `${id}_dir`;
-    const field = `${id}Dir` as 'claudeDir' | 'codexDir' | 'kimiDir' | 'glmDir';
+    const field = `${id}Dir` as 'claudeDir' | 'codexDir' | 'kimiDir' | 'glmDir' | 'agyDir';
     const dir = parseString(v[key], `config.usage.${key}`, p);
     if (dir) usage[field] = resolvePath(dir);
   }
@@ -1214,7 +1216,7 @@ export function loadGlobalConfig(dir: string = configDir(), now = Date.now(), te
         const value = raw.providers_config[agent], where = `config.providers_config.${agent}`;
         if (value === undefined) continue;
         if (!isObject(value)) {p.add(`${where} must be a mapping`); continue;}
-        checkKeys(value, agent === 'glm' ? ['command', 'env', 'peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix', 'banned_models', 'allowed_speeds', 'prompt_preamble'] : agent === 'codex' ? ['peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix', 'banned_models', 'allowed_speeds', 'prompt_preamble', 'hooks'] : ['peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix', 'banned_models', 'allowed_speeds', 'prompt_preamble'], where, p);
+        checkKeys(value, agent === 'agy' ? ['peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix', 'banned_models', 'prompt_preamble', 'models'] : agent === 'glm' ? ['command', 'env', 'peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix', 'banned_models', 'allowed_speeds', 'prompt_preamble'] : agent === 'codex' ? ['peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix', 'banned_models', 'allowed_speeds', 'prompt_preamble', 'hooks'] : ['peak', 'peak_policy', 'ready_timeout_s', 'enforce_matrix', 'banned_models', 'allowed_speeds', 'prompt_preamble'], where, p);
         const settings: ProviderSettings = {};
         if (agent === 'codex' && value.hooks !== undefined) {
           if (typeof value.hooks === 'boolean') settings.hooks = value.hooks;
@@ -1239,6 +1241,14 @@ export function loadGlobalConfig(dir: string = configDir(), now = Date.now(), te
         if (value.ready_timeout_s !== undefined) {
           if (typeof value.ready_timeout_s === 'number' && Number.isFinite(value.ready_timeout_s) && value.ready_timeout_s > 0) settings.readyTimeoutS = value.ready_timeout_s;
           else p.add(`${where}.ready_timeout_s must be a positive number of seconds`);
+        }
+        if (agent === 'agy' && value.models !== undefined) {
+          if (!isObject(value.models)) p.add(`${where}.models must be a mapping like {neon: false}`);
+          else {
+            checkKeys(value.models, ['neon'], `${where}.models`, p);
+            if (value.models.neon !== undefined && typeof value.models.neon !== 'boolean') p.add(`${where}.models.neon must be true or false`);
+            else settings.models = { neon: value.models.neon === true };
+          }
         }
         if (agent === 'glm') {
           const command = parseString(value.command, `${where}.command`, p);
@@ -1364,6 +1374,8 @@ export function loadGlobalConfig(dir: string = configDir(), now = Date.now(), te
   }
   // GLM has its own Z.ai plan, never the Claude account limit: 2 simultaneous windows by default when active (0 removes it, as for the others).
   if (providers.includes('glm') && limits.glm === undefined && !(isObject(raw.limits) && raw.limits.glm !== undefined)) limits.glm = 2;
+  // AGY0284: agy (Google Antigravity, one personal login) also defaults to 2 simultaneous windows when active.
+  if (providers.includes('agy') && limits.agy === undefined && !(isObject(raw.limits) && raw.limits.agy !== undefined)) limits.agy = 2;
 
   const agents = {} as Record<AgentName, AgentSettings>;
   const rawAgents = raw.agents;

@@ -193,6 +193,7 @@ Both are always readable without mcp.allow. MCP new/queue responses omit capacit
 |---|---|---|
 | `version` | `version` |  |
 | `guide` | `guide` |  |
+| `equivalents` | `equivalents` |  |
 | `capacity` | `capacity` |  |
 | `hosts` | `hosts` |  |
 | `hosts add` | — | Owner terminal writes the SSH endpoint to the dispatcher configuration. |
@@ -369,6 +370,7 @@ CLI arguments and options are generated in [commands.md](commands.md). MCP argum
 | `response_page` | read | `as?`, `response_id`, `response_offset` |
 
 - `guide`: `--project &lt;repo&gt;`, `--lang &lt;lang&gt;`, `--clip`, `--json`
+- `equivalents`: `--json`
 - `capacity`: `--json`, `--clip`
 - `hosts`: `--json`, `--refresh`, `--clip`
 - `hosts add`: `--ssh &lt;user@host&gt;`, `--port &lt;port&gt;`

@@ -5,7 +5,7 @@ import { DEFAULT_AGENT_SETTINGS } from '../src/core/config.ts';
 import { makeConfig, useScratch } from './helpers.ts';
 const scratch = useScratch();
 it('registers the original providers and returns isolated default settings', () => {
-  assert.deepEqual(PROVIDER_IDS, ['claude', 'codex', 'kimi', 'glm']);
+  assert.deepEqual(PROVIDER_IDS, ['claude', 'codex', 'kimi', 'glm', 'agy']);
   for (const id of ['claude', 'codex'] as const) {
     const settings = provider(id).defaultSettings();
     assert.deepEqual(settings, DEFAULT_AGENT_SETTINGS[id]);

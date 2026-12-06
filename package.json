@@ -1,7 +1,7 @@
 {
   "name": "@setech-pl/agentctl",
-  "version": "0.27.9",
-  "description": "Dispatcher of work orders for CLI coding agents (Claude Code, Codex, Kimi Code): a spec file becomes a git worktree, symlinks, env and a tmux window with the agent running, watched for you.",
+  "version": "0.27.10",
+  "description": "Dispatcher of work orders for CLI coding agents (Claude Code, Codex, Kimi Code, GLM, Antigravity agy): a spec file becomes a git worktree, symlinks, env and a tmux window with the agent running, watched for you.",
   "type": "module",
   "license": "MIT",
   "author": "Marcin Krzetowski",

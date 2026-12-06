@@ -1269,6 +1269,19 @@
       "MATRIX0277-V19: every class dispatches its v1.9 cell"
     ]
   },
+  "MATRIXUX02710": {
+    "rev": "v0.27.9",
+    "outcome": "FAILS",
+    "failed": 4,
+    "passed": 0,
+    "failing": [
+      "MATRIXUX02710: class aliases architecture, migration and audit mean escalate",
+      "MATRIXUX02710: the task name infers escalate from ARCH, ARCHITECTURE, AUDIT, MIGRATION, MIGRATE, ESCALATE (feature otherwise)",
+      "MATRIXUX02710: a rewritten order that is the cell of another class names that class in the preview",
+      "MATRIXUX02710: capacity lists the v1.9 dispatch cells (gpt-6.2-sol), not the translation table (gpt-6.1-sol)",
+      "MATRIXUX02710: escalate is reachable by alias and task name, a rewrite names the class, equivalents show the dispatch cells"
+    ]
+  },
   "MCP-WRITE-PREVIEW": {
     "rev": "v0.23.1",
     "outcome": "FAILS",

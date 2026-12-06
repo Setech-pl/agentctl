@@ -29,6 +29,7 @@ import { queueDiagnosticSources } from './queue.ts';
 import { isHeavy } from './heavy.ts';
 import { DEFAULT_PROVIDERS } from './providers/types.ts';
 import { get as providerValue } from './providers/registry.ts';
+import { dispatchTable } from './dispatch-table.ts';
 import type { AgentName } from './config.ts';
 import { provider, activeProviders, perProvider, PROVIDER_IDS } from './providers/registry.ts';
 import { checkReportPath, readReportText, reportPathWarnings } from './report-path.ts';
@@ -1867,7 +1868,7 @@ MCP_TOOLS.push(
   extraRead('mcp_check', 'mcp check', 'Inspect stale MCP server processes without stopping them', {}, async (ctx) => ({ stale: staleProcesses(await findMcpProcesses(ctx.runner), stableScript()) })),
   extraRead('spec_example', 'spec example', 'Read an example spec before writing a new order', {}, async () => EXAMPLE_SPEC),
   extraRead('doctor', 'doctor', 'Diagnose the installation, permissions and disk', { project: optionalText }, async (ctx, a) => runDoctor(ctx.runner, () => ctx.config, a.project as string ?? null, undefined, undefined, undefined, undefined, { cachedOnly: true })),
-  extraRead('equivalents', 'capacity', 'Read the equivalents table for active providers. Kimi effort medium is mapped to high with a warning (low/high/max supported)', {}, async (ctx) => ctx.config.equivalents),
+  extraRead('equivalents', 'equivalents', 'Read what each task class runs per active provider (dispatch: MODEL-MATRIX v1.9 cells, aliases, explicit-only classes) and the translation table move/--agent use. Kimi effort medium is mapped to high with a warning (low/high/max supported)', {}, async (ctx) => ({ dispatch: dispatchTable(ctx.config), translation: ctx.config.equivalents })),
   extraRead('config_show', 'doctor', 'Read effective configuration, queue holds and chat ceilings with secrets masked', {}, async (ctx) => ({ queue_hold: Object.fromEntries(activeProviders(ctx.config).map((id) => [id, holdText(ctx.config.usage.queueHold[id])])), ...(ctx.config.quotas ? {quota_warnings: quotaWarnings(ctx.config), effective_chat_ceilings: effectiveChatCeilings(ctx.config)} : {}), ...(redactConfig(ctx.config) as object) })),
   extraRead('hosts', 'hosts', 'Read host health, placement slots, availability and perf reservations. Prefer host: auto for routine tasks. Pin pc for GPU or Windows and local for Mac-only tools such as Keychain', { refresh: z.boolean().optional() }, async (ctx, a) => {
     const fresh = a.refresh ? undefined : readHostsCache(process.env, ctx.runner.now(), 60_000);

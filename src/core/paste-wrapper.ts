@@ -7,7 +7,7 @@
 const TAGS = /<pasted_content id="([^"]*)">|<\/pasted_content id="([^"]*)">/g;
 
 /** Providers whose message-storage quirks the delivery comparison knows (glm behaves exactly like claude). */
-export type DeliveryAgent = 'claude' | 'codex' | 'kimi' | 'glm' | 'unknown';
+export type DeliveryAgent = 'claude' | 'codex' | 'kimi' | 'glm' | 'agy' | 'unknown';
 
 /**
  * The text of the hook with every wrapper replaced by its content. Null when the wrapping is ambiguous: a wrapper inside a wrapper (the user's

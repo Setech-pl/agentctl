@@ -7,7 +7,7 @@ import type { PlanState } from '../usage.ts';
 import type { SessionStats } from '../usage-parse.ts';
 import type { UsageReader } from '../usage-sources.ts';
 
-export const PROVIDER_IDS = ['claude', 'codex', 'kimi', 'glm'] as const;
+export const PROVIDER_IDS = ['claude', 'codex', 'kimi', 'glm', 'agy'] as const;
 export const DEFAULT_PROVIDERS = ['claude', 'codex'] as const;
 export type ProviderId = (typeof PROVIDER_IDS)[number];      // config.ts: export type AgentName = ProviderId
 
@@ -40,8 +40,8 @@ export interface DoctorLine { name: string; level: 'ok' | 'warn' | 'fail'; text:
 export interface EffortSupport {
   /** Wartości effort przyjmowane w specu (dziś CODEX_EFFORTS w plan.ts); reszta to błąd planu. */
   accepted: readonly Effort[];
-  /** 'flag' – natywna flaga (claude --effort); 'config' – nadpisanie configu (codex -c model_reasoning_effort=); 'thinking' – tylko włącz/wyłącz myślenie; 'none' – tylko nagłówek promptu. */
-  mode: 'flag' | 'config' | 'thinking' | 'none';
+  /** 'flag' – natywna flaga (claude --effort); 'config' – nadpisanie configu (codex -c model_reasoning_effort=); 'thinking' – tylko włącz/wyłącz myślenie; 'none' – tylko nagłówek promptu; 'model' – effort jest częścią ID modelu (agy: gemini-4-hydrogen-high). */
+  mode: 'flag' | 'config' | 'thinking' | 'none' | 'model';
   /** argv dla danego effort przy danych ustawieniach (domyślnie: settings.effortArgs z podstawionym {effort}). */
   args(effort: Effort, settings: AgentSettings): string[];
 }

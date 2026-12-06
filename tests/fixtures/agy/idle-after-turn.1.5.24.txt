@@ -1,0 +1,50 @@
+
+
+      ▄▀▀▄        Antigravity CLI 1.5.24
+     ▀▀▀▀▀▀       owner@example.com (Antigravity Starter Quota)
+    ▀▀▀▀▀▀▀▀      Gemini 4 Hydrogen (Low)
+   ▄▀▀    ▀▀▄     ~/Projects/cache-dev/scratch
+  ▄▀▀      ▀▀▄
+
+────────────────────────────────────────────────────────────
+> Create a file hello.txt containing the word hi. Then run the shell command: ls -la
+
+● Edited 1 file (hello.txt)
+● Ran (ls -la) (ctrl+o to expand)
+
+  Created hello.txt containing hi.
+
+  Output of ls -la:
+
+    total 16
+    drwxr-xr-x@  5 owner  staff  160  4 gru 14:00 .
+    drwxr-xr-x@ 11 owner  staff  352  4 gru 14:00 ..
+    drwxr-xr-x@ 12 owner  staff  384  4 gru 13:58 .git
+    -rw-r--r--@  1 owner  staff    2  4 gru 14:00 hello.txt
+    -rw-r--r--@  1 owner  staff   10  4 gru 13:58 README.md
+
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+>
+────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────────
+? for shortcuts                                                                                                                                                   accept-edits · Gemini 4 Hydrogen · low
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

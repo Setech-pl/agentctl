@@ -1,0 +1,24 @@
+    ▀▀▀▀▀▀▀▀      Gemini 4 Hydrogen (Medium)
+   ▄▀▀    ▀▀▄     ~/Projects/cache-dev/live/wt-smoke1
+  ▄▀▀      ▀▀▄
+
+
+ ┃ Auto is now the default agent mode
+ ┃ Press Shift+Tab to switch agent modes, or change Agent Mode in /config.
+ ┃ esc to dismiss
+────────────────────────────────────────────────────────────────────────────────
+> ↑ 21 more lines
+  Write each check as a mapping, for example `- {name: "unit tests", result:
+  PASS}`. A one-key mapping (`- unit tests: PASS`), a plain text and a
+  lower-case result (`pass`) are also accepted and normalized by agentctl;
+  they are not format errors, do not report them as such.
+  `repo` is the name of the repository: the last part of its path (for example
+  `sandbox` for ~/code/sandbox). The repository path or the path of your
+  worktree are accepted too. Example: `commits: [{repo: sandbox, branch:
+  dev-u1, sha: 3db6b8d}]`. A reviewer writes the repo of the code it reviews
+  the same way.
+  Use existing branches and commit SHAs in the task repositories. Use empty
+  lists for no items; omit unknown preview. These are reported facts and
+  proposed actions; agentctl never executes actions or merges.
+────────────────────────────────────────────────────────────────────────────────
+                                       accept-edits · Gemini 4 Hydrogen · medium

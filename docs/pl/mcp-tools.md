@@ -44,8 +44,8 @@ Argumenty z ? są opcjonalne. Pola dostawców obejmują opcjonalnych; uruchomion
 | `events_since` | odczyt | `as?`, `all?`, `cursor?`, `limit?`, `client?`, `since?`, `cohort?`, `peek?`, `format?`, `detail?` | Przyrost według as czatu (client nadpisuje), otwarta skrzynka WALL; peek zachowuje kursor. |
 | `gc_preview` | odczyt | `as?`, `purge_trash?`, `include_cache?`, `keep_cache?`, `keep?`, `force_dirty?`, `request_id?`, `detail?`, `offset?`, `limit?`, `older_than?`, `merged?`, `cohort?` | Chroniony plan sprzątania z rozmiarami i powodami pominięcia; bez usuwania. |
 | `limits` | odczyt | `as?`, `format?`, `detail?` | Limity slotów, zajętość, rezerwacje, kolejka i obowiązujący queue_hold. |
-| `set_limits` | zapis | `as?`, `quota?`, `overprovision?`, `profile?`, `reason?`, `claude?`, `codex?`, `queue_hold?`, `hold?`, `confirm?`, `preview_token?`, `kimi?`, `glm?` | Złóż właścicielowi wniosek o zmianę limitów, progu kolejki, kwot lub profilu. Czasowy hold działa bezpośrednio po potwierdzeniu. |
-| `reserve` | zapis | `as?`, `claude?`, `codex?`, `note?`, `until?`, `release?`, `confirm?`, `preview_token?`, `kimi?`, `glm?` | Zarezerwuj sloty dla agentów uruchamianych ręcznie. |
+| `set_limits` | zapis | `as?`, `quota?`, `overprovision?`, `profile?`, `reason?`, `claude?`, `codex?`, `queue_hold?`, `hold?`, `confirm?`, `preview_token?`, `kimi?`, `glm?`, `agy?` | Złóż właścicielowi wniosek o zmianę limitów, progu kolejki, kwot lub profilu. Czasowy hold działa bezpośrednio po potwierdzeniu. |
+| `reserve` | zapis | `as?`, `claude?`, `codex?`, `note?`, `until?`, `release?`, `confirm?`, `preview_token?`, `kimi?`, `glm?`, `agy?` | Zarezerwuj sloty dla agentów uruchamianych ręcznie. |
 | `version` | odczyt | `as?` | Wersja procesu MCP, skrypt, PID, czas startu i wersja stabilnej kopii na dysku. |
 | `peek` | odczyt | `as?`, `task`, `lines?` | Ostatnie linie okna bez stopki, pytanie, stan kolejki promptów lub zapis błędu startu. |
 | `list_reports` | odczyt | `as?`, `all?`, `detail?` | Lista raportów, rozmiar/czas, źródło i informacja o odebraniu; domyślnie zwięźle w 8 KiB, detail: true pokazuje wszystkie (0.27.9). |
@@ -103,7 +103,7 @@ Argumenty z ? są opcjonalne. Pola dostawców obejmują opcjonalnych; uruchomion
 | `archive` | zapis | `as?`, `older_than?`, `cohort?`, `confirm?`, `preview_token?` | Przenieś stan zamkniętych zadań do archiwum. |
 | `adopt` | zapis | `as?`, `task?`, `report?`, `host?`, `remoteReport?`, `window?`, `worktree?`, `agent?`, `model?`, `effort?`, `confirm?`, `preview_token?` | Odtwórz brakujące metadane z faktów dostarczonych przez właściciela. |
 | `report_from` | zapis | `as?`, `task?`, `from?`, `force?`, `confirm?`, `preview_token?` | Skopiuj zwykły dozwolony raport do ścieżki kanonicznej; force nie omija granic/symlinków. |
-| `limits_release` | zapis | `as?`, `claude?`, `codex?`, `confirm?`, `preview_token?`, `kimi?`, `glm?` | Zwolnij zarezerwowane miejsca dostawców. |
+| `limits_release` | zapis | `as?`, `claude?`, `codex?`, `confirm?`, `preview_token?`, `kimi?`, `glm?`, `agy?` | Zwolnij zarezerwowane miejsca dostawców. |
 | `manager_start` | zapis | `as?`, `project?`, `name?`, `model?`, `effort?`, `confirm?`, `preview_token?` | Uruchom sesję nadzorczą Claude z Remote Control. |
 | `manager_stop` | zapis | `as?`, `confirm?`, `preview_token?` | Zatrzymaj sesję manager. |
 | `notify_test` | zapis | `as?`, `phone?`, `confirm?`, `preview_token?` | Test powiadomienia lokalnego; phone jawnie wysyła do ntfy. |

@@ -83,7 +83,8 @@ it('REL0272-QUEUE-IO: repeat reads reuse unchanged queue specs and see independe
   });
   t.mock.method(fs, 'statSync', (target: fs.PathLike, options: Parameters<typeof stat>[1]) => {
     const meta = stat(target, options);
-    if (target === file && meta && 'ctimeNs' in meta && typeof meta.ctimeNs === 'bigint') meta.ctimeNs = (meta.ctimeNs - RACY_WINDOW_NS) | 1n;
+    // One second past the racy window: exactly the window left the ns ctime later than Date.now()'s whole millisecond about half the time (flaky).
+    if (target === file && meta && 'ctimeNs' in meta && typeof meta.ctimeNs === 'bigint') meta.ctimeNs = (meta.ctimeNs - RACY_WINDOW_NS - 1_000_000_000n) | 1n;
     return meta;
   });
   const [first] = readQueue(config);
