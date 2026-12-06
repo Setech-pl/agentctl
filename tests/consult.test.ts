@@ -47,6 +47,7 @@ describe('CONSULT deterministic Delphi orchestration (no inference/network)', ()
     assert.equal(plan.preview.panel_tasks, 4);
     assert.equal(plan.preview.total_tasks, 5);
     assert.deepEqual(plan.preview.usage.map(p => p.agent), ['claude', 'codex']);
+    assert.match(plan.preview.warnings.join('\n'), /No brief from the owner or context references/);
     assert.equal(readConsult(f.ctx, 'NC-CHOICE'), undefined);
     assert.equal(readQueue(f.config).length, 0);
     assert.throws(() => parseConsult(f.ctx, f.spec({ panel: [panel[0], panel[0]] })), /2 distinct providers/);
@@ -57,6 +58,37 @@ describe('CONSULT deterministic Delphi orchestration (no inference/network)', ()
     for (const rounds of [0, 4, 1.5]) assert.throws(() => parseConsult(f.ctx, f.spec({ rounds })), /rounds/);
     await assert.rejects(() => planConsult(f.ctx, f.spec({ context: ['file:missing.md'] })), /ENOENT/);
     await assert.rejects(() => planConsult(f.ctx, f.spec({ report: '/etc/CONSULT.md' })), /report|outside|allowed/i);
+  });
+
+  it('CONSULTBODY0287: freezes the owner brief ahead of external file references for every round and synthesis', async () => {
+    const f = fixture('owner-brief');
+    const external = path.join(scratch.sub('external-context'), 'proposal.md');
+    fs.writeFileSync(external, 'Original design notes');
+    const body = 'Plan: cache wyników\n\nKeep entries for three days.';
+    const text = `---\n${f.spec({ context: [`file:${external}`] })}\n---\n${body}\n`;
+    const frozen = `Brief from the owner\n${body}\n\nReference: file:${external}\nOriginal design notes`;
+    const plan = await planConsult(f.ctx, text);
+    assert.equal(plan.context, frozen);
+    assert.deepEqual(plan.preview.owner_brief, { bytes: Buffer.byteLength(body), first_line: 'Plan: cache wyników' });
+    assert.ok(!plan.preview.warnings.some(w => w.includes('No brief')));
+    const state = await acceptConsult(f.ctx, text);
+    fs.writeFileSync(external, 'Changed after acceptance');
+    for (let round = 1; round <= 2; round++) {
+      for (const entry of readQueue(f.config).filter(e => e.task.includes(`-R${round}-`))) {
+        assert.ok(splitSpecs(entry.spec)[0]!.prompt.includes(frozen));
+        await f.finish(entry.task, answer(round === 2));
+      }
+      await consultTick(f.ctx);
+    }
+    const synthesis = readQueue(f.config).find(e => e.task === state.synthesisTask)!;
+    assert.ok(splitSpecs(synthesis.spec)[0]!.prompt.includes(frozen));
+  });
+
+  it('CONSULTBODY0287: counts the UTF-8 brief and references against the same snapshot limit', async () => {
+    const f = fixture('brief-limit');
+    fs.writeFileSync(path.join(f.root, 'notes'), 'n'.repeat(64 * 1024));
+    const header = `---\n${f.spec({ context: ['notes'] })}\n---\n`;
+    await assert.rejects(() => planConsult(f.ctx, header + 'ó'.repeat(32 * 1024)), /context snapshot exceeds 128 KiB/);
   });
 
   it('runs two rounds and synthesis through Accepted tasks, anonymous prompts, events, owner report and one WALL post; restart/replay is idempotent', async () => {

@@ -226,6 +226,19 @@
       "tests/consult.test.ts"
     ]
   },
+  "CONSULTBODY0287": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "CONSULTBODY0287: freezes the owner brief ahead of external file references for every round and synthesis",
+      "CONSULTBODY0287: counts the UTF-8 brief and references against the same snapshot limit",
+      "CONSULT deterministic Delphi orchestration (no inference/network)",
+      "CONSULTBODY0287: freezes the owner brief ahead of external file references for every round and synthesis",
+      "CONSULTBODY0287: counts the UTF-8 brief and references against the same snapshot limit"
+    ]
+  },
   "D1": {
     "rev": "v0.22.4",
     "outcome": "FAILS",

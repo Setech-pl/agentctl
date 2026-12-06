@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| CONSULTBODY0287 | CONSULT dropped prose after the YAML header, so panelists reviewed the repository instead of the owner’s proposal. | `tests/consult.test.ts` (`^CONSULTBODY0287:`) | 0.27.11 | fails on v0.27.10 (2 failing of 2) |
 | MATRIXUX02710 | Chats ordering gpt-6.2-astra got "rewritten: … → gpt-6.2-sol/medium (matrix)" with no hint that astra is the cell of class escalate (no alias, no task-name inference), and equivalents/capacity still listed gpt-6.1-sol instead of the v1.9 dispatch cells. | `tests/matrixux02710.test.ts` (`^MATRIXUX02710:`) | 0.27.10 | fails on v0.27.9 (4 failing of 4) |
 | STATUSFIT0279 | MCP status from the watch snapshot listed tasks closed after the snapshot as open, and the default status/list_reports answers grew past 8 KiB with many tasks. | `tests/watch-snapshot.test.ts` (`^STATUSFIT0279:`) | 0.27.9 | cannot run on v0.27.8: the code under test did not exist there (import error) |
 | MODELPIN0279 | A VS65 spec with model_pin: true and pin_reason: was refused (unknown key pin_reason), so the reason for keeping a model outside the matrix could not be recorded or previewed. | `tests/ban0276.test.ts` (`^MODELPIN0279:`) | 0.27.9 | fails on v0.27.8 (1 failing of 1) |

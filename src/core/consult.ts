@@ -21,7 +21,7 @@ import { AgentctlError, cohortNameProblem, isObject, resolvePath } from './util.
 
 export interface ConsultOrder { agent: AgentName; model: string; effort: string }
 export interface ConsultSpec {
-  id: string; question: string; context: string[]; panel: ConsultOrder[]; rounds: number;
+  id: string; question: string; body?: string; context: string[]; panel: ConsultOrder[]; rounds: number;
   synthesis: ConsultOrder; cohort: string; report: string; repos: Array<{ path: string; base: string }>; postTo?: string;
 }
 export interface ConsultAnswer { label: string; text: string }
@@ -54,6 +54,7 @@ export function parseConsult(ctx: Context, text: string): ConsultSpec {
   const enclosed = text.trimStart().startsWith('---') ? splitSpecs(text, 'consult') : undefined;
   if (enclosed && enclosed.length !== 1) throw new AgentctlError('consult: exactly one specification required');
   const h: unknown = enclosed ? enclosed[0]?.header : parseYaml(text);
+  const body = enclosed?.[0]?.prompt;
   if (!isObject(h)) throw new AgentctlError('consult: expected a YAML mapping');
   const unknown = Object.keys(h).filter(k => !['consult', 'question', 'context', 'panel', 'rounds', 'synthesis', 'cohort', 'report', 'repos', 'post_to'].includes(k));
   if (unknown.length) throw new AgentctlError(`consult: unknown fields: ${unknown.join(', ')}`);
@@ -80,7 +81,7 @@ export function parseConsult(ctx: Context, text: string): ConsultSpec {
   });
   if (h.post_to !== undefined && typeof h.post_to !== 'string') throw new AgentctlError('consult: post_to must be a WALL channel');
   if (h.post_to) planPost(ctx.config, { id: 'owner', kind: 'owner' }, { channel: String(h.post_to), kind: 'info', subject: `CONSULT ${h.consult}`, body: 'Synthesis summary', refs: [] });
-  return { id: h.consult, question: h.question.trim(), context: (h.context ?? []) as string[], panel, rounds, synthesis, cohort, report, repos, ...(h.post_to ? { postTo: String(h.post_to) } : {}) };
+  return { id: h.consult, question: h.question.trim(), ...(body ? { body } : {}), context: (h.context ?? []) as string[], panel, rounds, synthesis, cohort, report, repos, ...(h.post_to ? { postTo: String(h.post_to) } : {}) };
 }
 
 async function freeze(ctx: Context, spec: ConsultSpec): Promise<ConsultSpec> {
@@ -93,7 +94,7 @@ async function freeze(ctx: Context, spec: ConsultSpec): Promise<ConsultSpec> {
   return { ...spec, repos };
 }
 async function contextSnapshot(ctx: Context, spec: ConsultSpec): Promise<string> {
-  const parts: string[] = [];
+  const parts = spec.body ? [`Brief from the owner\n${spec.body}`] : [];
   for (const ref of spec.context) {
     let content: string;
     if (ref.startsWith('wall:')) { const m = readThread(ctx.config, { id: 'owner', kind: 'owner' }, ref.slice(5)).message; content = `${m.subject}\n${m.body}`; }
@@ -123,7 +124,9 @@ export async function planConsult(ctx: Context, text: string, options: { saveUsa
   const reader = openReader(ctx.config), plans = readPlans(ctx.config, reader, ctx.runner.now());
   if (options.saveUsage !== false) reader.save();
   const usage = [...new Set([...spec.panel.map(p => p.agent), spec.synthesis.agent])].map(agent => ({ agent, usage: get(plans, agent), limit: ctx.config.limits[agent], queue_hold: ctx.config.usage.queueHold[agent] ?? null }));
-  const preview = { id: spec.id, cohort: spec.cohort, rounds: spec.rounds, panel_tasks: spec.panel.length * spec.rounds, synthesis_tasks: 1, total_tasks: spec.panel.length * spec.rounds + 1, report: spec.report, usage };
+  const owner_brief = spec.body ? { bytes: Buffer.byteLength(spec.body), first_line: spec.body.split('\n', 1)[0]! } : null;
+  const warnings = context ? [] : ['No brief from the owner or context references. Add a body after the YAML header or a context: entry if there is a proposal to review.'];
+  const preview = { id: spec.id, cohort: spec.cohort, rounds: spec.rounds, panel_tasks: spec.panel.length * spec.rounds, synthesis_tasks: 1, total_tasks: spec.panel.length * spec.rounds + 1, report: spec.report, usage, owner_brief, warnings };
   const sample: ConsultState = { version: 1, spec, seed: '', labels: spec.panel.map((_, i) => String.fromCharCode(65 + i)), context, phase: 'round', round: 1, rounds: [{ tasks: taskIds(spec, 1) }], findings: [], synthesisTask: `CONSULT-${spec.id}-SYN` };
   // Validate effective orders/report roots/project defaults before confirmation; runtime admission stays with Accepted.
   for (const raw of [...roundSpecs(ctx, sample), synthesisSpec(ctx, sample)]) {
