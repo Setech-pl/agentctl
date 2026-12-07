@@ -28,6 +28,7 @@ export interface BugEntry {
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'STATUSJSON0288', fixedIn: '0.27.11', symptom: 'On a loaded host the first watch sweep exceeded interval * 750 ms, so only a heartbeat snapshot without rows, queue or capacity existed and MCP status format=json returned no tasks.', scenarios: [s('watchstall0286.test.ts', '^STATUSJSON0288:')], noProof: 'v0.27.10 has no snapshot publication cycle (it builds the snapshot inside the tick with the 20 s step budget), so the scenario passes there; the regression came with 520ae06/54ca6d2 after it. Measured: the scenario fails on b278031 and passes after the fix.' },
   { id: 'CONSULTBODY0287', fixedIn: '0.27.11', symptom: 'CONSULT dropped prose after the YAML header, so panelists reviewed the repository instead of the owner’s proposal.', scenarios: [s('consult.test.ts', '^CONSULTBODY0287:')] },
   { id: 'CONSULTPIN0287', fixedIn: '0.27.11', symptom: 'Matrix enforcement replaced explicit panel and synthesis orders, for example gpt-6.2-astra/high with gpt-6.2-sol/medium.', scenarios: [s('consult.test.ts', '^CONSULTPIN0287:')] },
   { id: 'P19START0287', fixedIn: '0.27.11', symptom: 'The stdio fixture could confirm an order before the supervised watcher published its first queue heartbeat.', scenarios: [s('p19-stdio.test.ts', 'setup survives the death')], noProof: 'The race was in fixture startup synchronization. The corrected scenario also passes with the preceding runtime.' },

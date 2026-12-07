@@ -32,6 +32,9 @@ it('WATCHSTALL0286: publish on budget with 2500 tasks and blocked Git and du', a
     return {code: 0, stdout: '', stderr: ''};
   };
   const ctx = new Context(runner, config, () => {});
+  // A complete earlier snapshot is what the short interval budget protects: the heartbeat keeps its rows, queue and capacity (STATUSJSON0288).
+  fs.mkdirSync(config.stateDir, {recursive: true});
+  fs.writeFileSync(path.join(config.stateDir, 'mcp-state-snapshot.json'), JSON.stringify({version: 1, at: runner.now(), rows: [], queue: [], capacity: {providers: []}}));
   const memory = new WatchMemory(async (name, work) => {
     if (name === 'status collection') {
       assert.equal((await memory.inventory(ctx)).all.length, 2500);
@@ -62,6 +65,46 @@ it('WATCHSTALL0286: publish on budget with 2500 tasks and blocked Git and du', a
   } finally {
     git.resolve();
     du.resolve();
+    await tick;
+    await Promise.allSettled(memory.maintenance);
+    memory.launchHealth.close();
+    memory.archive.close();
+  }
+});
+
+it('STATUSJSON0288: the first sweep is not cut at interval * 750 ms and publishes a complete snapshot', async () => {
+  const config = makeConfig(scratch.sub('cold-watch'), 'watch: {interval: 1}\n');
+  seedTask(config, 'COLD-ROW', {closed: true});
+  const runner = new DiskRunner({dryRun: false, respond: new FakeTmux().respond});
+  const ctx = new Context(runner, config, () => {});
+  const gate = deferred();
+  const memory = new WatchMemory(async (name, work) => {
+    if (name === 'status collection') await gate.promise;
+    return work();
+  });
+  const deadlines = new Map<number, () => void>();
+  let elapsed = 0;
+  const tick = watchTick(ctx, memory, notifier, {backgroundStarts: true, stepClock: {
+    now: () => elapsed,
+    schedule(expire, delay) {
+      deadlines.set(delay, expire);
+      return () => { if (deadlines.get(delay) === expire) deadlines.delete(delay); };
+    },
+  }});
+  try {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    // A loaded host takes longer than the interval budget for the first sweep; there is no complete snapshot to retain yet.
+    const heartbeat = deadlines.get(750);
+    elapsed = 750;
+    heartbeat?.();
+    gate.resolve();
+    await tick;
+    const snapshot = JSON.parse(fs.readFileSync(path.join(config.stateDir, 'mcp-state-snapshot.json'), 'utf8'));
+    assert.equal(snapshot.degraded, undefined);
+    assert.ok(snapshot.capacity && Array.isArray(snapshot.queue) && Array.isArray(snapshot.rows));
+    assert.ok(snapshot.rows.some((row: {task: string}) => row.task === 'COLD-ROW'));
+  } finally {
+    gate.resolve();
     await tick;
     await Promise.allSettled(memory.maintenance);
     memory.launchHealth.close();

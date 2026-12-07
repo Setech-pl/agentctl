@@ -691,10 +691,18 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
     else for (const name of ['accepted MCP writes', 'queue']) memory.steps.busy(name);
     if (!options.safeMode && !isolated) void disk().catch(() => undefined);
     const foreground = new Set(['status collection', 'snapshot preparation', 'degraded snapshot', 'state write recovery event']);
+    // STATUSJSON0288: the short interval-based publication budget only protects readers that already have a complete snapshot to retain
+    // (a degraded heartbeat keeps its rows, queue and capacity). Without one, the first sweep gets the full step budget: a heartbeat
+    // with no rows or capacity makes MCP status fall back to text without tasks, and a loaded host never finishes inside interval * 750 ms.
+    const complete = (() => {
+      let known = memory.snapshot;
+      if (!known) try { known = JSON.parse(fs.readFileSync(watchSnapshotPath(ctx.config), 'utf8')); } catch { /* no snapshot yet */ }
+      return Boolean(known?.capacity) && Array.isArray(known?.queue) && Array.isArray(known?.rows);
+    })();
     const snapshot = memory.steps.run(ctx, watchLogPath(ctx), 'snapshot publication cycle', async signal => {
       signal.addEventListener('abort', () => snapshotCycle.abort(), {once: true});
       await execute('snapshot preparation');
-    }, options.stepClock, Math.min(WATCH_STEP_TIMEOUT_MS, ctx.config.watch.interval * 750));
+    }, options.stepClock, complete ? Math.min(WATCH_STEP_TIMEOUT_MS, ctx.config.watch.interval * 750) : WATCH_STEP_TIMEOUT_MS);
     for (const name of new Set([...(priority ? [priority] : []), ...stages.keys()])) {
       if (name === 'accepted MCP writes' || name === 'queue' || foreground.has(name)) continue;
       const work = nextTurn.then(() => execute(name)).catch(error => ctx.out(errorMessage(error))).finally(() => memory.maintenance.delete(work));

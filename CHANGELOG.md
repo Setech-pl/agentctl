@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- STATUSJSON0288: Watch gives the first status sweep of a new state directory the full step budget instead of `interval * 750` ms, so MCP `status format=json` lists tasks right after start even under load; the short budget applies only while a complete snapshot exists to retain. / Watch daje pierwszemu odczytowi stanu w nowym katalogu stanu pełny budżet etapu zamiast `interval * 750` ms, więc MCP `status format=json` pokazuje zadania zaraz po starcie także pod obciążeniem; krótki budżet obowiązuje tylko, gdy istnieje pełna migawka do zachowania.
+
 - CONSULTBODY0287: CONSULT freezes the owner brief ahead of context references, shows its size and first line, and warns about empty context. / CONSULT zamraża opis właściciela przed referencjami kontekstu, pokazuje jego rozmiar i pierwszy wiersz oraz ostrzega o pustym kontekście.
 
 - CONSULTPIN0287: CONSULT pins explicit panel and synthesis models, rejects banned models, and previews effective models, efforts and effort changes. / CONSULT przypina jawnie wybrane modele panelu i syntezy, odrzuca zablokowane modele i pokazuje faktyczne modele, poziomy wysiłku oraz ich zmiany.

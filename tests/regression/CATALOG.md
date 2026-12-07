@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| STATUSJSON0288 | On a loaded host the first watch sweep exceeded interval * 750 ms, so only a heartbeat snapshot without rows, queue or capacity existed and MCP status format=json returned no tasks. | `tests/watchstall0286.test.ts` (`^STATUSJSON0288:`) | 0.27.11 | not proven: v0.27.10 has no snapshot publication cycle (it builds the snapshot inside the tick with the 20 s step budget), so the scenario passes there; the regression came with 520ae06/54ca6d2 after it. Measured: the scenario fails on b278031 and passes after the fix. |
 | CONSULTBODY0287 | CONSULT dropped prose after the YAML header, so panelists reviewed the repository instead of the owner’s proposal. | `tests/consult.test.ts` (`^CONSULTBODY0287:`) | 0.27.11 | fails on v0.27.10 (2 failing of 2) |
 | CONSULTPIN0287 | Matrix enforcement replaced explicit panel and synthesis orders, for example gpt-6.2-astra/high with gpt-6.2-sol/medium. | `tests/consult.test.ts` (`^CONSULTPIN0287:`) | 0.27.11 | fails on v0.27.10 (1 failing of 1) |
 | P19START0287 | The stdio fixture could confirm an order before the supervised watcher published its first queue heartbeat. | `tests/p19-stdio.test.ts` (`setup survives the death`) | 0.27.11 | not proven: The race was in fixture startup synchronization. The corrected scenario also passes with the preceding runtime. |
