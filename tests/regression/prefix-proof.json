@@ -193,6 +193,16 @@
       "BASE-DEFAULT: missing bases name the local default without network or substitution"
     ]
   },
+  "BOARDCPU0292": {
+    "rev": "v0.27.10",
+    "outcome": "IMPORT-ERROR",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "tests/boardcpu0292.test.ts",
+      "tests/boardcpu0292.test.ts"
+    ]
+  },
   "CLAUDEHOOK0266": {
     "rev": "v0.26.3",
     "outcome": "FAILS",
@@ -2572,6 +2582,16 @@
       "REMOTESTART0279: a remote start that fails before TASK.md removes the checkout it created",
       "REMOTESTART0279: after a readiness failure on the host, the same task id starts again with another agent",
       "REMOTESTART0279: a remote start that fails before TASK.md removes the checkout it created"
+    ]
+  },
+  "RETAIN0291": {
+    "rev": "v0.27.10",
+    "outcome": "IMPORT-ERROR",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "tests/retain0291.test.ts",
+      "tests/retain0291.test.ts"
     ]
   },
   "REVIEW0256-DOWNGRADE": {
