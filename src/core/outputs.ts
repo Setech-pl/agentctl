@@ -7,6 +7,7 @@ import path from 'node:path';
 import { parseRefYaml } from './ref-yaml.ts';
 import { z } from 'zod';
 import type { Context } from './context.ts';
+import type { Runner } from './runner.ts';
 import type { TaskRecord } from './taskstore.ts';
 import { inspectReport, reportFingerprint } from './report-state.ts';
 import { recordJournal, readJournal } from './journal.ts';
@@ -248,23 +249,79 @@ export function outputRepo(record: Pick<TaskRecord, 'repos'>, name: string, auth
   return resolveOutputRepo(record, name, author).repo;
 }
 
+type RefCheck = { branch: boolean; commit: boolean };
+type CheckRef = (repo: string, branch: string, sha: string, reportVersion: string) => Promise<RefCheck | undefined>;
+const statusRefCaches = new WeakMap<Runner, Map<string, RefCheck>>();
+
+/** Queue the uncached refs from one status sweep, then check them together by repository. */
+export function statusRefBatch(runner: Runner): { check: CheckRef; run(): Promise<void> } {
+  const cache = statusRefCaches.get(runner) ?? new Map<string, RefCheck>();
+  statusRefCaches.set(runner, cache);
+  const repos = new Map<string, {
+    branch: string; sha: string; key: string; resolve: (value: RefCheck | undefined) => void;
+  }[]>();
+  return {
+    check(repo, branch, sha, reportVersion) {
+      const key = JSON.stringify([repo, branch, sha, reportVersion]);
+      const hit = cache.get(key);
+      if (hit) return Promise.resolve(hit);
+      return new Promise(resolve => {
+        const refs = repos.get(repo) ?? [];
+        refs.push({ branch, sha, key, resolve });
+        repos.set(repo, refs);
+      });
+    },
+    async run() {
+      for (const [repo, refs] of repos) {
+        const git = (args: string[], input?: string) =>
+          runner.exec('git', ['-C', repo, ...args], { readOnly: true, timeoutMs: 5000, ...(input === undefined ? {} : { input }) });
+        const expressions = [...new Set(refs.map(ref => `${ref.sha}^{commit}`))];
+        const [branches, objects] = await Promise.all([
+          git(['for-each-ref', '--format=%(refname)', 'refs/heads']),
+          git(['cat-file', '--batch-check'], expressions.join('\n') + '\n'),
+        ]);
+        const heads = new Set(branches.stdout.trimEnd().split('\n'));
+        const lines = objects.stdout.trimEnd().split('\n');
+        const commits = new Map<string, boolean>();
+        if (objects.code === 0 && lines.length === expressions.length) {
+          for (const [i, expression] of expressions.entries()) {
+            const line = lines[i]!;
+            if (/^[0-9a-f]{40,64} commit \d+$/.test(line)) commits.set(expression, true);
+            else if (line === `${expression} missing`) commits.set(expression, false);
+          }
+        }
+        for (const { branch, sha, key, resolve } of refs) {
+          const commit = commits.get(`${sha}^{commit}`);
+          if (branches.code !== 0 || commit === undefined) { resolve(undefined); continue; }
+          const result = { branch: heads.has(`refs/heads/${branch}`), commit };
+          if (cache.size >= 4096) cache.delete(cache.keys().next().value!);
+          cache.set(key, result);
+          resolve(result);
+        }
+      }
+    },
+  };
+}
+
 /** Validation observes git; it never fetches, checks out or integrates anything. */
-export async function readOutputs(ctx: Context, record: TaskRecord, options: { cachedOnly?: boolean } = {}): Promise<OutputData> {
+export async function readOutputs(ctx: Context, record: TaskRecord, options: { cachedOnly?: boolean; final?: boolean; checkRef?: CheckRef; reuseRemote?: boolean } = {}): Promise<OutputData> {
   // The one gate of every consumer (status, get_report, pull_ready, cohort_show, events, base refs): a report still being written is not judged.
-  if (outputsPending(ctx.config, record, inspectReport(ctx.config, record, ctx.runner.now(), !record.attemptId), ctx.runner.now())) return { outputs: null, outputs_valid: false, outputs_errors: [], outputs_partial: false, outputs_pending: true };
+  const report = inspectReport(ctx.config, record, ctx.runner.now(), !record.attemptId);
+  if (outputsPending(ctx.config, record, report, ctx.runner.now())) return { outputs: null, outputs_valid: false, outputs_errors: [], outputs_partial: false, outputs_pending: true };
   let data: OutputData;
   try { data = parseOutputs(readReportText(ctx.config, record, record.report), { review: record.reviewOf != null }); }
   catch { return { outputs: null, outputs_valid: false, outputs_errors: ['no report'] }; }
-  if (!data.outputs) return data;
+  if (!data.outputs || options.final) return data;
   const remoteCache = record.host ? path.join(ctx.config.stateDir, record.window, 'remote-outputs.json') : undefined;
   const signature = remoteCache ? reportFingerprint(record.report) : undefined;
+  const remoteVersion = remoteCache ? JSON.stringify([record.host, record.repos, report.mtime]) : undefined;
   const localOnly = Boolean(remoteCache && (options.cachedOnly || cachedRequest() || ctx.hosts.connection(record.host!).unreachable));
-  if (remoteCache && localOnly) {
+  if (remoteCache && (localOnly || options.reuseRemote)) {
     try {
       const saved = JSON.parse(fs.readFileSync(remoteCache, 'utf8'));
-      if (saved.signature === signature && saved.data.outputs_valid) return saved.data;
+      if (saved.signature === signature && (localOnly || saved.version === remoteVersion) && saved.data.outputs_valid) return saved.data;
     } catch { /* not validated yet */ }
-    if (!record.repos.some(repo => repo.localPath && fs.existsSync(repo.localPath))) {
+    if (localOnly && !record.repos.some(repo => repo.localPath && fs.existsSync(repo.localPath))) {
       if (data.outputs.commits.length || data.outputs.integrate.length) return { ...data, outputs_valid: false, outputs_partial: true, outputs_errors: [...data.outputs_errors, `host ${record.host}: output references await validation on the host`] };
       return data;
     }
@@ -274,6 +331,7 @@ export async function readOutputs(ctx: Context, record: TaskRecord, options: { c
   const warnings = new Map<string, number>();
   const problems = new Map<string, number>();
   const note = (message: string): void => void problems.set(message, (problems.get(message) ?? 0) + 1);
+  const pending: (() => Promise<void>)[] = [];
   for (const ref of [...data.outputs.commits, ...data.outputs.integrate]) {
     const found = resolveRefRepo(ctx, record, ref.repo);
     if (!found.repo) {
@@ -285,21 +343,38 @@ export async function readOutputs(ctx: Context, record: TaskRecord, options: { c
     ref.repo = repo.name ?? path.basename(repo.path);
     const local = repo.localPath && fs.existsSync(repo.localPath) ? repo.localPath : undefined;
     const git = async (args: string[]) => (record.host ? ctx.hosts.forHost(record.host) : ctx.runner).exec('git', ['-C', repo.path, ...args], { readOnly: true, timeoutMs: 5000 });
-    try {
-      if (local && record.host) {
-        const tracked = await ctx.runner.exec('git', ['-C', local, 'show-ref', '--verify', '--quiet', `refs/remotes/${record.host}/${ref.branch}`], { readOnly: true, timeoutMs: 3000 });
-        if (tracked.code === 0 && (await ctx.runner.exec('git', ['-C', local, 'rev-parse', '--verify', '--end-of-options', `${ref.sha}^{commit}`], { readOnly: true, timeoutMs: 3000 })).code === 0) continue;
+    const batch = options.checkRef && report.signature !== undefined
+      ? options.checkRef(repo.path, ref.branch, ref.sha, `${report.signature}:${report.mtime}`)
+      : undefined;
+    const validate = async () => {
+      try {
+        const result = await batch;
+        if (result) {
+          if (!result.branch) note(`${ref.repo}: branch ${ref.branch} does not exist`);
+          if (!result.commit) note(`${ref.repo}: commit ${ref.sha} does not exist`);
+          return;
+        }
+        if (local && record.host) {
+          const tracked = await ctx.runner.exec('git', ['-C', local, 'show-ref', '--verify', '--quiet', `refs/remotes/${record.host}/${ref.branch}`], { readOnly: true, timeoutMs: 3000 });
+          if (tracked.code === 0 && (await ctx.runner.exec('git', ['-C', local, 'rev-parse', '--verify', '--end-of-options', `${ref.sha}^{commit}`], { readOnly: true, timeoutMs: 3000 })).code === 0) return;
+        }
+        if (localOnly) { note(`host ${record.host}: output references await validation on the host`); return; }
+        if ((await git(['show-ref', '--verify', '--quiet', `refs/heads/${ref.branch}`])).code !== 0) note(`${ref.repo}: branch ${ref.branch} does not exist`);
+        if ((await git(['rev-parse', '--verify', '--end-of-options', `${ref.sha}^{commit}`])).code !== 0) note(`${ref.repo}: commit ${ref.sha} does not exist`);
+      } catch (error) {
+        if (!(error instanceof HostUnreachable)) throw error;
+        note(`host ${record.host}: output references await validation on the host`);
       }
-      if (localOnly) { note(`host ${record.host}: output references await validation on the host`); continue; }
-      if ((await git(['show-ref', '--verify', '--quiet', `refs/heads/${ref.branch}`])).code !== 0) note(`${ref.repo}: branch ${ref.branch} does not exist`);
-      if ((await git(['rev-parse', '--verify', '--end-of-options', `${ref.sha}^{commit}`])).code !== 0) note(`${ref.repo}: commit ${ref.sha} does not exist`);
-    } catch (error) { if (!(error instanceof HostUnreachable)) throw error; note(`host ${record.host}: output references await validation on the host`); }
+    };
+    if (batch) pending.push(validate);
+    else await validate();
   }
+  for (const validate of pending) await validate();
   for (const [message, count] of problems) data.outputs_errors.push(count > 1 ? `${message} (${count} entries)` : message);
   if (warnings.size) data.outputs_warnings = [...warnings].map(([message, count]) => count > 1 ? `${message} (${count} entries)` : message);
   data.outputs_valid = data.outputs_errors.length === 0;
   if (!data.outputs_valid) data.outputs_partial = true;
-  if (remoteCache && !ctx.runner.dryRun && (!localOnly || data.outputs_valid)) await ctx.runner.writeFile(remoteCache, JSON.stringify({ signature, data }));
+  if (remoteCache && !ctx.runner.dryRun && (!localOnly || data.outputs_valid)) await ctx.runner.writeFile(remoteCache, JSON.stringify({ signature, version: remoteVersion, data }));
   return data;
 }
 

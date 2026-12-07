@@ -919,6 +919,16 @@
       "tests/field0279-gc.test.ts"
     ]
   },
+  "GITCACHE0294": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "GITCACHE0294: status batches open report refs and skips final tasks",
+      "GITCACHE0294: status batches open report refs and skips final tasks"
+    ]
+  },
   "H1": {
     "rev": "v0.22.3",
     "outcome": "FAILS",

@@ -13,7 +13,7 @@ import { fileVersion } from './file-version.ts';
 import { cachedRequest } from './response-budget.ts';
 import { tryFileLock } from './file-lock.ts';
 import { promptQueueView } from './prompt-queue.ts';
-import { readOutputs, dependencyVerdict, outputsPending, reviewVerdict, reviewVerdictAsOutput } from './outputs.ts';
+import { readOutputs, statusRefBatch, dependencyVerdict, outputsPending, reviewVerdict, reviewVerdictAsOutput } from './outputs.ts';
 import type { OutputData, OutputVerdict } from './outputs.ts';
 import path from 'node:path';
 import { inspectReport, type ReportState } from './report-state.ts';
@@ -240,6 +240,8 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
   const live = new Set(infos.filter(w => w.exitCode === undefined).map(w => w.plain));
   let queuedStarts: Set<string> | undefined;
   const rows: StatusRow[] = [];
+  const refBatch = statusRefBatch(runner);
+  const openReports: { record: TaskRecord; row: StatusRow }[] = [];
   const knownWindows = new Set<string>();
   // The records are copied: the loop annotates them (reportCandidate), and the caller's scan cache must stay pristine.
   const scanned = opts.records ?? { current: listTaskRecords(config), archived: opts.archived ? listArchivedRecords(config) : [] };
@@ -432,7 +434,12 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
       if (speed !== record.speed) await setHeaderFields(runner, taskFile(config, record.window), { speed }).catch(() => false);
     }
     // Still being written (no report-end yet, or not settled): readOutputs says `outputs_pending` and judges nothing.
-    const outputData = !shallow && reportReady ? await readOutputs(ctx, record, { cachedOnly: opts.cachedOnly || !!record.host && opts.remoteCachedOnly }) : undefined;
+    const hasOutputs = !shallow && reportReady;
+    const final = !!(record.closed || record.cancelled || archived || pulled);
+    const batchRefs = hasOutputs && !final && !record.host && !runner.dryRun;
+    const outputData = hasOutputs && !batchRefs ? await readOutputs(ctx, record, {
+      final, cachedOnly: opts.cachedOnly || !!record.host && opts.remoteCachedOnly, reuseRemote: true,
+    }) : undefined;
     let verdict: OutputVerdict | undefined;
     if (!shallow && reportReady) {
       try {
@@ -452,7 +459,8 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
       }
     }
     rows.push({
-      ...(outputData ? { ...outputData, verdict, decisionsCount: outputData.outputs?.decisions.length ?? 0, actionsCount: outputData.outputs?.actions.length ?? 0 } : {}),
+      ...(hasOutputs ? { verdict } : {}),
+      ...(outputData ? { ...outputData, decisionsCount: outputData.outputs?.decisions.length ?? 0, actionsCount: outputData.outputs?.actions.length ?? 0 } : {}),
       task: record.task,
       ...(record.host ? { host: record.host } : {}),
       promptQueue: shallow ? [] : promptQueueView(ctx, record.window, record),
@@ -518,10 +526,16 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
       continues: record.continues ?? null,
       reviewOf: record.reviewOf ?? null,
     });
+    if (batchRefs) openReports.push({ record, row: rows.at(-1)! });
     if (historical && reportVersion !== undefined && (reportMtime === undefined || runner.now() - reportMtime >= config.reportSettleS * 1000)) {
       historical.set(source, {version: reportVersion, row: rows.at(-1)!});
     }
   }
+  const openOutputs = Promise.all(openReports.map(async ({ record, row }) => {
+    const data = await readOutputs(ctx, record, { checkRef: refBatch.check });
+    Object.assign(row, data, { decisionsCount: data.outputs?.decisions.length ?? 0, actionsCount: data.outputs?.actions.length ?? 0 });
+  }));
+  await Promise.all([openOutputs, refBatch.run()]);
   // Windows of the session that agentctl has no state file for: never skipped silently.
   for (const window of opts.orphans === false ? [] : [...live].sort()) {
     if (window === WATCH_WINDOW || window === BOARD_WINDOW || window === MANAGER_WINDOW || knownWindows.has(window)) continue;
