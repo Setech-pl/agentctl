@@ -225,7 +225,7 @@ async function startResumed(ctx: Context, plan: ResumePlan, opts: ResumeOptions)
     // SPEED0277-GUARD: the Standard-speed overrides come after the user's flags and the hook wiring.
     const settings = config.agents[c.agent], hooks = [...(remoteArgs ?? wiring?.args ?? []), ...speedLaunchArgs(config, c.agent), ...agyLaunchArgs(c.agent, record.report)];
     const argv = c.originalPrompt ? buildAgentArgv(launch, settings, hooks) : buildResumeArgv(launch, settings, hooks, c.sessionId);
-    const command = await writeLaunchScript(execution, record.remoteDir ?? taskDir(config, c.window), argv, launchEnv, !c.host);
+    const command = await writeLaunchScript(execution, record.remoteDir ?? taskDir(config, c.window), argv, launchEnv, !c.host, true);
     const report = record.remoteReport ?? record.report;
     const note = pending && previousAttempt ? pending.replaceAll(previousAttempt, attempt.attemptId)
       : c.originalPrompt ? promptWithHeader({ model: c.model, effort: order.effort, prompt: prompt ?? pending!, report, reviewOf: record.reviewOf, ...promptExtras(config, { agent: c.agent, owner: record.owner, cohort: record.cohort }) }, attempt.attemptId)

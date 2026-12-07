@@ -363,7 +363,7 @@ async function startTasks(ctx: Context, requested: ResolvedSpec[], opts: NewOpti
     const remoteArgs = spec.host ? await installRemoteHooks(ctx, spec, record) : undefined;
 
     const settings = config.agents[spec.agent];
-    const commandLine = await writeLaunchScript(execution, spec.remoteDir ?? taskDir(config, spec.window), buildAgentArgv({ ...spec, command: providerCommand(config, spec.agent) }, settings, [...(remoteArgs ?? wiring?.args ?? []), ...speedLaunchArgs(config, spec.agent), ...agyLaunchArgs(spec.agent, spec.report)]), launchEnv, !spec.host);
+    const commandLine = await writeLaunchScript(execution, spec.remoteDir ?? taskDir(config, spec.window), buildAgentArgv({ ...spec, command: providerCommand(config, spec.agent) }, settings, [...(remoteArgs ?? wiring?.args ?? []), ...speedLaunchArgs(config, spec.agent), ...agyLaunchArgs(spec.agent, spec.report)]), launchEnv, !spec.host, true);
     // 5. window + agent
     const opened = await openAgentWindow(ctx, { ...guardRequest(spec), cwd: primary, env: {}, origin: opts.origin ?? (spec.autoReview ? 'start' : 'new'), sessionUp: spec.host ? await taskTmux.hasSession() : sessionUp });
     if (opened.code === 0 && spec.host) await ctx.hosts.windows().catch(() => []);

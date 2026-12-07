@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- BOARDCPU0292: The board waits at least four times as long as its last refresh took (a 1.6 s refresh no longer repeats every 2 s) and refreshes every 30 s after five minutes without a key; the next key refreshes at once. Task windows start their agent at nice 10, so watch, the board and the owner's own work keep the CPU first. / Board czeka co najmniej czterokrotność czasu ostatniego odświeżenia (odświeżenie trwające 1,6 s nie powtarza się już co 2 s), a po pięciu minutach bez klawisza odświeża co 30 s; następny klawisz odświeża od razu. Okna zadań uruchamiają agenta z nice 10, więc watch, board i praca właściciela mają pierwszeństwo do procesora.
+
 - RETAIN0291: Watch reads only the state folder; once an hour it moves tasks closed or cancelled more than `watch.archive_after_h` hours ago (default 24, 0 = off) to the archive folder, which watch never scans. Reports, worktrees and history stay; `agentctl archive` also moves cancelled tasks. / Watch czyta tylko katalog stanu; raz na godzinę przenosi zadania zamknięte lub anulowane dawniej niż `watch.archive_after_h` godzin (domyślnie 24, 0 = wyłączone) do archiwum, którego watch nie przegląda. Raporty, worktree i historia zostają; `agentctl archive` przenosi też anulowane zadania.
 
 - UPDATEREF0291: `agentctl-update --ref <branch>` deploys the fetched `origin/<branch>`, not a stale local branch of the same name. / `agentctl-update --ref <gałąź>` wdraża pobraną `origin/<gałąź>`, a nie starą lokalną gałąź o tej samej nazwie.

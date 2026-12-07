@@ -20,7 +20,7 @@ import {
   groupTitle,
   pulledTitle,
   bulkCloseLines,
-  boardRefreshMs,
+  boardRefreshMs, boardNextRefreshMs, BOARD_UNATTENDED_AFTER_MS,
   clearNotice,
   handleKey,
   helpLines,
@@ -204,6 +204,9 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
   };
   const noticeTimer = useRef<unknown>(undefined);
   const wallReadAt = useRef<number | null>(null);
+  /** BOARDCPU0292: when a key was last pressed and how long the last refresh took. */
+  const lastKeyAt = useRef(Date.now());
+  const lastRefreshMs = useRef(0);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; pendingView.current = null; if (noticeTimer.current !== undefined) timers.clear(noticeTimer.current); };
@@ -240,7 +243,7 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
     updateDiagnostics();
     const configStore = new ConfigStore(() => loadGlobalConfig(path.dirname(ctx.config.path), ctx.runner.now()), ctx.config);
     const scheduler = new RefreshScheduler(async () => {
-      const started = props.runtime ? performance.now() : 0;
+      const started = performance.now();
       const config = configStore.refresh(ctx.runner.now()).config;
       if (ctx.config !== config) {
         const warningChanged = ctx.config.reloadWarning !== config.reloadWarning;
@@ -250,6 +253,7 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
       // Closed/cancelled rows are detailed only while their section is listed (the `a` key).
       const snap = await loadBoard(ctx, current.current.selected, cache.current, PREVIEW_LINES, { deepClosed: current.current.showHidden });
       lastBoardRefresh = ctx.runner.now();
+      lastRefreshMs.current = performance.now() - started;
       if (!stopped) {
         const limitPending = pendingLimitRequests(ctx.config, ctx.runner.now()).length;
         update((s) => ({ ...applySnapshot(s, snap), limitPending }));
@@ -261,7 +265,7 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
       const now = props.runtime?.now() ?? Date.now();
       if (!stopped && current.current.mode.kind === 'wall') loadWall();
       else if (!stopped && wallBadgeDue(wallReadAt.current, now)) { wallReadAt.current = now; loadWall(true); }
-    }, () => boardRefreshMs(current.current.rows), (e) => {
+    }, () => boardNextRefreshMs(boardRefreshMs(current.current.rows), props.runtime ? 0 : lastRefreshMs.current, props.runtime ? 0 : Date.now() - lastKeyAt.current), (e) => {
       if (!stopped) update((s) => withLoadError(s, errorMessage(e).split('\n')[0] as string));
     }, props.runtime?.clock);
     refreshNow.current = () => scheduler.request();
@@ -382,6 +386,10 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
   const rowsForBody = Math.max(3, state.height - 5 - panel.length - (mline ? 1 : 0) - (state.disk ? 1 : 0) - (watchAge ? 1 : 0) - (limitBanner ? 1 : 0) - configBannerHeight);
   const previewRoom = Math.max(1, rowsForBody - (state.preview?.model ? 3 : 1));
   useInput((input, key) => {
+    // BOARDCPU0292: a key after an unattended stretch refreshes at once and restores the normal cadence.
+    const idleBefore = !props.runtime && Date.now() - lastKeyAt.current >= BOARD_UNATTENDED_AFTER_MS;
+    lastKeyAt.current = Date.now();
+    if (idleBefore) refreshNow.current();
     const result = handleKey(current.current, input, key, previewRoom);
     if (actionRunning.current && result.effects.some(e => !['quit', 'refresh', 'view', 'log', 'wall-load', 'wall-message', 'wall-read'].includes(e.type))) return;
     update(() => result.state);
