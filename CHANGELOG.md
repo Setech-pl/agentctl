@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- SNAPSTARVE0288B: Watch gives the snapshot publication cycle the full step budget when the retained complete snapshot is older than `max(3 × interval, 10 s)`, so a sweep longer than `interval * 750` ms no longer starves the snapshot (status stuck on old rows or "No tasks"). / Watch daje cyklowi publikacji migawki pełny budżet etapu, gdy zachowana pełna migawka jest starsza niż `max(3 × interwał, 10 s)`, więc odczyt dłuższy niż `interval * 750` ms nie głodzi już migawki (status nie utyka na starych wierszach ani „No tasks”).
+
 - STATUSJSON0288: Watch gives the first status sweep of a new state directory the full step budget instead of `interval * 750` ms, so MCP `status format=json` lists tasks right after start even under load; the short budget applies only while a complete snapshot exists to retain. / Watch daje pierwszemu odczytowi stanu w nowym katalogu stanu pełny budżet etapu zamiast `interval * 750` ms, więc MCP `status format=json` pokazuje zadania zaraz po starcie także pod obciążeniem; krótki budżet obowiązuje tylko, gdy istnieje pełna migawka do zachowania.
 
 - CONSULTBODY0287: CONSULT freezes the owner brief ahead of context references, shows its size and first line, and warns about empty context. / CONSULT zamraża opis właściciela przed referencjami kontekstu, pokazuje jego rozmiar i pierwszy wiersz oraz ostrzega o pustym kontekście.

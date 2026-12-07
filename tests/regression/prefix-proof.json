@@ -2700,6 +2700,13 @@
       "SNAP0247: stale MCP status uses durable state and fresh disk with dated capacity, and doctor warns"
     ]
   },
+  "SNAPSTARVE0288B": {
+    "rev": "v0.27.10",
+    "outcome": "PASSES",
+    "failed": 0,
+    "passed": 1,
+    "failing": []
+  },
   "SPEED0277-GUARD": {
     "rev": "v0.27.6",
     "outcome": "FAILS",

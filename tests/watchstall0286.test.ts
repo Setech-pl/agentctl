@@ -112,6 +112,49 @@ it('STATUSJSON0288: the first sweep is not cut at interval * 750 ms and publishe
   }
 });
 
+it('SNAPSTARVE0288B: a stale complete snapshot does not starve the sweep behind the interval budget', async () => {
+  const config = makeConfig(scratch.sub('starve-watch'), 'watch: {interval: 1}\n');
+  seedTask(config, 'FRESH-ROW', {closed: true});
+  const runner = new DiskRunner({dryRun: false, respond: new FakeTmux().respond});
+  // An old complete snapshot exists, but it is far older than max(3 * interval, 10 s): the short budget would only re-publish it.
+  fs.mkdirSync(config.stateDir, {recursive: true});
+  fs.writeFileSync(path.join(config.stateDir, 'mcp-state-snapshot.json'),
+    JSON.stringify({version: 1, at: runner.now() - 600_000, rows: [], queue: [], capacity: {providers: []}}));
+  const ctx = new Context(runner, config, () => {});
+  const gate = deferred();
+  const memory = new WatchMemory(async (name, work) => {
+    if (name === 'status collection') await gate.promise;
+    return work();
+  });
+  const deadlines = new Map<number, () => void>();
+  let elapsed = 0;
+  const tick = watchTick(ctx, memory, notifier, {backgroundStarts: true, stepClock: {
+    now: () => elapsed,
+    schedule(expire, delay) {
+      deadlines.set(delay, expire);
+      return () => { if (deadlines.get(delay) === expire) deadlines.delete(delay); };
+    },
+  }});
+  try {
+    await new Promise<void>(resolve => setImmediate(resolve));
+    // The sweep outlasts interval * 750 ms; with a stale snapshot only the full step budget may be armed for the cycle.
+    const heartbeat = deadlines.get(750);
+    elapsed = 750;
+    heartbeat?.();
+    gate.resolve();
+    await tick;
+    const snapshot = JSON.parse(fs.readFileSync(path.join(config.stateDir, 'mcp-state-snapshot.json'), 'utf8'));
+    assert.equal(snapshot.degraded, undefined);
+    assert.ok(snapshot.rows.some((row: {task: string}) => row.task === 'FRESH-ROW'));
+  } finally {
+    gate.resolve();
+    await tick;
+    await Promise.allSettled(memory.maintenance);
+    memory.launchHealth.close();
+    memory.archive.close();
+  }
+});
+
 it('WATCHSTALL0286: the third worker starts in safe mode after two slow stall restarts', async () => {
   const config = makeConfig(scratch.sub('safe-watch'));
   const runner = new DiskRunner({dryRun: false});

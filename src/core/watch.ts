@@ -697,7 +697,11 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
     const complete = (() => {
       let known = memory.snapshot;
       if (!known) try { known = JSON.parse(fs.readFileSync(watchSnapshotPath(ctx.config), 'utf8')); } catch { /* no snapshot yet */ }
-      return Boolean(known?.capacity) && Array.isArray(known?.queue) && Array.isArray(known?.rows);
+      // SNAPSTARVE0288B: a retained snapshot older than max(3 * interval, 10 s) means the short budget keeps cutting the sweep and only
+      // re-publishes the old copy, so the cycle gets the full step budget until a fresh complete snapshot exists.
+      const age = ctx.runner.now() - Number(known?.at);
+      const fresh = Number.isFinite(age) && age <= Math.max(3 * ctx.config.watch.interval * 1000, 10_000);
+      return fresh && Boolean(known?.capacity) && Array.isArray(known?.queue) && Array.isArray(known?.rows);
     })();
     const snapshot = memory.steps.run(ctx, watchLogPath(ctx), 'snapshot publication cycle', async signal => {
       signal.addEventListener('abort', () => snapshotCycle.abort(), {once: true});
