@@ -27,9 +27,9 @@ const LINE_ORDER: TaskState[][] = [['needs-attention'], ['working', 'background'
  * One short line for the tmux status bar: "📱 2⚙ 1✓ 1? 3⧗" (the last one: tasks in the queue), then the plans "C 62% · X 18%" (usage.status_line); the 📱 in front means away is on. The count of tasks per state, zero counts left out; reports that were
  * already pulled do not count as ✓ (nothing is left to do with them). Empty when there is nothing to show.
  */
-export function tmuxLine(rows: StatusRow[], icons: Record<TaskState, string> | null, queued = 0, plan = '', away = false): string {
+export function tmuxLine(rows: StatusRow[], icons: Record<TaskState, string> | null, queued = 0, plan = '', away = false, stale = false): string {
   const set = icons ?? DEFAULT_WINDOW_ICONS;
-  const parts: string[] = [];
+  const parts: string[] = stale ? ['stale'] : [];
   for (const states of LINE_ORDER) {
     const count = rows.filter((r) => states.includes(r.state) && !(r.state === 'report-ready' && r.pulled !== null)).length;
     if (count > 0) parts.push(`${count}${set[states[0] as TaskState]}`);
@@ -60,8 +60,7 @@ export async function statusTmuxLine(ctx: Context): Promise<string> {
     plan = planStatusLine(readPlans(ctx.config, reader, now), now);
     reader.save();
   }
-  const line = tmuxLine(shownRows(rows, false), ctx.config.watch.windowIcons, queued, plan, readAway(ctx.config).on);
-  return stale ? ['stale', line].filter(Boolean).join(' ') : line;
+  return tmuxLine(shownRows(rows, false), ctx.config.watch.windowIcons, queued, plan, readAway(ctx.config).on, stale);
 }
 
 /**
