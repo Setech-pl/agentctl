@@ -177,7 +177,7 @@ export interface GlobalConfig extends Layer {
    * `agentctl watch`: poll interval, how long an idle task may wait before it is worth a notification, and the state icons
    * in front of the tmux window names (`null`: the windows keep their plain names).
    */
-  watch: { idleConfirmTicks: number; interval: number; waitingAfter: number; windowIcons: Record<TaskState, string> | null; statusLine: boolean; /** `watch.native_state` (default true): settle working/idle windows from the agents' session files and skip their screen capture. */ nativeState?: boolean; /** `watch.stale_alarm_s` (default 300): a watch snapshot older than this raises the dead-watch alarm (WATCHDEAD0279). */ staleAlarmS?: number };
+  watch: { idleConfirmTicks: number; interval: number; waitingAfter: number; windowIcons: Record<TaskState, string> | null; statusLine: boolean; /** `watch.native_state` (default true): settle working/idle windows from the agents' session files and skip their screen capture. */ nativeState?: boolean; /** `watch.stale_alarm_s` (default 300): a watch snapshot older than this raises the dead-watch alarm (WATCHDEAD0279). */ staleAlarmS?: number; /** `watch.archive_after_h` (default 24, 0 = off): watch moves the state of tasks closed longer ago to the archive folder (RETAIN0291). */ archiveAfterH?: number };
   /** Notifications: events from the agents themselves, what a click on a notification does, the verdict line of a report. */
   notify: NotifySettings;
   /** Away mode: when the phone gets notifications. */
@@ -431,7 +431,7 @@ export const LIMITS_KEYS = [...AGENT_NAMES, 'count_external', 'count_report_read
 export const DEFAULTS_KEYS = ['agent', 'model', 'effort', 'remote_control'];
 export const LINK_KEYS = ['from', 'to'];
 export const AGENT_KEYS = ['env', 'accepts_busy_prompt', 'flags', 'effort_args', 'ready_pattern', 'ready_timeout', 'trust_timeout', 'trust_pattern', 'dialog_pattern', 'working_pattern', 'delivery_pattern', 'interrupt_key', 'footer_patterns', 'question_pattern', 'async_question_pattern', 'approval_pattern', 'limit_patterns', 'background_patterns', 'overload_patterns'];
-export const WATCH_KEYS = ['interval', 'waiting_after', 'window_icons', 'status_line', 'idle_confirm_ticks', 'native_state', 'stale_alarm_s'];
+export const WATCH_KEYS = ['interval', 'waiting_after', 'window_icons', 'status_line', 'idle_confirm_ticks', 'native_state', 'stale_alarm_s', 'archive_after_h'];
 export const NOTIFY_KEYS = ['attention_after_min', 'backend', 'events', 'turn_end', 'terminal_app', 'verdict_pattern', 'ntfy', 'mcp_writes', 'mcp_writes_interval_s'];
 export const NTFY_KEYS = ['server', 'topic', 'token', 'events', 'priority', 'include_verdict', 'include_question', 'click_url', 'always'];
 export const AWAY_KEYS = ['auto_idle'];
@@ -773,6 +773,10 @@ function parseWatch(v: unknown, p: Problems): GlobalConfig['watch'] {
   if (v.native_state !== undefined) {
     if (typeof v.native_state === 'boolean') watch.nativeState = v.native_state;
     else p.add('config.watch.native_state must be true or false');
+  }
+  if (v.archive_after_h !== undefined) {
+    if (typeof v.archive_after_h === 'number' && Number.isFinite(v.archive_after_h) && v.archive_after_h >= 0) watch.archiveAfterH = v.archive_after_h;
+    else p.add('config.watch.archive_after_h must be hours >= 0 (0 turns automatic archiving off)');
   }
   for (const [key, field] of [['interval', 'interval'], ['waiting_after', 'waitingAfter'], ['stale_alarm_s', 'staleAlarmS']] as const) {
     if (v[key] === undefined) continue;

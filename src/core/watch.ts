@@ -109,6 +109,8 @@ export class WatchMemory {
   snapshot?: Record<string, unknown>;
   sizeSample?: Promise<void> | undefined;
   integrationAt = -Infinity;
+  /** RETAIN0291: last automatic archive of old closed tasks. */
+  archiveAt = -Infinity;
   lastTickAt?: number;
   /** Windows that got a state icon from this watcher (plain name -> tmux window ID, if known): they get their plain names back. */
   readonly decorated = new Map<string, string>();
@@ -400,7 +402,7 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
       memory.closedConfig = ctx.config;
       memory.closedRows = new WeakMap();
     }
-    return collectStatus(ctx, {progress: false, archived: true, verifyWatchLoss: true, records: await statusInventory(), watchClosedRows: memory.closedRows});
+    return collectStatus(ctx, {progress: false, archived: false, verifyWatchLoss: true, records: {current: (await statusInventory()).current, archived: []}, watchClosedRows: memory.closedRows});
   };
   // Start both stores together. The recovery stage joins the same in-flight current-store scan.
   const inventoryReady = isolated ? undefined : inventory();
@@ -438,6 +440,16 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
   stage('host yield', () => reconcileHostYield(ctx));
   stage('queue', () => queueTick(ctx, memory.queue, notifier, { self: options.self, signal: options.signal, log: startLog, acceptedWrites: false }), 'accepted MCP writes');
   stage('WALL maintenance', () => maintainWall(ctx));
+  // RETAIN0291: closed tasks older than watch.archive_after_h leave the state folder once an hour, so every tick reads only live work.
+  stage('retention', async () => {
+    const hours = ctx.config.watch.archiveAfterH ?? 24;
+    const now = ctx.runner.now();
+    if (hours <= 0 || now - memory.archiveAt < 60 * 60_000) return;
+    memory.archiveAt = now;
+    const {archiveClosed} = await import('./archive.ts');
+    const result = await archiveClosed(ctx, {olderThanMs: hours * 3_600_000});
+    if (result.moved.length) await ctx.runner.appendFile(watchLogPath(ctx), `${new Date(now).toISOString()}  retention: archived ${result.moved.length} task(s) closed more than ${hours} h ago\n`);
+  });
   stage('limit requests', () => maintainLimitRequests(ctx));
   const tickAt = ctx.runner.now();
   if (memory.lastTickAt === undefined) {
@@ -679,7 +691,7 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
   });
   if (isolated) stages.get('integration GC proposals')!.budget = 121_000;
   if (options.safeMode) {
-    const keep = new Set(['state write recovery', 'accepted MCP writes', 'queue', 'launch health', 'status collection',
+    const keep = new Set(['state write recovery', 'retention', 'accepted MCP writes', 'queue', 'launch health', 'status collection',
       'task delivery and reports', 'report discovery', 'report deliveries', 'journal transitions', 'transitions', 'snapshot preparation',
       'degraded snapshot', 'state write recovery event']);
     for (const name of stages.keys()) if (!keep.has(name)) stages.delete(name);

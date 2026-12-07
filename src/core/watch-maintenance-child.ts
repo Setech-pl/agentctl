@@ -8,7 +8,7 @@ import { configureMeasurements } from './fs-measure.ts';
 import { watchIntegrationGc } from './integration-gc.ts';
 import { runAutoGc } from './auto-gc.ts';
 import { collectStatus, statusCollectStats } from './status.ts';
-import { snapshotRecords } from './taskstore.ts';
+import { currentRecords, snapshotRecords } from './taskstore.ts';
 import { buildMcpSnapshot } from './mcp-tools.ts';
 import { syncWatchReport } from './report-detect.ts';
 import { loadGlobalConfig } from './config.ts';
@@ -60,7 +60,8 @@ async function main(): Promise<unknown> {
       await runAutoGc(ctx, job.volumes, job.held, stop.signal, false);
       return null;
     case 'status': {
-      const rows = await collectStatus(ctx, {progress: false, archived: true, verifyWatchLoss: true, records: await snapshotRecords(config, true), watchClosedRows: new WeakMap()});
+      // RETAIN0291: archived tasks are history; reading them every tick starved watch with thousands of records.
+      const rows = await collectStatus(ctx, {progress: false, archived: false, verifyWatchLoss: true, records: await currentRecords(config, true), watchClosedRows: new WeakMap()});
       return {rows, stats: statusCollectStats()};
     }
     case 'reports': {

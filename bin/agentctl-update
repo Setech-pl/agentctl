@@ -213,6 +213,11 @@ main() {
   fi
 
   local failed='' touched_watch=0 health_since
+  # RETAIN0291: a branch name means the fetched remote branch, never a stale local branch of the same name.
+  if git -C "$repo" rev-parse --verify -q "refs/remotes/origin/$ref" >/dev/null 2>&1; then
+    ref="origin/$ref"
+    echo "ref resolved to $ref ($(git -C "$repo" rev-parse --short "$ref"))"
+  fi
   if [ -e "$stable" ]; then
     run git -C "$stable" checkout --detach "$ref" || failed='candidate checkout'
   else

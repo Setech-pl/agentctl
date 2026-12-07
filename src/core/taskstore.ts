@@ -527,7 +527,7 @@ async function scanNames<T>(names: readonly string[], scan: (name: string) => Pr
   return results;
 }
 
-async function scanRecordsIn(dir: string, asyncIO: boolean): Promise<TaskRecord[]> {
+export async function scanRecordsIn(dir: string, asyncIO: boolean): Promise<TaskRecord[]> {
   let files = recordScanCache.get(dir);
   if (!files) {
     files = new Map();
@@ -695,6 +695,11 @@ export class TaskRecordIndex {
 export async function snapshotRecords(config: GlobalConfig, asyncIO = false): Promise<RecordScan> {
   const [current, archived] = await Promise.all([scanRecordsIn(config.stateDir, asyncIO), scanRecordsIn(archiveDir(config), asyncIO)]);
   return { current, archived, all: [...current, ...archived] };
+}
+
+/** RETAIN0291: the live inventory of watch – the state folder only, never the archive folder. */
+export async function currentRecords(config: GlobalConfig, asyncIO = false): Promise<{ current: TaskRecord[]; archived: TaskRecord[] }> {
+  return { current: await scanRecordsIn(config.stateDir, asyncIO), archived: [] };
 }
 
 /** Bounded full-ID lookup for queue authors: current canonical folder, then its archive folder. */

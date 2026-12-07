@@ -43,10 +43,11 @@ test('FIELD0253-ADMISSION: a late 1200-task status sweep cannot stop accepted or
   }};
   const tick = () => watchTick(ctx, memory, notifier, {stepClock});
   const snapshot = () => JSON.parse(fs.readFileSync(watchSnapshotPath(config), 'utf8'));
-  // A stalled sweep must preserve the last good 1,200 rows with their original timestamp.
+  // A stalled sweep must preserve the last good rows with their original timestamp.
+  // RETAIN0291: the 1,199 archived tasks are history; watch rows hold live work only.
   await tick();
   const baseline = snapshot();
-  assert.equal(baseline.rows?.length, 1200);
+  assert.equal(baseline.rows?.length, 1);
   const exec = runner.exec.bind(runner);
   runner.exec = async (cmd: string, args: string[], opts?: ExecOptions) => {
     if (cmd === 'tmux' && args[0] === 'capture-pane' && args.includes(busy.id)) {
@@ -89,12 +90,12 @@ test('FIELD0253-ADMISSION: a late 1200-task status sweep cannot stop accepted or
     for (let i = 0; i < 500 && !memory.statusSweep; i++) await new Promise<void>(resolve => setImmediate(resolve));
     const firstRows = memory.statusSweep?.rows;
     assert.ok(firstRows, 'the original sweep eventually completed');
-    assert.equal(firstRows.filter(row => row.archived).length, 1199);
+    assert.equal(firstRows.filter(row => row.archived).length, 0, 'RETAIN0291: watch never reads the archive');
     assert.ok(firstRows.some(row => row.task === 'SLOW'));
     assert.ok(!firstRows.some(row => row.task === 'WAITING'), 'the original sweep predates the second tick admission');
     await tick();
     const result = snapshot();
-    assert.ok(result.rows?.length >= 1200, fs.readFileSync(watchLogPath(ctx), 'utf8').split('\n').slice(-7).join('\n'));
+    assert.ok(result.rows?.length >= 1, fs.readFileSync(watchLogPath(ctx), 'utf8').split('\n').slice(-7).join('\n'));
   } finally {
     release();
     await first;
