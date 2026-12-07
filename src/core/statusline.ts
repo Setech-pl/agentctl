@@ -47,7 +47,7 @@ export async function statusTmuxLine(ctx: Context): Promise<string> {
   try {
     const snapshot = JSON.parse(await fs.readFile(watchSnapshotPath(ctx.config), 'utf8'));
     if (snapshot?.version === 1 && Number.isFinite(snapshot.at) && snapshot.at <= now
-      && Array.isArray(snapshot.rows) && snapshot.rows.every(row => typeof row?.state === 'string')) {
+      && Array.isArray(snapshot.rows) && snapshot.rows.every((row: StatusRow | null) => typeof row?.state === 'string')) {
       rows = snapshot.rows;
       stale = now - snapshot.at > WATCH_STALE_MS;
     }
