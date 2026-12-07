@@ -347,6 +347,8 @@ status-interval 10
 `<this agentctl>` to bezwzględna ścieżka node'a i skryptu tego checkoutu z bieżącym `AGENTCTL_HOME`, a nie goły `agentctl`, bo `PATH` serwera tmux często go nie zawiera.
 To zastępuje `status-right` sesji; cofniesz przez `tmux set-option -u -t agentctl: status-right`. Pasek zostawisz w spokoju przez `watch --tmux --no-status-line` albo `watch.status_line: false`.
 
+Pasek odczytuje liczniki zadań z migawki watch. Pokazuje `stale`, gdy liczniki mają ponad dwie minuty lub migawka jest niedostępna.
+
 ## Zamykanie i ukrywanie zadań
 
 Trzy różne rzeczy, od najlżejszej:

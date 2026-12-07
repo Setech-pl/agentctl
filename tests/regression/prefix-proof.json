@@ -2784,6 +2784,19 @@
       "tests/watch-snapshot.test.ts"
     ]
   },
+  "TMUXSNAP0294": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "TMUXSNAP0294: status --tmux-line uses snapshot rows without querying tmux or migrating state",
+      "TMUXSNAP0294: status --tmux-line marks old and missing snapshots without collecting status",
+      "through the CLI",
+      "TMUXSNAP0294: status --tmux-line uses snapshot rows without querying tmux or migrating state",
+      "TMUXSNAP0294: status --tmux-line marks old and missing snapshots without collecting status"
+    ]
+  },
   "UPDATE0278-LINKS": {
     "rev": "v0.27.7",
     "outcome": "FAILS",

@@ -1,13 +1,15 @@
+import fs from 'node:fs/promises';
 import { instanceName } from './instance.ts';
 import type { Context } from './context.ts';
 import { DEFAULT_WINDOW_ICONS } from './icons.ts';
 import type { StatusRow } from './status.ts';
 import { readAway } from './away.ts';
-import { collectStatus, shownRows } from './status.ts';
+import { shownRows } from './status.ts';
 import { readQueue } from './queue.ts';
 import { openReader, readPlans } from './usage.ts';
 import { planStatusLine } from './usage-report.ts';
 import type { TaskState } from './state.ts';
+import { WATCH_STALE_MS, watchSnapshotPath } from './watch-snapshot.ts';
 
 /** The queue in the line: "3⧗" is three tasks waiting for a free window or for another task. */
 export const QUEUE_ICON = '⧗';
@@ -39,15 +41,27 @@ export function tmuxLine(rows: StatusRow[], icons: Record<TaskState, string> | n
 }
 
 export async function statusTmuxLine(ctx: Context): Promise<string> {
+  const now = ctx.runner.now();
+  let rows: StatusRow[] = [];
+  let stale = true;
+  try {
+    const snapshot = JSON.parse(await fs.readFile(watchSnapshotPath(ctx.config), 'utf8'));
+    if (snapshot?.version === 1 && Number.isFinite(snapshot.at) && snapshot.at <= now
+      && Array.isArray(snapshot.rows) && snapshot.rows.every(row => typeof row?.state === 'string')) {
+      rows = snapshot.rows;
+      stale = now - snapshot.at > WATCH_STALE_MS;
+    }
+  } catch { /* watch has not published a readable snapshot */ }
   // Waiting and starting entries count; a failed one is waiting for a human, not for a window.
   const queued = readQueue(ctx.config).filter((e) => e.status !== 'failed').length;
   let plan = '';
   if (ctx.config.usage.statusLine) {
     const reader = openReader(ctx.config);
-    plan = planStatusLine(readPlans(ctx.config, reader, ctx.runner.now()), ctx.runner.now());
+    plan = planStatusLine(readPlans(ctx.config, reader, now), now);
     reader.save();
   }
-  return tmuxLine(shownRows(await collectStatus(ctx, { progress: false }), false), ctx.config.watch.windowIcons, queued, plan, readAway(ctx.config).on);
+  const line = tmuxLine(shownRows(rows, false), ctx.config.watch.windowIcons, queued, plan, readAway(ctx.config).on);
+  return stale ? ['stale', line].filter(Boolean).join(' ') : line;
 }
 
 /**

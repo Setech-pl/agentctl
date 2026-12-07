@@ -347,6 +347,8 @@ status-interval 10
 `<this agentctl>` is the absolute path of node and of this checkout's script with the current `AGENTCTL_HOME`, not a bare `agentctl`, because the tmux server's `PATH` often does not
 contain it. This replaces the session's `status-right`; undo with `tmux set-option -u -t agentctl: status-right`. Leave the bar alone with `watch --tmux --no-status-line` or `watch.status_line: false`.
 
+The bar reads task counts from the watch snapshot. It shows `stale` when the counts are over two minutes old or the snapshot is unavailable.
+
 ## Closing and hiding tasks
 
 Three different things, from the lightest:

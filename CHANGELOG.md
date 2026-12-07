@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- TMUXSNAP0294: The tmux status bar reads task counts from the watch snapshot and shows `stale` when the snapshot is missing or more than two minutes old. / Pasek statusu tmux czyta liczniki zadań z migawki watch i pokazuje `stale`, gdy migawki brakuje lub ma ponad dwie minuty.
+
 - GITCACHE0294: Status batches local Git checks for open reports and reuses their results until the report changes. It skips Git checks for closed, cancelled, archived and already-pulled reports. / Status grupuje lokalne kontrole Git otwartych raportów i zachowuje wyniki do zmiany raportu. Pomija kontrole Git raportów zamkniętych, anulowanych, zarchiwizowanych i już pobranych zadań.
 
 - BOARDCPU0292: The board waits at least four times as long as its last refresh took (a 1.6 s refresh no longer repeats every 2 s) and refreshes every 30 s after five minutes without a key; the next key refreshes at once. Task windows start their agent at nice 10, so watch, the board and the owner's own work keep the CPU first. / Board czeka co najmniej czterokrotność czasu ostatniego odświeżenia (odświeżenie trwające 1,6 s nie powtarza się już co 2 s), a po pięciu minutach bez klawisza odświeża co 30 s; następny klawisz odświeża od razu. Okna zadań uruchamiają agenta z nice 10, więc watch, board i praca właściciela mają pierwszeństwo do procesora.
