@@ -1,3 +1,4 @@
+import { pollJson } from './poll-cache.ts';
 import { readTaskSessions, sessionsFile } from './usage.ts';
 import { DEFAULT_PROVIDERS } from './providers/types.ts';
 import { provider, alternatives, PROVIDER_IDS } from './providers/registry.ts';
@@ -48,7 +49,7 @@ export function eventsLogPath(ctx: Context): string {
 /** The stored event of a task; one from before the task (re)started does not count. */
 export function readStoredEvent(config: Context['config'], record: Pick<TaskRecord, 'window' | 'started' | 'attemptStarted'>): StoredEvent | undefined {
   try {
-    const data: unknown = JSON.parse(fs.readFileSync(path.join(taskDir(config, record.window), 'event.json'), 'utf8'));
+    const data: unknown = pollJson(path.join(taskDir(config, record.window), 'event.json'));
     if (!isObject(data) || typeof data.at !== 'string') return undefined;
     const outcome = data.outcome;
     if (outcome !== 'error' && outcome !== 'needs-input' && outcome !== 'turn-complete' && outcome !== 'limited' && outcome !== 'overloaded') return undefined;

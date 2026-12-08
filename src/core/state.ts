@@ -126,6 +126,8 @@ export interface StateInput {
   /** Screen of the window; ignored when the window is gone. */
   screen: string;
   settings: Pick<AgentSettings, 'trustPattern' | 'workingPattern' | 'questionPattern' | 'limitPatterns' | 'readyPattern'> & Partial<Pick<AgentSettings, 'backgroundPatterns' | 'overloadPatterns' | 'approvalPattern' | 'asyncQuestionPattern' | 'idleRequiresInput' | 'readyPattern'>>;
+  /** A classification already computed with these settings. */
+  screenState?: ScreenState | undefined;
   /** The report file exists and was written after the task started. */
   reportReady: boolean;
   /** The last event the agent sent, if any. */
@@ -138,7 +140,7 @@ export interface StateInput {
  */
 export function taskState(input: StateInput): TaskState {
   if (!input.alive) return input.reportReady ? 'report-ready' : 'dead';
-  const screen = classifyScreen(input.screen, input.settings);
+  const screen = input.screenState ?? classifyScreen(input.screen, input.settings);
   if (screen === 'needs-trust' || screen === 'needs-input') return screen;
   if (input.reportReady && screen === 'overloaded') return 'report-ready';
   if (screen === 'limited' || screen === 'overloaded') return screen;

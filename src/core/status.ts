@@ -9,14 +9,15 @@ import type { LaunchExit } from './start-failure.ts';
 import { readQueue } from './queue.ts';
 import { provider, matchesProviderCommand, isProviderLauncher } from './providers/registry.ts';
 import { atomicWriteFile, stateWriteFailure } from './atomic-file.ts';
+import { pollCacheGet, pollCacheSet } from './poll-cache.ts';
 import { fileVersion } from './file-version.ts';
 import { cachedRequest } from './response-budget.ts';
 import { tryFileLock } from './file-lock.ts';
 import { promptQueueView } from './prompt-queue.ts';
-import { readOutputs, statusRefBatch, dependencyVerdict, outputsPending, reviewVerdict, reviewVerdictAsOutput } from './outputs.ts';
+import { readOutputs, statusRefBatch, outputsPending } from './outputs.ts';
 import type { OutputData, OutputVerdict } from './outputs.ts';
 import path from 'node:path';
-import { inspectReport, type ReportState } from './report-state.ts';
+import { inspectReport, readReportFacts, type ReportState } from './report-state.ts';
 import { sessionQuestion } from './codex-question.ts';
 import { menuOptionLines } from './answer.ts';
 import { findCandidates, shortPath } from './report-detect.ts';
@@ -168,6 +169,8 @@ export function guessAgent(screen: string): AgentName {
 }
 
 export interface CollectOptions {
+  /** Use one local tmux activity sample to reuse settled screens. */
+  watchPanes?: boolean;
   /** Watch retains settled closed rows until their header or report changes. */
   watchClosedRows?: WeakMap<TaskRecord, { version: string; row: StatusRow }>;
   /** Board refresh uses remote samples published by watch. */
@@ -233,14 +236,19 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
   // Nested planners inherit the MCP request contract too, without relying on facade-local wrappers.
   if (cachedRequest()) opts = { ...opts, cachedOnly: true };
   const { runner, tmux, config } = ctx;
-  const infos = (await Promise.all([ctx.localTmux.windows(), ctx.hosts.windows(opts.cachedOnly || opts.remoteCachedOnly, opts.records?.current)])).flat();
+  const collectStarted = Date.now();
+  const [local, remote, markers] = await Promise.all([
+    ctx.localTmux.windows(), ctx.hosts.windows(opts.cachedOnly || opts.remoteCachedOnly, opts.records?.current),
+    opts.watchPanes ? ctx.localTmux.paneMarkers() : undefined,
+  ]);
+  const infos = [...local, ...remote];
   const windowByName = new Map(infos.map(info => [info.plain, info]));
   const windowHosts = new Set(infos.map(info => info.host ?? ''));
   let verifiedWindows: ReturnType<typeof ctx.localTmux.windows> | undefined;
   const live = new Set(infos.filter(w => w.exitCode === undefined).map(w => w.plain));
   let queuedStarts: Set<string> | undefined;
   const rows: StatusRow[] = [];
-  const refBatch = statusRefBatch(runner);
+  const refBatch = statusRefBatch(runner, opts.watchPanes);
   const openReports: { record: TaskRecord; row: StatusRow }[] = [];
   const knownWindows = new Set<string>();
   // The records are copied: the loop annotates them (reportCandidate), and the caller's scan cache must stay pristine.
@@ -262,7 +270,6 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
     }
   }
   const tokenRecords: TaskRecord[] = [];
-  const collectStarted = Date.now();
   const stats = { captures: 0, reused: 0, windows: 0 };
   // One read of the Claude session registry per collection (per CLAUDE_CONFIG_DIR), only when a Claude task needs it.
   const registries = new Map<string, Map<string, ClaudeLive>>();
@@ -278,6 +285,29 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
       clearTimeout(timer);
     }
   }
+  // Queue captures before classifying rows. Each lane holds at most one tmux capture (including its styled fallback).
+  const lanes = Array.from({ length: 4 }, () => Promise.resolve());
+  let nextLane = 0;
+  const scheduleCapture = <T>(capture: () => Promise<T>): Promise<T> => {
+    const lane = nextLane++ % lanes.length;
+    const pending = lanes[lane]!.then(capture);
+    lanes[lane] = pending.then(() => {}, () => {});
+    return pending;
+  };
+  type SettledScreen = { text: string; settings: string; classification: ReturnType<typeof classifyScreen>; relaxed?: ReturnType<typeof classifyScreen> };
+  const screenSettings = new Map<object, string>();
+  const captureLocal = (record: TaskRecord) => {
+    const marker = markers?.get(ctx.localTmux.resolve(record.window, local, record.windowId)?.id ?? '');
+    const key = `pane:${config.stateDir}:${config.session}:${record.window}`;
+    const version = marker && JSON.stringify([marker.marker, record.attemptId ?? record.started, record.deliveryStartedAt]);
+    const saved = pollCacheGet<SettledScreen>(key, version);
+    if (saved !== undefined) return { saved, key, version };
+    const pending = scheduleCapture(() => ctx.localTmux.capture(record.window, undefined, infos, record.windowId, undefined, marker?.pane));
+    // tmux's activity clock has one-second resolution. A capture from the same second cannot prove the screen has settled.
+    return { pending, key, version: marker && marker.activity * 1000 + 1000 <= collectStarted ? version : undefined };
+  };
+  const captures = new Map(markers && records.filter(({record}) => !record.host && live.has(record.window))
+    .map(({record}) => [record, captureLocal(record)] as const));
   let sinceYield = 0;
   for (const { source, record, archived } of records) {
     // The synchronous sections of this loop are long with hundreds of archived tasks; yield so keys interleave.
@@ -335,20 +365,23 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
     }
     let screenText = '';
     let screenRead = !alive;
+    const sampled = captures.get(record);
     if (alive && !unreachable) {
       stats.windows++;
       const now = runner.now();
       const nativeKey = `${config.stateDir}:${record.window}`;
       const identity = `${record.attemptId ?? record.started}:${record.windowId ?? ''}`;
       let verdict: NativeVerdict | undefined;
-      try { verdict = !archived && nativeEligible(config, record, now) ? nativeVerdict(config, record, record.agent === 'claude' ? registryOf(record) : new Map(), now) : undefined; } catch { verdict = undefined; }
+      try { verdict = !sampled && !archived && nativeEligible(config, record, now) ? nativeVerdict(config, record, record.agent === 'claude' ? registryOf(record) : new Map(), now) : undefined; } catch { verdict = undefined; }
       const kept = verdict?.phase ? nativeScreens.get(nativeKey) : undefined;
-      const eventAt = Date.parse(readStoredEvent(config, record)?.at ?? '');
-      if (kept && kept.identity === identity && kept.key === verdict!.key && now - kept.at >= 0 && now - kept.at < NATIVE_SCREEN_MAX_AGE_MS && !(eventAt >= kept.at)) {
+      const eventAt = kept ? Date.parse(readStoredEvent(config, record)?.at ?? '') : NaN;
+      if (sampled?.saved !== undefined) {
+        screenText = sampled.saved.text; screenRead = true; stats.reused++;
+      } else if (kept && kept.identity === identity && kept.key === verdict!.key && now - kept.at >= 0 && now - kept.at < NATIVE_SCREEN_MAX_AGE_MS && !(eventAt >= kept.at)) {
         screenText = kept.screen; screenRead = true; stats.reused++;
       } else {
         let screen;
-        try { screen = record.host && (opts.cachedOnly || opts.remoteCachedOnly) ? ctx.hosts.cachedCapture(record.host, record.window) : await (record.host ? tmux : ctx.localTmux).capture(record.window, undefined, infos, record.windowId); }
+        try { screen = sampled?.pending ? await sampled.pending : record.host && (opts.cachedOnly || opts.remoteCachedOnly) ? ctx.hosts.cachedCapture(record.host, record.window) : await scheduleCapture(() => (record.host ? tmux : ctx.localTmux).capture(record.window, undefined, infos, record.windowId)); }
         catch (error) { if (!(error instanceof HostUnreachable)) throw error; unreachable = true; screen = { code: 255, stdout: '', stderr: error.message }; }
         if (!record.host || !(opts.cachedOnly || opts.remoteCachedOnly)) stats.captures++;
         if (screen.code === 0) { screenText = screen.stdout; screenRead = true; }
@@ -360,12 +393,23 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
     }
     const screenAgent = record.agent === 'unknown' ? guessAgent(screenText) : record.agent;
     const settings = config.agents[screenAgent] ?? provider(screenAgent).defaultSettings();
+    let settingsKey = screenSettings.get(settings);
+    if (sampled && settingsKey === undefined) {
+      settingsKey = JSON.stringify(settings);
+      screenSettings.set(settings, settingsKey);
+    }
+    const priorScreen = sampled?.saved?.settings === settingsKey ? sampled?.saved : undefined;
+    let classification = priorScreen?.classification;
+    const screenClass = () => classification ??= classifyScreen(screenText, settings);
     if (!record.host && !opts.cachedOnly && !cachedRequest()) await provider(screenAgent).events.poll?.(ctx, record);
     const stored = reportVersion === 'missing' ? undefined : readStoredEvent(config, record);
-    const reportState: ReportState = reportVersion === 'missing' ? {ready: false, exists: false, reason: 'no report'} : inspectReport(config, { ...record, ...(stored?.outcome === 'turn-complete' ? { turnEndedAt: stored.at } : {}) }, runner.now(), !record.attemptId && (!alive || (config.reportSettleS === 0 && classifyScreen(screenText, settings) === 'idle')));
+    const reportState: ReportState = reportVersion === 'missing' ? {ready: false, exists: false, reason: 'no report'} : inspectReport(config, { ...record, ...(stored?.outcome === 'turn-complete' ? { turnEndedAt: stored.at } : {}) }, runner.now(), !record.attemptId && (!alive || (config.reportSettleS === 0 && screenClass() === 'idle')));
     reportReady = reportState.ready;
     const completed = reportState.sentinel || reportState.structured;
-    const statusSettings = completed && screenRead ? { ...settings, idleRequiresInput: false } : settings;
+    const relaxInput = completed && screenRead && settings.idleRequiresInput;
+    const statusSettings = relaxInput ? { ...settings, idleRequiresInput: false } : settings;
+    let relaxed = priorScreen?.relaxed;
+    const statusClass = () => relaxInput ? relaxed ??= classifyScreen(screenText, statusSettings) : screenClass();
     // The candidate lives on the row, not on the record copy: one bounded discovery walk per task per collect (R3).
     let reportCandidate = record.reportCandidate;
     let candidatesCache: ReturnType<typeof findCandidates> | undefined;
@@ -379,7 +423,7 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
     const cancelled = record.cancelled === true && !alive;
     const closed = !cancelled && (archived || (record.closed === true && !alive));
     let hiddenBy: StatusRow['hiddenBy'] = cancelled ? 'cancelled' : closed ? 'closed' : record.hidden === true ? 'user' : record.hidden === undefined && config.board.autoHidePulledDead && !alive && pulled !== null ? 'auto' : null;
-    const deliveryReport = reportReady && (record.promptDelivery === 'needs-attention' || (record.deliveryId && reportState.signature !== record.deliveryReportBaseline)) && (!alive || classifyScreen(screenText, settings) === 'idle');
+    const deliveryReport = reportReady && (record.promptDelivery === 'needs-attention' || (record.deliveryId && reportState.signature !== record.deliveryReportBaseline)) && (!alive || screenClass() === 'idle');
     const writeFailure = historical ? undefined : stateWriteFailure(path.join(config.stateDir, record.window, 'TASK.md'));
     const unconfirmed = record.promptDelivery === 'needs-attention' && !reportReady && !deliveryEvidence(ctx, record, screenText);
     // A startup dialog `new` stopped at (prompt_delivery: needs-input) is a question to the human, not a delivery failure.
@@ -394,9 +438,9 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
     if (alive && record.launchAt && !opts.cachedOnly && !unreachable && inLaunchGrace(config, record, runner.now())) await saveLaunchTail(ctx, record, screenText);
     const lossHint = record.host || launchDead || legacyLaunch(record) ? undefined : await tmuxLoss(ctx, record, alive, reportReady || cancelled || closed || archived || !!record.supersededBy, sessionPresent, opts.verifyWatchLoss || opts.cachedOnly);
     if (lossHint && hiddenBy === 'auto') hiddenBy = null;
-    let state: TaskState = unreachable ? 'host-unreachable' : cancelled ? 'cancelled' : closed ? 'closed' : record.supersededBy ? 'superseded' : launchDead ? (reportReady ? 'report-ready' : 'dead') : lossHint ? (lossHint.startsWith(WINDOW_GONE) ? 'dead' : 'needs-attention') : writeFailure ? 'needs-attention' : deliveryReport ? 'report-ready' : startupDialog ? 'needs-input' : unconfirmed ? 'needs-attention' : taskState({ alive, screen: screenText, settings: statusSettings, reportReady: reportReady && (!alive || screenRead), event: stored?.outcome });
-    const quota = alive && !unreachable && !reportReady && !cancelled && !closed ? ((classifyScreen(screenText, settings) === 'limited' ? quotaError(screenText) : undefined) ?? (stored?.outcome === 'limited' ? stored.text : undefined) ?? (!record.host && !opts.cachedOnly && !cachedRequest() ? transcriptQuotaError(ctx, record)?.text : undefined)) : undefined;
-    if (alive && completed && screenRead && classifyScreen(screenText, statusSettings) === 'idle' && !unreachable && !writeFailure && !record.supersededBy) state = 'report-ready';
+    let state: TaskState = unreachable ? 'host-unreachable' : cancelled ? 'cancelled' : closed ? 'closed' : record.supersededBy ? 'superseded' : launchDead ? (reportReady ? 'report-ready' : 'dead') : lossHint ? (lossHint.startsWith(WINDOW_GONE) ? 'dead' : 'needs-attention') : writeFailure ? 'needs-attention' : deliveryReport ? 'report-ready' : startupDialog ? 'needs-input' : unconfirmed ? 'needs-attention' : taskState({ alive, screen: screenText, settings: statusSettings, screenState: alive ? statusClass() : undefined, reportReady: reportReady && (!alive || screenRead), event: stored?.outcome });
+    const quota = alive && !unreachable && !reportReady && !cancelled && !closed ? ((screenClass() === 'limited' ? quotaError(screenText) : undefined) ?? (stored?.outcome === 'limited' ? stored.text : undefined) ?? (!record.host && !opts.cachedOnly && !cachedRequest() ? transcriptQuotaError(ctx, record)?.text : undefined)) : undefined;
+    if (alive && completed && screenRead && statusClass() === 'idle' && !unreachable && !writeFailure && !record.supersededBy) state = 'report-ready';
     if (state === 'report-ready' && hiddenBy === 'auto') hiddenBy = null;
     if (quota && !['working', 'background', 'report-ready', 'closed', 'cancelled', 'superseded'].includes(state)) state = 'limited';
     // Passive wire failures fill an idle screen; legacy hook recovery keeps its existing precedence.
@@ -409,7 +453,22 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
     try { if (!opts.cachedOnly && !runner.dryRun && alive && !archived) release = tryFileLock(`${observationFile}.lock`); } catch { /* read-only state: retain process-local observations */ }
     let prev = idleObservations.get(observationKey);
     let storedObservation: string | undefined;
-    if (!historical) try { storedObservation = fs.readFileSync(observationFile, 'utf8'); const stored = JSON.parse(storedObservation); if (typeof stored.attempt === 'string' && typeof stored.idle === 'number' && typeof stored.working === 'boolean' && typeof stored.observedWork === 'boolean') prev = stored; } catch { /* first observation */ }
+    if (!historical) try {
+      const key = `idle:${observationFile}`;
+      const version = fileVersion(fs.statSync(observationFile, { bigint: true }));
+      const cached = pollCacheGet<{ text: string; value: typeof prev }>(key, version);
+      if (cached) {
+        storedObservation = cached.text;
+        if (cached.value) prev = { ...cached.value };
+      } else {
+        storedObservation = fs.readFileSync(observationFile, 'utf8');
+        const value = JSON.parse(storedObservation);
+        if (typeof value.attempt === 'string' && typeof value.idle === 'number' && typeof value.working === 'boolean' && typeof value.observedWork === 'boolean') {
+          prev = { ...value };
+          pollCacheSet(key, version, { text: storedObservation, value });
+        }
+      }
+    } catch { /* first observation */ }
     const observation = prev?.attempt === identity ? prev : { working: true, idle: 0, attempt: identity, observedWork: false };
     if (!screenRead && state === 'waiting') state = 'working';
     if (state === 'working' || state === 'background') { observation.working = true; observation.idle = 0; observation.observedWork = true; observation.workStopAt = stored?.at ?? record.turnEndedAt; }
@@ -433,6 +492,13 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
       try { recordSpeedReading(config, record.host, record.task, speed, allowedSpeed, runner.now()); } catch { /* the launch guard reads the hold file; a failed write leaves the last state */ }
       if (speed !== record.speed) await setHeaderFields(runner, taskFile(config, record.window), { speed }).catch(() => false);
     }
+    if (sampled) {
+      const settled = state === 'report-ready' || (state === 'waiting' && (!record.promptDelivery || record.promptDelivery === 'sent'));
+      if (!settled || !screenRead) pollCacheSet(sampled.key, undefined, undefined);
+      else if ((!priorScreen || relaxed !== priorScreen.relaxed) && screenText.length <= 32_768) {
+        pollCacheSet(sampled.key, sampled.version, { text: screenText, settings: settingsKey!, classification: screenClass(), relaxed });
+      }
+    }
     // Still being written (no report-end yet, or not settled): readOutputs says `outputs_pending` and judges nothing.
     const hasOutputs = !shallow && reportReady;
     const final = !!(record.closed || record.cancelled || archived || pulled);
@@ -442,12 +508,7 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
     }) : undefined;
     let verdict: OutputVerdict | undefined;
     if (!shallow && reportReady) {
-      try {
-        const reportText = fs.readFileSync(record.report, 'utf8');
-        verdict = dependencyVerdict(reportText, record.reviewOf != null);
-        // P70: a review's verdict is the FIRST line of its report ("Werdykt: NO-GO — …"), never only the outputs block.
-        if (record.reviewOf) { const rv = reviewVerdict(reportText); if (rv) verdict = reviewVerdictAsOutput(rv.first); }
-      } catch { /* absent */ }
+      try { verdict = readReportFacts(config, record).verdict; } catch { /* absent */ }
     }
     let progress: Progress | null = null;
     if (record.repos.length && opts.progress !== false) {

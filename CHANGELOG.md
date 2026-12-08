@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- HOTSCAN0295: Watch reuses settled pane classifications and unchanged report and usage readings across ticks. Capacity folds events from the last seven days. / Watch zachowuje klasyfikację ustabilizowanych paneli oraz niezmienione odczyty raportów i zużycia między przebiegami. Pojemność uwzględnia zdarzenia z ostatnich siedmiu dni.
+
 - TMUXSNAP0294: The tmux status bar reads task counts from the watch snapshot and shows `stale` when the snapshot is missing or more than two minutes old. / Pasek statusu tmux czyta liczniki zadań z migawki watch i pokazuje `stale`, gdy migawki brakuje lub ma ponad dwie minuty.
 
 - GITCACHE0294: Status batches local Git checks for open reports and reuses their results until the report changes. It skips Git checks for closed, cancelled, archived and already-pulled reports. / Status grupuje lokalne kontrole Git otwartych raportów i zachowuje wyniki do zmiany raportu. Pomija kontrole Git raportów zamkniętych, anulowanych, zarchiwizowanych i już pobranych zadań.

@@ -1,3 +1,5 @@
+import { fileVersion } from './file-version.ts';
+import { pollCacheGet, pollCacheSet } from './poll-cache.ts';
 import { get as providerValue } from './providers/registry.ts';
 import type { ProviderValues } from './providers/registry.ts';
 import { activeProviders, PROVIDER_IDS } from './providers/registry.ts';
@@ -20,12 +22,18 @@ export interface UsageSample {
 export const samplesPath = (config: Pick<GlobalConfig, 'path'>): string => path.join(path.dirname(config.path), 'usage-samples.jsonl');
 export function readSamples(config: GlobalConfig): UsageSample[] {
   try {
-    return fs.readFileSync(samplesPath(config), 'utf8').split('\n').filter(Boolean).flatMap((line) => {
+    const file = samplesPath(config), key = `usage-samples:${file}:${config.capacity.sampleLimit}`;
+    const version = fileVersion(fs.statSync(file, { bigint: true }));
+    const hit = pollCacheGet<UsageSample[]>(key, version);
+    if (hit) return [...hit];
+    const samples = fs.readFileSync(file, 'utf8').split('\n').filter(Boolean).flatMap((line) => {
       try {
         const s = JSON.parse(line) as UsageSample;
         return (PROVIDER_IDS as readonly string[]).includes(s.provider) && Number.isFinite(s.at) && Number.isFinite(s.capturedAt) && Number.isFinite(s.taskTokens) && Array.isArray(s.windows) && s.windows.every((w) => Number.isFinite(w.usedPercent) && w.usedPercent >= 0 && w.usedPercent <= 100 && (w.resetsAt === null || Number.isFinite(w.resetsAt))) ? [s] : [];
       } catch { return []; }
     }).slice(-config.capacity.sampleLimit);
+    pollCacheSet(key, version, samples);
+    return [...samples];
   } catch { return []; }
 }
 
