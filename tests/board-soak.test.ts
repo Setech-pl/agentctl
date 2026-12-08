@@ -122,7 +122,7 @@ it('eight-hour Ink soak keeps timers, watchers, listeners, caches and tick work 
   const notifyWatchers = (file: string) => {
     for (const watcher of liveWatchers) watcher.emit('fixture-change', 'change', file);
   };
-  t.mock.method(fs, 'watch', (target: fs.PathLike, options: fs.WatchOptions, listener: fs.WatchListener<string>) => {
+  t.mock.method(fs, 'watch', (target: fs.PathLike, options: fs.WatchOptionsWithStringEncoding, listener: fs.WatchListener<string>) => {
     const w = watch(target, options); watchers++; liveWatchers.add(w);
     // Keep an actual watcher for resource accounting. Deliver the fixture's burst
     // separately so late kernel callbacks cannot cross a virtual-time jump.
