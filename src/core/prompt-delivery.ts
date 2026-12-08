@@ -44,8 +44,34 @@ export const KIMI_SETTLING = 'ekran Kimi jeszcze się zmienia – Enter po ustab
 export const NOT_DELIVERED = 'nie dostarczono – tekst w polu wpisywania';
 /** The screen shows the message in the agent's queue; no hook and no transcript has said so. It is a classification, not a confirmation. */
 export const QUEUED_IN_AGENT = 'w kolejce agenta – niepotwierdzone';
-/** Enters of one delivery: all in the call that pasted. After it agentctl presses Enter only when a human confirms the exact text (`send --enter-only`). */
+/** Enters in the call that pasted. */
 const PASTE_ENTERS = 3;
+/**
+ * SENDENTER0300: an Enter swallowed by a busy or redrawing TUI (prod 08.12: INTEGRATION-86, CONVOY-INT-3) left our paste in the field until a
+ * human attached. Watch now retries Enter for the same delivery, never pasting again: at most RETRY_ENTERS more, each after the backoff below
+ * since the last Enter, and only when two captures in a row show the field byte for byte as recorded after our paste and no dialog.
+ * After the bound one needs-attention names `send --enter-only`.
+ */
+const RETRY_ENTERS = 4;
+const MAX_ENTERS = PASTE_ENTERS + RETRY_ENTERS;
+const RETRY_BACKOFF_MS = [5_000, 10_000, 20_000, 40_000] as const;
+/** Pause between the two captures that must agree before a watch Enter. */
+const RETRY_SETTLE_MS = 300;
+const retryBackoff = (enters: number) => RETRY_BACKOFF_MS[Math.min(RETRY_BACKOFF_MS.length - 1, Math.max(0, enters - PASTE_ENTERS))]!;
+
+/** May watch still press Enter for this delivery: a recorded image of our paste, Enters left, not given up yet. Kimi keeps its own settle path. */
+function enterRetryable(record: TaskRecord): boolean {
+  const agent = record.agent;
+  if (!agent || agent === 'unknown' || !record.deliveryField || !record.deliveryId || !record.pendingPrompt || !record.deliveryStartedAt) return false;
+  return record.promptDelivery !== 'needs-attention' && record.promptDelivery !== 'sent' && (record.deliveryEnters ?? 0) < MAX_ENTERS && !provider(agent).screen.stablePaste;
+}
+
+/** The area is byte for byte the image recorded after our paste (Codex: or reads back as exactly the whole message). Nothing looser. */
+function exactlyOurs(record: TaskRecord, area: string[]): boolean {
+  if (!area.length || !record.deliveryField) return false;
+  if (areaKey(area) === record.deliveryField) return true;
+  return record.agent === 'codex' && Boolean(record.pendingPrompt) && readsAs(fieldText(area).split('\n'), record.pendingPrompt!, 'codex', true);
+}
 /**
  * Kimi only (stablePaste): how often and how far apart the screen is read until two reads agree before a paste or an Enter. Bounded on purpose:
  * a screen that keeps changing gets no Enter in this call; the watcher looks again on its next pass (no global timeout is widened).
@@ -221,6 +247,7 @@ export function deliveryNote(record: TaskRecord | undefined): string | undefined
     const why = record.promptError ? ` (${record.promptError.replace(/^[^:]*:\s*/, '').split('. ')[0]})` : '';
     // Without the recorded image of our paste `--enter-only` has nothing to compare with: only the window is left.
     if (!record.deliveryField) return `${NOT_DELIVERED}${why}; agentctl nie naciśnie już Enter – wciśnij go w oknie (attach)`;
+    if (enterRetryable(record)) return `${NOT_DELIVERED}${why}; watch ponowi Enter tylko dla dokładnie tej wklejki (najwyżej ${MAX_ENTERS} Enter, z przerwami), bez ponownego wklejania; jeśli nie przejdzie: agentctl send --enter-only ${record.task}`;
     return `${NOT_DELIVERED}${why}; agentctl nie naciśnie już Enter sam – wciśnij go w oknie (attach) albo: agentctl send --enter-only ${record.task} (pokaże dokładny tekst i token do potwierdzenia)`;
   }
   if (record.deliveryResult === 'queued-in-agent-confirmed' && record.promptDelivery !== 'sent') {
@@ -283,7 +310,7 @@ async function deliverOnce(ctx: Context, window: string): Promise<'sent' | 'pend
     const attention = async (why: string, inField = false) => {
       const field = inField || record.deliveryResult === 'not-delivered-in-field';
       await setHeaderFields(ctx.runner, file, field
-        ? { prompt_delivery: 'needs-attention', delivery_result: 'not-delivered-in-field', prompt_error: `${NOT_DELIVERED}: ${why}. The text is in the input of ${record.task}: attach and press Enter${record.deliveryField ? `, or run "agentctl send --enter-only ${record.task}" (it shows the exact text and a token; --confirm <token> presses Enter)` : ''}. agentctl does not paste it again and presses no Enter by itself.` }
+        ? { prompt_delivery: 'needs-attention', delivery_result: 'not-delivered-in-field', prompt_error: `${NOT_DELIVERED}: ${why}. The text is in the input of ${record.task}: attach and press Enter${record.deliveryField ? `, or run "agentctl send --enter-only ${record.task}" (it shows the exact text and a token; --confirm <token> presses Enter)` : ''}. agentctl does not paste it again and presses no further Enter by itself.` }
         : { prompt_delivery: 'needs-attention', prompt_error: `Prompt delivery not confirmed: ${why}. Inspect ${record.task} with peek/attach; the prompt remains in TASK.md. agentctl will not silently retry or leave this as waiting.` });
       return 'needs-attention' as const;
     };
@@ -317,15 +344,18 @@ async function deliverOnce(ctx: Context, window: string): Promise<'sent' | 'pend
         if (source) return sent(source);
         if (await keepConfirmedQueue(ctx, record)) return 'confirming';
         if (ready.code !== 0) return uncertain('the pane cannot be read');
-        if (!field.readable) return notDelivered(field.reason!);
+        // Under load the first capture after the paste can catch a redraw: no Enter on it, look again (bounded by PASTE_ENTERS).
+        const lastLook = attempt === PASTE_ENTERS - 1, noEnterYet = (record.deliveryEnters ?? 0) === 0;
+        if (!field.readable) { if (!lastLook) continue; return notDelivered(field.reason!); }
         // The screen of a working agent can look idle for a moment before the paste: what counts is the state with our paste in the field.
-        if (attempt === 0 && !record.deliveryWasBusy && ['working', 'background'].includes(currentState) && record.promptKind === 'followup') {
+        if (noEnterYet && !record.deliveryWasBusy && ['working', 'background'].includes(currentState) && record.promptKind === 'followup') {
           record.deliveryWasBusy = true;
           await setHeaderFields(ctx.runner, file, { delivery_was_busy: true });
         }
         if (area.length) {
-          if (!image) {
-            if (!pasteImage(area, text, record.agent)) return notDelivered('the input shows something other than our paste; no Enter was sent');
+          if (!image || (noEnterYet && areaKey(area) !== areaKey(image) && pasteImage(area, text, record.agent))) {
+            // A paste still being drawn shows only its start; before any Enter a newer image of our own paste replaces the first one.
+            if (!pasteImage(area, text, record.agent)) { if (!lastLook && noEnterYet) continue; return notDelivered('the input shows something other than our paste; no Enter was sent'); }
             image = area;
             record.deliveryField = areaKey(area);
             await setHeaderFields(ctx.runner, file, { delivery_field: record.deliveryField });
@@ -393,7 +423,46 @@ async function deliverOnce(ctx: Context, window: string): Promise<'sent' | 'pend
           return uncertain(queued ? QUEUED_IN_AGENT : 'no hook or transcript line for this message yet', queued);
         }
       }
-      return notDelivered('the pasted prompt is still in the input after Enter and two retries; agentctl presses no further Enter by itself');
+      return notDelivered(`the pasted prompt is still in the input after Enter and two retries; watch retries Enter for this exact paste (at most ${MAX_ENTERS} Enters, never a second paste)`);
+    };
+    /**
+     * SENDENTER0300: one watch Enter for a paste that stands, byte for byte, in the field. `area` is what the caller's capture showed; a second
+     * capture after RETRY_SETTLE_MS must show the same bytes, a state that takes a message and no dialog. Anything else: no key on this pass.
+     */
+    const retryEnter = async (area: string[]): Promise<'sent' | 'confirming'> => {
+      const agent = record.agent as AgentName, settings = ctx.config.agents[agent];
+      await ctx.runner.sleep(RETRY_SETTLE_MS);
+      const ready = await ctx.tmux.capture(window, undefined, undefined, record.windowId, true);
+      if (ready.code !== 0) return 'confirming';
+      const source = proofOf(ready.stdout);
+      if (source) return sent(source);
+      const field = inspectField(ready.stdout, record.agent);
+      if (!field.readable || areaKey(field.area) !== areaKey(area) || !exactlyOurs(record, field.area)) return 'confirming';
+      const state = deliveryScreenState(ready.stdout, record, settings);
+      if (!mayPressEnter(state, record, settings) || startupDialogShown(ready.stdout, settings)) return 'confirming';
+      if (!record.deliveryWasBusy && record.promptKind === 'followup' && ['working', 'background'].includes(state)) {
+        record.deliveryWasBusy = true;
+        await setHeaderFields(ctx.runner, file, { delivery_was_busy: true });
+      }
+      const pressed = await pressEnterAfter(ctx, record, file, window, ready);
+      const step = `Enter ${record.deliveryEnters}/${MAX_ENTERS}`;
+      if (pressed.code !== 0) return notDelivered(`${step} failed: ${pressed.stderr.trim()}`);
+      let left: boolean | undefined;
+      for (let poll = 0; poll < 8 && left === undefined; poll++) {
+        await ctx.runner.sleep(150);
+        const pane = await ctx.tmux.capture(window, undefined, undefined, record.windowId, true);
+        if (pane.code !== 0) continue;
+        const again = proofOf(pane.stdout);
+        if (again) return sent(again);
+        if (await keepConfirmedQueue(ctx, record)) return 'confirming';
+        const shown = inspectField(pane.stdout, record.agent);
+        if (shown.readable && !exactlyOurs(record, shown.area)) left = shown.area.length === 0;
+      }
+      if (left === undefined) return notDelivered(`${step} pressed by watch for this exact paste and the input still shows it`);
+      if (!left) return notDelivered('the input changed after an Enter of watch; no further Enter');
+      const last = await ctx.tmux.capture(window, undefined, undefined, record.windowId, true);
+      const queued = last.code === 0 ? deliveryClass(record, last.stdout, last.dimInput) : null;
+      return uncertain(queued ? QUEUED_IN_AGENT : `${step} taken: the paste left the input; awaiting hook or transcript`, queued);
     };
     if (['sending', 'confirming', 'needs-attention'].includes(record.promptDelivery ?? '')) {
       const screen = await ctx.tmux.capture(window, undefined, undefined, record.windowId, true);
@@ -410,11 +479,36 @@ async function deliverOnce(ctx: Context, window: string): Promise<'sent' | 'pend
         if (settling && ownsField(record, area) && classifyScreen(text, settings) === 'idle' && ctx.runner.now() - Date.parse(record.deliveryStartedAt ?? record.started) < ctx.config.deliveryConfirmS * 1000) {
           try { return await enterLoop(screen, area); } catch (e) { return uncertain(errorMessage(e)); }
         }
-        // The text of our paste still stands in the field and nothing presses Enter for it any more: say so, with the way out.
         if (ownsField(record, area)) {
-          return record.promptDelivery === 'needs-attention' && record.deliveryResult === 'not-delivered-in-field' ? 'needs-attention' : attention('the paste of agentctl still stands in the input and no Enter is sent for it any more', true);
+          if (record.promptDelivery === 'needs-attention' && record.deliveryResult === 'not-delivered-in-field') return 'needs-attention';
+          // SENDENTER0300: our exact paste still stands in the field. Watch retries Enter with backoff; never a second paste.
+          const enters = record.deliveryEnters ?? 0, now = ctx.runner.now();
+          const lastEnter = Date.parse(record.deliveryEnterAt ?? record.deliveryStartedAt ?? record.started);
+          // No Enter could go in for a whole confirmation window plus the longest pause (a dialog, a screen that never settles): give up.
+          const capped = now - lastEnter >= ctx.config.deliveryConfirmS * 1000 + RETRY_BACKOFF_MS.at(-1)!;
+          if (exactlyOurs(record, area) && !capped) {
+            if (enterRetryable(record)) {
+              if (now - lastEnter < retryBackoff(enters)) return 'confirming';
+              try { return await retryEnter(area); } catch (e) { return uncertain(errorMessage(e)); }
+            }
+            // The last Enter gets its full pause before the one attention.
+            if (enters >= MAX_ENTERS && now - lastEnter < RETRY_BACKOFF_MS.at(-1)!) return 'confirming';
+          }
+          return attention(enters >= MAX_ENTERS ? `Enter was pressed ${enters} times for this exact paste and the input still shows it` : 'the paste of agentctl still stands in the input and no Enter is sent for it any more', true);
         }
-        if (record.deliveryResult === 'not-delivered-in-field' && area.length && record.promptDelivery !== 'needs-attention') return attention('the input changed since our paste', true);
+        if (record.deliveryResult === 'not-delivered-in-field' && area.length && record.promptDelivery !== 'needs-attention') {
+          // A redraw can show a half-drawn field for one capture: a human edit is what two captures in a row agree on.
+          await ctx.runner.sleep(RETRY_SETTLE_MS);
+          const again = await ctx.tmux.capture(window, undefined, undefined, record.windowId, true);
+          const shown = again.code === 0 ? inspectField(again.stdout, record.agent) : undefined;
+          if (shown?.readable && exactlyOurs(record, shown.area)) return 'confirming';
+          return attention('the input changed since our paste', true);
+        }
+        // The paste left the field after an Enter of ours (an Enter taken late on a loaded machine): it is no longer "in the input".
+        if (record.deliveryResult === 'not-delivered-in-field' && record.promptDelivery !== 'needs-attention' && (record.deliveryEnters ?? 0) > 0 && inspectField(text, record.agent).readable && !area.length) {
+          record.deliveryResult = undefined;
+          await setHeaderFields(ctx.runner, file, { delivery_result: null, prompt_error: `${DELIVERY_WARNING}: the paste left the input after an Enter of agentctl; awaiting hook or transcript` });
+        }
         queued = deliveryClass(record, text, screen.dimInput);
         if (queued && record.deliveryResult !== 'queued-in-agent') await setHeaderFields(ctx.runner, file, { delivery_result: 'queued-in-agent', prompt_error: `${DELIVERY_WARNING}: ${QUEUED_IN_AGENT}` });
       }

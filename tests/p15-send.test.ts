@@ -226,20 +226,30 @@ describe('P15: the paste must not stay in the field', () => {
     assert.match(readJournal(f.config).find(e => e.kind === 'delivery')!.text, /nie dostarczono/);
     void swallow;
   });
-  it('watch never presses Enter again: after the pause the delivery is needs-attention with the two ways out (was: a retry after 8 s)', async () => {
+  it('SENDENTER0300: watch retries Enter for the exact paste with backoff (5/10/20/40 s), 7 Enters in all, one paste; then one needs-attention with the two ways out', async () => {
     let field = '';
     const idle = emptied(busyPaste, /^❯ \[Pasted text #1 \+7 lines\]$/m);
     const f = fixture('p15-retry', { screen: () => field ? busyPaste : idle, paste: () => { field = 'x'; }, enter: () => {} });
     await followup(f, LONG);
     assert.equal(await deliverPendingPrompt(f.ctx, 't1'), 'confirming');
     assert.equal(f.seen.enters, 3);
-    await f.runner.sleep(8100);
+    await f.runner.sleep(2000);
+    assert.equal(await deliverPendingPrompt(f.ctx, 't1'), 'confirming');
+    assert.equal(f.seen.enters, 3, 'no Enter before the backoff');
+    for (const [pause, enters] of [[5100, 4], [10100, 5], [20100, 6], [40100, 7]] as const) {
+      await f.runner.sleep(pause);
+      assert.equal(await deliverPendingPrompt(f.ctx, 't1'), 'confirming');
+      assert.equal(f.seen.enters, enters);
+      assert.equal(f.record().promptDelivery, 'confirming');
+    }
+    assert.equal(await deliverPendingPrompt(f.ctx, 't1'), 'confirming', 'the last Enter gets its pause');
+    await f.runner.sleep(40100);
     assert.equal(await deliverPendingPrompt(f.ctx, 't1'), 'needs-attention');
     await f.runner.sleep(60000);
     assert.equal(await deliverPendingPrompt(f.ctx, 't1'), 'needs-attention');
-    assert.equal(f.seen.enters, 3); assert.equal(f.seen.pastes, 1);
+    assert.equal(f.seen.enters, 7); assert.equal(f.seen.pastes, 1);
     assert.equal(f.record().deliveryResult, 'not-delivered-in-field');
-    assert.match(f.record().promptError!, /^nie dostarczono – tekst w polu wpisywania/); assert.match(f.record().promptError!, /agentctl send --enter-only T1/); assert.match(f.record().promptError!, /presses no Enter by itself/);
+    assert.match(f.record().promptError!, /^nie dostarczono – tekst w polu wpisywania: Enter was pressed 7 times/); assert.match(f.record().promptError!, /agentctl send --enter-only T1/); assert.match(f.record().promptError!, /presses no further Enter by itself/);
   });
   it('a changed field is reported as not delivered, and an open dialog gets no Enter either: nothing is pressed after the paste call', async () => {
     let field = '';
@@ -262,17 +272,17 @@ describe('P15: the paste must not stay in the field', () => {
     await deliverPendingPrompt(g.ctx, 't1');
     assert.equal(g.seen.enters, 0, 'an open dialog gets no Enter');
   });
-  it('the text is still there after the Enters: needs-attention with the words "nie dostarczono – tekst w polu wpisywania"', async () => {
+  it('the text is still there after the last of the 7 Enters: needs-attention with the words "nie dostarczono – tekst w polu wpisywania"', async () => {
     const f = fixture('p15-exhausted', { screen: () => busyPaste, paste: () => {} });
     await followup(f, LONG);
-    await setHeaderFields(f.runner, taskFile(f.config, 't1'), { prompt_delivery: 'confirming', delivery_result: 'not-delivered-in-field', delivery_field: PASTE_KEY, delivery_enters: 3, delivery_enter_at: new Date(f.runner.now() - 20000).toISOString(), delivery_started_at: new Date(f.runner.now() - 20000).toISOString() });
+    await setHeaderFields(f.runner, taskFile(f.config, 't1'), { prompt_delivery: 'confirming', delivery_result: 'not-delivered-in-field', delivery_field: PASTE_KEY, delivery_enters: 7, delivery_enter_at: new Date(f.runner.now() - 41000).toISOString(), delivery_started_at: new Date(f.runner.now() - 120000).toISOString() });
     assert.equal(await deliverPendingPrompt(f.ctx, 't1'), 'needs-attention');
     assert.match(f.record().promptError!, /^nie dostarczono – tekst w polu wpisywania/);
     assert.match(f.record().promptError!, /send --enter-only T1/);
     assert.equal(f.seen.enters, 0);
     assert.equal(await deliverPendingPrompt(f.ctx, 't1'), 'needs-attention', 'and it stays quiet');
   });
-  it('watch tick: the stuck paste reaches the journal as "nie dostarczono" and no Enter is retried', async () => {
+  it('watch tick: the stuck paste reaches the journal as "nie dostarczono" once; watch retries Enter up to the bound, then one needs-attention', async () => {
     let field = '';
     const idle = emptied(busyPaste, /^❯ \[Pasted text #1 \+7 lines\]$/m);
     const f = fixture('p15-watch', { screen: () => field ? busyPaste : idle, paste: () => { field = 'x'; }, enter: () => {} });
@@ -280,10 +290,13 @@ describe('P15: the paste must not stay in the field', () => {
     await deliverPendingPrompt(f.ctx, 't1');
     await f.runner.sleep(8100);
     await watchTick(f.ctx, new WatchMemory(), { notify: async () => {} });
-    assert.equal(f.seen.enters, 3);
+    assert.equal(f.seen.enters, 4);
+    assert.equal(f.record().promptDelivery, 'confirming');
+    for (let i = 0; i < 10 && f.record().promptDelivery !== 'needs-attention'; i++) { await f.runner.sleep(45000); await watchTick(f.ctx, new WatchMemory(), { notify: async () => {} }); }
     assert.equal(f.record().promptDelivery, 'needs-attention');
+    assert.equal(f.seen.enters, 7); assert.equal(f.seen.pastes, 1);
     assert.equal(f.record().deliveryResult, 'not-delivered-in-field');
-    assert.match(readJournal(f.config).find(e => e.kind === 'delivery')!.text, /nie dostarczono/);
+    assert.equal(readJournal(f.config).filter(e => e.kind === 'delivery' && /nie dostarczono/.test(e.text)).length, 1);
   });
 });
 

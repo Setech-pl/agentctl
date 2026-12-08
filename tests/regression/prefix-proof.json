@@ -2739,6 +2739,19 @@
       "ROWSEL0252: a report-ready warning row, including its clipped cells and padding, is one 256-color bar"
     ]
   },
+  "SENDENTER0300": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 5,
+    "passed": 0,
+    "failing": [
+      "SENDENTER0300: busy Claude swallows four Enters during redraws: watch retries the exact paste, Claude queues it, the hook confirms; one paste, no key on foreign or torn frames",
+      "SENDENTER0300: Codex starts a turn under the paste and swallows three Tabs: watch queues it with Tab (↳), the notify confirms; one paste",
+      "SENDENTER0300: slow machine, idle Claude: the Enter is taken after the call gave up; the record stops saying \"in the field\", no further key, the late hook confirms",
+      "SENDENTER0300: slow machine, busy Claude takes the message late with no queue sign; the hook only after delivery_confirm_s: queued-in-agent, never the prod \"nie dostarczono … no acknowledgement\"",
+      "SENDENTER0300: an Enter that never takes: 7 keys in all with backoff, then one needs-attention naming send --enter-only, one journal line"
+    ]
+  },
   "SNAP0247": {
     "rev": "v0.23.2",
     "outcome": "FAILS",
