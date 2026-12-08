@@ -58,9 +58,9 @@ it('GATEFIX0296C-CANARY: watch publishes current fixture tasks using fake panes 
     const world = prodshapeWorld(original);
     const record = {
       task: 'CANARY-CLOSED', window: 'canary-closed', session: world.config.session,
-      agent: 'claude' as const, model: 'opus', effort: 'high',
+      agent: 'claude' as const, model: 'opus', effort: 'high' as const,
       started: new Date().toISOString(), closed: true,
-      requested: { agent: 'claude' as const, model: 'opus', effort: 'high' },
+      requested: { agent: 'claude' as const, model: 'opus', effort: 'high' as const },
       env: {}, links: [], repos: [], report: path.join(world.config.cache, 'closed.md'),
     };
     seedCanaryRecord(world, record);
