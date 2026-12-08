@@ -119,13 +119,13 @@ describe('tmux status line', () => {
     fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replaceAll('1793700000', String(future)).replaceAll('1794300000', String(future + 86_400 * 3)));
     const runner = new DiskRunner({ dryRun: false, startTime: NOW, respond: new FakeTmux().respond });
     const ctx = new Context(runner, w.config, () => {});
-    writeWatchSnapshot(ctx, { version: 1, at: NOW, rows: [] });
+    await writeWatchSnapshot(ctx, { version: 1, at: NOW, rows: [] });
     assert.equal(await statusTmuxLine(ctx), 'X 12%');
     const r = await runCli(w.config, runner, ['status', '--tmux-line']);
     assert.equal(r.stdout.trim(), 'X 12%');
     const off = makeWorld(scratch, 'line-off', '  status_line: false\n');
     const offCtx = new Context(runner, off.config, () => {});
-    writeWatchSnapshot(offCtx, { version: 1, at: NOW, rows: [] });
+    await writeWatchSnapshot(offCtx, { version: 1, at: NOW, rows: [] });
     assert.equal(await statusTmuxLine(offCtx), '');
   });
 });

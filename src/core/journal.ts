@@ -172,7 +172,7 @@ export function journalChangeIds(config: Pick<GlobalConfig, 'path'>): Promise<Se
 export const indexedJournalChange = (ids: ReadonlySet<string>, kind: JournalKind, id: string): boolean => ids.has(changeKey(kind, id));
 
 /** One durable append and one deduplication pass for entries whose caller supplies task ownership. */
-export async function recordJournalChanges(ctx: Context, entries: (Omit<JournalEntry, 'at' | 'changeId'> & {changeId: string})[]): Promise<boolean> {
+export async function recordJournalChanges(ctx: Context, entries: (Omit<JournalEntry, 'at' | 'changeId'> & {changeId: string})[], opts: {useTaskHeader?: boolean} = {}): Promise<boolean> {
   if (!entries.length) return true;
   const file = journalPath(ctx.config);
   const append = () => withFileLock(`${file}.changes.lock`, async () => {
@@ -184,7 +184,7 @@ export async function recordJournalChanges(ctx: Context, entries: (Omit<JournalE
         ? reportKey(entry.task, entry.reportAttempt) : changeKey(entry.kind, entry.changeId);
       if (added.has(key) || ids.has(key)) continue;
       added.add(key);
-      lines.push(JSON.stringify(await prepareJournalEntry(ctx, entry, false)));
+      lines.push(JSON.stringify(await prepareJournalEntry(ctx, entry, opts.useTaskHeader === true)));
     }
     if (!lines.length) return true;
     return ctx.runner.appendFile(file, `${lines.join('\n')}\n`).then(() => true, () => false);

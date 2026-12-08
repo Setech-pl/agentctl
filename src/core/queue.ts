@@ -14,7 +14,7 @@ import type { Reservations } from './limits.ts';
 import { peakHold } from './peak.ts';
 import { freshTaskDiskStartHold, taskDiskStartHold, worktreeCostEstimates, worktreeVolumeLabel } from './disk.ts';
 import { expireProviderHolds, providerHolds } from './provider-hold.ts';
-import { readMcpRequests } from './mcp-requests.ts';
+import { applyMcpRequests, readMcpRequests, type McpRequest } from './mcp-requests.ts';
 import { heavyBudget, heavyPreviewUsed, heavyWait, isHeavy } from './heavy.ts';
 import { secretRedactor } from './secret-redaction.ts';
 import { activeProviders, perProvider, isActive } from './providers/registry.ts';
@@ -1508,11 +1508,15 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
  */
 export async function applyAcceptedWrites(ctx: Context, notifier: Notifier, opts: QueueTickOptions): Promise<void> {
   let names: string[] = [];
-  try { names = fs.readdirSync(path.join(path.dirname(ctx.config.path), 'mcp-requests')); } catch { return; }
+  try { names = await fs.promises.readdir(path.join(path.dirname(ctx.config.path), 'mcp-requests')); } catch { return; }
   if (!names.some((n) => n.endsWith('.json'))) return;
-  const [{ applyMcpRequests }, { applyMcpRequest }] = await Promise.all([import('./mcp-requests.ts'), import('./mcp-tools.ts')]);
-  const deps = { context: (out: (line: string) => void) => new ContextClass(ctx.runner, ctx.config, out), notify: async (message: string) => { await notifier.notify('agentctl', message); }, self: opts.self };
-  await applyMcpRequests(ctx, notifier, (request) => applyMcpRequest(deps, request), { log: opts.log }).catch((e: unknown) => opts.log?.(`mcp: ${errorMessage(e)}`));
+  await applyMcpRequests(ctx, notifier, acceptedWriteApplier(ctx, notifier, opts.self), { log: opts.log }).catch((e: unknown) => opts.log?.(`mcp: ${errorMessage(e)}`));
+}
+
+/** How the watcher applies one accepted request (the tick stage and the WRITEQ0298 write loop); the tool modules load on first use. */
+export function acceptedWriteApplier(ctx: Context, notifier: Notifier, self?: SelfArgv): (request: McpRequest) => Promise<{ text: string }> {
+  const deps = { context: (out: (line: string) => void) => new ContextClass(ctx.runner, ctx.config, out), notify: async (message: string) => { await notifier.notify('agentctl', message); }, self };
+  return async (request) => (await import('./mcp-tools.ts')).applyMcpRequest(deps, request);
 }
 
 /** Why the review of `entry` has to wait for its author now: its turn is not over, or a git process works in its checkout. */

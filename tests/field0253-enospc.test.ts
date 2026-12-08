@@ -33,6 +33,11 @@ test('FIELD0253-ENOSPC: watch recovers task state and snapshot once space return
     if (full && [file, snapshot].includes(to)) throw Object.assign(new Error('fixture volume full'), {code: 'ENOSPC'});
     rename(from, to);
   });
+  const renameAsync = fs.promises.rename;
+  t.mock.method(fs.promises, 'rename', async (from: string, to: string) => {
+    if (full && to === snapshot) throw Object.assign(new Error('fixture volume full'), {code: 'ENOSPC'});
+    await renameAsync(from, to);
+  });
   assert.throws(() => atomicWriteFile(file, 'incomplete'), {code: 'ENOSPC'});
   await runner.sleep(1000);
   await watchTick(ctx, memory, notifier);

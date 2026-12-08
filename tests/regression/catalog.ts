@@ -28,6 +28,11 @@ export interface BugEntry {
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'WRITEQ0298B-FIFO', fixedIn: '0.27.11', proofAgainst: '3111ae8', symptom: 'Deferred MCP writes could overtake earlier writes to the same task through a prefix, cohort or queue replacement.', scenarios: [s('writeq0298-fix.test.ts', '^WRITEQ0298B-FIFO:')] },
+  { id: 'WRITEQ0298B-AUDIT', fixedIn: '0.27.11', proofAgainst: '3111ae8', symptom: 'Concurrent MCP writers could overwrite completed audit lines.', scenarios: [s('writeq0298-fix.test.ts', '^WRITEQ0298B-AUDIT:')] },
+  { id: 'WRITEQ0298B-REPLAY', fixedIn: '0.27.11', proofAgainst: '3111ae8', symptom: 'A watcher crash between applying a write and publishing its final event could lose that event.', scenarios: [s('writeq0298-fix.test.ts', '^WRITEQ0298B-REPLAY:')] },
+  { id: 'WRITEQ0298B-PULSE', fixedIn: '0.27.11', proofAgainst: '3111ae8', symptom: 'Synchronous snapshot I/O could stall the heartbeat during status collection.', scenarios: [s('writeq0298.test.ts', '^WRITEQ0298:')] },
+  { id: 'WRITEQ0298', fixedIn: '0.27.11', symptom: 'Accepted MCP writes (close, gc) waited for the watch tick, so a slow status collection held them for minutes and the heartbeat stopped.', scenarios: [s('writeq0298.test.ts', '^WRITEQ0298:')] },
   { id: 'HOTSCAN0295', fixedIn: '0.27.11', symptom: 'Watch repeatedly captured idle report-ready panes and reparsed static files.', scenarios: [s('hotscan0295.test.ts', '^HOTSCAN0295: settled panes')] },
   { id: 'BOARDSNAP0297', fixedIn: '0.27.11', symptom: 'The board was a second status collector: every agent event queued a reload every 500 ms, each running collectStatus over current + archive and Git probes per row, even with a fresh watch snapshot.', scenarios: [s('boardsnap0297.test.ts', '^BOARDSNAP0297:')] },
   { id: 'TMUXSNAP0294', fixedIn: '0.27.11', symptom: 'The tmux status bar ran a full task sweep every ten seconds.', scenarios: [s('statusline.test.ts', '^TMUXSNAP0294:')] },

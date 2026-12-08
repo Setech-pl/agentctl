@@ -203,7 +203,7 @@ describe('tmux status line: the queue', () => {
     const s = setup('line');
     s.tmux.add('nc-9');
     seedTask(s.config, 'NC-9');
-    writeWatchSnapshot(s.ctx, { version: 1, at: s.runner.now(), rows: [row('NC-9', { state: 'waiting' })] });
+    await writeWatchSnapshot(s.ctx, { version: 1, at: s.runner.now(), rows: [row('NC-9', { state: 'waiting' })] });
     await s.add(s.specOf('Q-1') + s.specOf('Q-2') + s.specOf('Q-3'));
     const [, second, third] = readQueue(s.config);
     fs.writeFileSync(`${s.config.path.replace('config.yaml', '')}queue/${String(third!.seq).padStart(4, '0')}-${third!.task}.json`, JSON.stringify({ ...third, status: 'failed' }));

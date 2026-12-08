@@ -104,13 +104,28 @@ export function atomicWriteFile(file: string, content: string | Buffer): void {
   }
 }
 
+async function noteStateWriteFailureAsync(file: string, error: unknown): Promise<void> {
+  if (error instanceof ResponseBudgetError) return;
+  const reason = `${(error as NodeJS.ErrnoException)?.code ?? 'write error'}: ${error instanceof Error ? error.message : String(error)}`;
+  const task = path.join(path.dirname(file), 'TASK.md');
+  const affected = [file];
+  if (path.resolve(task) !== path.resolve(file) && await fs.promises.access(task).then(() => true, () => false)) affected.push(task);
+  for (const target of affected) {
+    const failure = { file: path.resolve(target), reason, at: new Date().toISOString() };
+    failures.set(failure.file, failure);
+    await fs.promises.unlink(reserve(target)).catch(() => undefined);
+    await replaceAsync(marker(target), JSON.stringify(failure)).catch(() => undefined);
+  }
+}
+
 /** atomicWriteFile without blocking the event loop: the same temporary file, fsync, rename and failure markers. */
 export async function atomicWriteFileAsync(file: string, content: string | Buffer): Promise<void> {
   try { await replaceAsync(file, content); }
-  catch (error) { noteStateWriteFailure(file, error); throw error; }
+  catch (error) { await noteStateWriteFailureAsync(file, error); throw error; }
   failures.delete(path.resolve(file));
-  try { if (JSON.parse(fs.readFileSync(marker(file), 'utf8')).file === path.resolve(file)) fs.unlinkSync(marker(file)); } catch { /* no failure */ }
-  if (path.basename(file) === 'TASK.md' && !fs.existsSync(reserve(file))) {
+  try { if (JSON.parse(await fs.promises.readFile(marker(file), 'utf8')).file === path.resolve(file)) await fs.promises.unlink(marker(file)); } catch { /* no failure */ }
+  if (path.basename(file) === 'TASK.md') {
+    try { await fs.promises.access(reserve(file)); return; } catch { /* rebuild the reserve */ }
     try { await replaceAsync(reserve(file), Buffer.alloc(8192)); } catch { /* a successful state update is not undone by optional emergency space */ }
   }
 }
@@ -127,6 +142,26 @@ export async function atomicAppendFileAsync(file: string, content: string): Prom
   let old = '';
   try { old = await fs.promises.readFile(file, 'utf8'); } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
   await atomicWriteFileAsync(file, old + content);
+}
+
+/** One append syscall per complete record, shared by synchronous and asynchronous writers. */
+const appendFlags = fs.constants.O_APPEND | fs.constants.O_CREAT | fs.constants.O_NOFOLLOW | fs.constants.O_WRONLY;
+export function appendRecord(file: string, record: string): void {
+  const data = Buffer.from(record);
+  const fd = fs.openSync(file, appendFlags, 0o600);
+  try {
+    if (fs.writeSync(fd, data) !== data.length) throw new Error(`Incomplete append to ${file}`);
+    fs.fsyncSync(fd);
+  } finally { fs.closeSync(fd); }
+}
+
+export async function appendRecordAsync(file: string, record: string): Promise<void> {
+  const data = Buffer.from(record);
+  const handle = await fs.promises.open(file, appendFlags, 0o600);
+  try {
+    if ((await handle.write(data)).bytesWritten !== data.length) throw new Error(`Incomplete append to ${file}`);
+    await handle.sync();
+  } finally { await handle.close(); }
 }
 
 /** For the append-only JSONL journal, with its writer lock held. Existing complete lines survive a failed append. */

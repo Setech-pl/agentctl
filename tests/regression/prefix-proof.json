@@ -3165,6 +3165,56 @@
       "tests/worktree0278-error.test.ts"
     ]
   },
+  "WRITEQ0298": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WRITEQ0298: an accepted write is applied within 2 s and the heartbeat advances while status collection is stalled for 30 s",
+      "WRITEQ0298: an accepted write is applied within 2 s and the heartbeat advances while status collection is stalled for 30 s"
+    ]
+  },
+  "WRITEQ0298B-AUDIT": {
+    "rev": "3111ae8",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WRITEQ0298B-AUDIT: sync confirms and at least twenty concurrent applying writers retain every audit line",
+      "WRITEQ0298B-AUDIT: sync confirms and at least twenty concurrent applying writers retain every audit line"
+    ]
+  },
+  "WRITEQ0298B-FIFO": {
+    "rev": "3111ae8",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WRITEQ0298B-FIFO: prefix, cohort cancel and replacement reserve all affected task resources",
+      "WRITEQ0298B-FIFO: prefix, cohort cancel and replacement reserve all affected task resources"
+    ]
+  },
+  "WRITEQ0298B-PULSE": {
+    "rev": "3111ae8",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WRITEQ0298: an accepted write applies and no heartbeat interval exceeds 2 s during a 30 s collection stall",
+      "WRITEQ0298: an accepted write applies and no heartbeat interval exceeds 2 s during a 30 s collection stall"
+    ]
+  },
+  "WRITEQ0298B-REPLAY": {
+    "rev": "3111ae8",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WRITEQ0298B-REPLAY: SIGKILL after claim or after apply leaves exactly one final event",
+      "WRITEQ0298B-REPLAY: SIGKILL after claim or after apply leaves exactly one final event"
+    ]
+  },
   "X1": {
     "rev": "v0.18.2",
     "outcome": "IMPORT-ERROR",
