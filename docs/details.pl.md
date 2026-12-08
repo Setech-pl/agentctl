@@ -164,7 +164,7 @@ Spec mówi, gdzie ma trafić raport (`report:`, domyślnie `<cache>/<task>/<TASK
 ## Zdarzenia
 
 Czytanie ekranu co 15 sekund to zgadywanie, co robi agent. Dlatego `agentctl new` prosi też każdego agenta, żeby zgłaszał się sam, a `agentctl event` (polecenie, którego nigdy nie wpisujesz) przyjmuje wiadomość:
-dopisuje linię do `<state_dir>/events.log`, zapisuje `<state_dir>/<task>/event.json` (więc `status` i [board](#board) od razu pokazują nowy stan, board nawet przeładowuje się, gdy plik się zmieni) i od razu wysyła powiadomienie.
+dopisuje linię do `<state_dir>/events.log`, zapisuje `<state_dir>/<task>/event.json` (więc `status` od razu pokazuje nowy stan; [board](#board) pokazuje go po publikacji przez watch, a zdarzenie tylko oznacza board do najbliższego odświeżenia w zwykłym rytmie) i od razu wysyła powiadomienie.
 Zawsze kończy się kodem 0 i nic nie wypisuje, więc zepsuty hook nigdy nie zaszkodzi agentowi. Zadanie uruchomione bez zdarzeń (starsze zadania, `notify.events: false`) dalej działa samym czytaniem ekranu.
 
 | Agent | Zdarzenie | agentctl |
@@ -512,7 +512,7 @@ Dwa zadania zmieniające te same pliki w tym samym repozytorium spotkają się w
 
 ## Board
 
-`agentctl board` to pełnoekranowy przegląd wszystkich zadań, odświeżany co 2 sekundy (co 5 sekund, gdy nic już nie działa). `agentctl board --tmux` otwiera go w oknie `board` sesji agentctl
+`agentctl board` to pełnoekranowy przegląd wszystkich zadań, odświeżany co 2 sekundy (co 5 sekund, gdy nic już nie działa). Od 0.27.11 (BOARDSNAP0297) wiersze pochodzą z migawki watch, tego samego pliku, który czyta MCP `status`: póki jest świeża, board nie zbiera stanu i nie uruchamia Gita dla listy. Postęp Git jest pobierany tylko dla zaznaczonego wiersza i ponownie dopiero po zmianie jego plików Git; tokeny i plany pochodzą z migawki zużycia watch; zarchiwizowane zadania są wczytywane na żądanie (`a`). Własne akcje na boardzie (zamknięcie, anulowanie, ukrycie, pobranie) widać od razu; zmiany stanu agentów widać z następną migawką watch. Migawka starsza niż dwie minuty zostawia linię `watch nie odpowiada od N min`; board zbiera wtedy stan raz na starcie i po akcji na boardzie najwyżej co 30 s, nigdy w pętli. `agentctl board --tmux` otwiera go w oknie `board` sesji agentctl
 (tworzonym, jeśli go brak, nigdy dwukrotnie); okna boardu i watcha nie są zadaniami.
 
 ```

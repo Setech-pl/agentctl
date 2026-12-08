@@ -164,7 +164,7 @@ The spec says where the report goes (`report:`, default `<cache>/<task>/<TASK>.m
 ## Events
 
 Reading a screen every 15 seconds is a guess about what the agent is doing. `agentctl new` therefore also asks each agent to tell agentctl itself, and `agentctl event` (a command you never type) takes the message:
-it appends a line to `<state_dir>/events.log`, writes `<state_dir>/<task>/event.json` (so `status` and the [board](#board) show the new state at once, the board even reloads when the file changes), and sends the notification right away.
+it appends a line to `<state_dir>/events.log`, writes `<state_dir>/<task>/event.json` (so `status` shows the new state at once; the [board](#board) shows it once watch has published it, the event only marks the board for its next paced refresh), and sends the notification right away.
 It always exits 0 and prints nothing, so a broken hook can never disturb the agent. A task started without events (older tasks, `notify.events: false`) keeps working with the screen reading alone.
 
 | Agent | Event | agentctl |
@@ -512,7 +512,7 @@ Two tasks that change the same files in the same repository will meet in a merge
 
 ## Board
 
-`agentctl board` is a full-screen overview of all tasks, refreshed every 2 seconds (every 5 seconds when nothing is running any more). `agentctl board --tmux` opens it in window `board` of the agentctl session
+`agentctl board` is a full-screen overview of all tasks, refreshed every 2 seconds (every 5 seconds when nothing is running any more). Since 0.27.11 (BOARDSNAP0297) the rows come from the watch snapshot, the file MCP `status` reads: while it is fresh the board runs no status collection and no Git for the list. Git progress is asked for the selected row only and again only after its Git files change; tokens and plans come from the watch usage snapshot; archived tasks are listed (`a`) on demand. Your own board actions (close, cancel, hide, pull) show at once; agent state changes show with the next watch snapshot. A snapshot older than two minutes keeps the stale line (`watch nie odpowiada od N min`); the board then collects once at start and after a board action at most every 30 s, never in a loop. `agentctl board --tmux` opens it in window `board` of the agentctl session
 (created if missing, never twice); the board and watch windows are not tasks.
 
 ```

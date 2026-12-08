@@ -203,6 +203,18 @@
       "tests/boardcpu0292.test.ts"
     ]
   },
+  "BOARDSNAP0297": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "BOARDSNAP0297: an event storm with a fresh watch snapshot reloads at the paced cadence, never collects and never spawns Git",
+      "BOARDSNAP0297: a stale watch snapshot shows the stale marker and never starts a collection loop",
+      "BOARDSNAP0297: an event storm with a fresh watch snapshot reloads at the paced cadence, never collects and never spawns Git",
+      "BOARDSNAP0297: a stale watch snapshot shows the stale marker and never starts a collection loop"
+    ]
+  },
   "CLAUDEHOOK0266": {
     "rev": "v0.26.3",
     "outcome": "FAILS",
