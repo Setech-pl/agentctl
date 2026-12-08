@@ -277,10 +277,17 @@ export async function exerciseCanary(world: CanaryWorld, opts: {
   scale: boolean; mirror?: boolean; minTicks: number; durationMs?: number; signal?: AbortSignal; load?: () => number; sample?: (metrics: CanaryMetrics) => void;
   observeStep?: import('./watch-steps.ts').WatchStepObserver;
   beforeWatch?: () => Promise<void>;
+  /** The release gate measures watch after retention split current state from history. */
+  expectCurrentInventory?: boolean;
 }): Promise<CanaryMetrics> {
   const {config, runner, ctx, deps} = world;
   const mirrored = opts.mirror ? listTaskRecords(config).length + listArchivedRecords(config).length : 0;
   const shape = await seedFixture(world, opts.scale, opts.mirror === true);
+  const inventory = opts.expectCurrentInventory ? {
+    current: listTaskRecords(config).map(record => record.task),
+    archived: listArchivedRecords(config).map(record => record.task),
+  } : undefined;
+  if (inventory) assert.equal(inventory.current.length + inventory.archived.length, shape.count + mirrored);
   await opts.beforeWatch?.();
   const mirroredReady = new Map<string, number>();
   const begin = runner.now();
@@ -297,6 +304,7 @@ export async function exerciseCanary(world: CanaryWorld, opts: {
   let requests: string[] = [], gcPreviewId: string | undefined, previousSnapshot: number | undefined;
   const sendTask = `${ID}-ROW-6`;
   const extraTask = `${ID}-PREVIEW`;
+  const gcTasks = [`${ID}-ROW-9`, `${ID}-ROW-10`];
   const dirtyPath = path.join(world.volume, 'wt-9-0', 'only-copy');
   const cleanPath = path.join(runner.root, 'wt-10-0');
   const measure = async (name: string, args: Record<string, unknown>) => {
@@ -349,7 +357,15 @@ export async function exerciseCanary(world: CanaryWorld, opts: {
     assert.ok(age < 60_000 && !snap.degraded, `snapshot age ${age} ms, degraded=${snap.degraded ?? 'no'}`);
     assert.ok(Array.isArray(snap.rows), 'watch snapshot has no task rows');
     metrics.states = [...new Set([...metrics.states, ...snap.rows.map(row => row.state)])].sort();
-    assert.ok(snap.rows.length >= metrics.tasks, `partial watch snapshot: ${snap.rows.length} < ${metrics.tasks}`);
+    if (inventory) {
+      const tasks = new Set(snap.rows.map(row => row.task));
+      // The tick-4 publication and confirmed GC run concurrently. Only the two
+      // GC tasks can move between state and archive during that publication.
+      const current = tick < 4 ? inventory.current : inventory.current.filter(task => !gcTasks.includes(task));
+      const archived = tick <= 4 ? inventory.archived : [...inventory.archived, ...gcTasks];
+      assert.deepEqual(current.filter(task => !tasks.has(task)), [], 'watch snapshot omitted live tasks');
+      assert.deepEqual(archived.filter(task => tasks.has(task)), [], 'watch snapshot included archived history');
+    } else assert.ok(snap.rows.length >= metrics.tasks, `partial watch snapshot: ${snap.rows.length} < ${metrics.tasks}`);
     const heartbeat = JSON.parse(fs.readFileSync(watchHeartbeatPath(config), 'utf8')) as {consecutive?: Record<string, number>};
     metrics.maxSkipped = Math.max(metrics.maxSkipped, ...Object.values(heartbeat.consecutive ?? {}));
     assert.ok(metrics.maxSkipped <= 3, `watch stages skipped: ${JSON.stringify(heartbeat.consecutive)}`);
@@ -399,6 +415,11 @@ export async function exerciseCanary(world: CanaryWorld, opts: {
       assert.ok(readTaskRecord(config, `${ID.toLowerCase()}-row-0`)?.closed, 'confirmed close did not close its task');
       assert.ok(fs.existsSync(dirtyPath), 'confirmed GC removed a data-carrying worktree');
       assert.ok(!fs.existsSync(cleanPath), 'confirmed GC did not remove its safe candidate');
+      if (inventory) for (const task of gcTasks) {
+        const window = task.toLowerCase();
+        assert.ok(fs.existsSync(path.join(archiveDir(config), window, 'TASK.md')), `${task}: GC did not archive its state`);
+        assert.ok(!fs.existsSync(taskFile(config, window)), `${task}: GC left its state in the live inventory`);
+      }
       assert.ok(runner.delivered.has(sendTask.toLowerCase()), 'queued send did not reach the idle pane');
       assert.equal(readTaskRecord(config, sendTask.toLowerCase())?.promptDelivery, 'sent', 'queued send remained unconfirmed');
       requests = [];

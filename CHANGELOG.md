@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- GATEFIX0296C-CANARY: Prodshape uses its fake panes in process and checks the live inventory across GC archiving. / Prodshape korzysta z atrap paneli w procesie i sprawdza bieżący stan przed archiwizacją GC i po niej.
+
 - GATEFIX0296C-PHONE: Live phone waits for mock ntfy readiness, watcher observations and retry delivery. / Test telefonu czeka na gotowość atrapy ntfy, obserwację watch i ponowne dostarczenie.
 
 - GATEFIX0296C-PRODSHAPE: Prodshape aligns the publication cycle budget with its existing 15 s tick SLA. / Prodshape dopasowuje budżet publikacji do dotychczasowego limitu 15 s na cykl.

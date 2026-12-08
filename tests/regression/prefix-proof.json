@@ -909,6 +909,16 @@
       "G1b: codex fixture 4 marks limited and holds starts without usage data"
     ]
   },
+  "GATEFIX0296C-CANARY": {
+    "rev": "712d35897f75b707cd3dab1e41f543df8bf30d58",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "GATEFIX0296C-CANARY: watch publishes current fixture tasks using fake panes and omits archives",
+      "GATEFIX0296C-CANARY: watch publishes current fixture tasks using fake panes and omits archives"
+    ]
+  },
   "GATEFIX0296C-PRODSHAPE": {
     "rev": "7b2ba6e7ba8e9f0ee5459cff7bb651999e3e9f79",
     "outcome": "FAILS",
