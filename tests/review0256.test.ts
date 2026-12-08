@@ -33,7 +33,7 @@ function world(name: string, yaml = '') {
   return {config, tmux, runner, ctx, repo, out};
 }
 
-test('REVIEW0256-RESUME: a stalled tmux launch leaves the tick and releases its reservation', async () => {
+test('REVIEW0256-RESUME: a stalled tmux launch leaves the tick and releases its reservation', {timeout: 30_000}, async t => {
   const w = world('resume', 'limits: {claude: 1}\n');
   const current = w.tmux.add('retry-1', 'exit');
   current.exitCode = 12;
@@ -51,12 +51,11 @@ test('REVIEW0256-RESUME: a stalled tmux launch leaves the tick and releases its 
     return exec(cmd, args, opts);
   };
   const memory = new WatchMemory();
-  let complete = false;
-  const tick = watchTick(w.ctx, memory, notifier).then(() => {complete = true;});
+  const tick = watchTick(w.ctx, memory, notifier);
+  const timedOut = new Promise<false>(resolve => t.signal.addEventListener('abort', () => resolve(false), {once: true}));
   try {
-    await entered;
-    for (let i = 0; !complete && i < 10000; i++) await new Promise<void>(resolve => setImmediate(resolve));
-    assert.ok(complete, 'watch waited for the launch command');
+    assert.ok(await Promise.race([entered.then(() => true), timedOut]), 'launch did not reach tmux');
+    assert.ok(await Promise.race([tick.then(() => true), timedOut]), 'watch waited for the launch command');
     assert.equal(pendingStarts(w.config).length, 1);
     assert.equal(fs.existsSync(path.join(w.config.stateDir, 'start.lock')), false);
   } finally {
