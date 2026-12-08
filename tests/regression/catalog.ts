@@ -23,6 +23,27 @@ export interface BugEntry {
   noProof?: string;
 }
 
+/**
+ * A reviewed known failure (GATEFIX0296, scripts/quarantine.ts). The gate prints QUARANTINED for it, a failure of exactly this
+ * test does not fail the build, every other failure still does, and the entry fails every gate tier once it has expired.
+ * Quarantine only what cannot be made deterministic now; the window is at most 30 days and the reviewer is not the owner.
+ */
+export interface QuarantineEntry {
+  id: string;
+  /** Path from the repository root, e.g. tests/board-soak.test.ts. */
+  file: string;
+  /** Exact title of the failing test (not a pattern). */
+  test: string;
+  reason: string;
+  owner: string;
+  reviewer: string;
+  /** YYYY-MM-DD */
+  added: string;
+  /** YYYY-MM-DD; the entry fails the gate from the next day on. */
+  expires: string;
+}
+export const QUARANTINE: QuarantineEntry[] = [];
+
 // P19 scenarios leave out the three tests with sub-2-second wall-clock windows (R5 background parent, hung-worker timeout, collectDisk budget):
 // a regression scenario must not flake on a loaded host. Their coverage stays in the normal test run.
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });

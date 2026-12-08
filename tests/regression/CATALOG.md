@@ -359,6 +359,15 @@ Regenerate this file with `npm run regression -- --catalog`.
 | P15b | A collapsed Claude paste arrived wrapped in <pasted_content> and never matched the pending prompt, ending in needs-attention. | `tests/p15-send.test.ts` (`P15b`) | 0.18.2 | pre-fix proof not run (time budget) |
 | P16 | Codex follow-ups to a working agent were not recognised as queued/steered, so delivery stayed unconfirmed. | `tests/p15-send.test.ts` (`P16`) | 0.18.2 | pre-fix proof not run (time budget) |
 
+## Quarantine
+
+Reviewed known failures (`QUARANTINE` in `tests/regression/catalog.ts`, checked by `scripts/quarantine.ts`). Every gate tier prints
+`QUARANTINED` for each active entry and for each quarantined failure; a failure of exactly that test (same file, exact title) does not
+fail the build, every other failure still does. An entry needs a reason, an owner, a reviewer who is not the owner and an expiry at most
+30 days after it was added; an expired or incomplete entry fails every tier and `npm run regression`. A catalogued scenario cannot be quarantined.
+
+No test is quarantined.
+
 ## Not catalogued
 
 CHANGELOG identifiers that are features, improvements or studies rather than fixed bugs:
