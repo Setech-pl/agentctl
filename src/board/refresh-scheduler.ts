@@ -23,6 +23,18 @@ export class RefreshScheduler {
   }
 
   start(): void { this.request(); }
+  /** Marks seen (tests and metrics). */
+  dirtyMarks = 0;
+  /**
+   * BOARDSNAP0297: a file event (event.json, the watch snapshot) only marks the board dirty. The change is picked up by the next paced
+   * tick, so a storm of events never adds a reload: at most one per pacing interval, idle floor included. A reload is armed only when
+   * none is pending (the timer was never set, e.g. while stopped between ticks).
+   */
+  markDirty(): void {
+    if (this.stopped) return;
+    this.dirtyMarks++;
+    if (!this.running && this.timer === undefined) this.arm();
+  }
   request(): void {
     if (this.stopped) return;
     // Every source supersedes the old deadline, including watch/manual requests.
