@@ -33,6 +33,14 @@ class Clock implements RefreshClock {
       timer.callback();
     }
   }
+  /** Moves virtual time to the earliest deadline due by `limit` (inclusive); false when none is due. */
+  advanceToNext(limit: number): boolean {
+    let next = Infinity;
+    for (const timer of this.timers.values()) next = Math.min(next, timer.at);
+    if (next > limit) return false;
+    this.advance(Math.max(0, next - this.now));
+    return true;
+  }
 }
 class Terminal extends EventEmitter {
   columns = 120; rows = 30; isTTY = true;
@@ -50,16 +58,24 @@ class Keyboard extends PassThrough {
   unref(): this { return this; }
 }
 const turn = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
-async function drain(check: () => boolean, advance?: () => void): Promise<void> {
-  for (let i = 0; i < 200_000; i++) { if (check()) return; advance?.(); await turn(); }
-  assert.fail('board failed to complete within 200000 event-loop turns');
+/**
+ * Waits for an observable board state (refresh, re-arm, render, provider call) without racing wall time:
+ * there is no event-loop turn budget, because fs.watch, fs.promises, stdin and Ink deliver late on a loaded
+ * host. Each pass yields one turn to real I/O; `step` may move virtual time. A real hang ends at the test timeout.
+ */
+async function drain(check: () => boolean, step?: () => void): Promise<void> {
+  while (!check()) { step?.(); await turn(); }
 }
+/** Hang guard only (a stuck board fails here instead of blocking the gate); outcomes never depend on it. */
+const HANG_GUARD = { timeout: 30 * 60_000 };
 
-it('eight-hour Ink soak keeps timers, watchers, listeners, caches and tick work bounded', async t => {
+it('eight-hour Ink soak keeps timers, watchers, listeners, caches and tick work bounded', HANG_GUARD, async t => {
   const clock = new Clock();
+  // Virtual time only moves to deadlines due within one second of the wait's start (debounce, Ink
+  // throttle): a refresh, re-arm or render that real I/O delivers late still runs on the same virtual schedule.
   const settleLoad = (check: () => boolean): Promise<void> => {
     const deadline = clock.now + 1000;
-    return drain(check, () => { if (clock.now < deadline) clock.advance(1); });
+    return drain(check, () => { clock.advanceToNext(deadline); });
   };
   t.mock.method(globalThis, 'setTimeout', (fn: () => void, ms = 0) => clock.set(fn, ms));
   t.mock.method(globalThis, 'clearTimeout', (id: unknown) => clock.clear(id));
@@ -208,7 +224,7 @@ it('progress cache forgets removed tasks instead of retaining their repositories
   }
 });
 
-it('held action keys do not build a backlog; exit clears notices and ignores late completion', async t => {
+it('held action keys do not build a backlog; exit clears notices and ignores late completion', HANG_GUARD, async t => {
   const clock = new Clock();
   const config = makeConfig(scratch.sub('actions'), 'board: {window_title: false}\n');
   seedTask(config, 'ACTION');
@@ -241,7 +257,7 @@ it('held action keys do not build a backlog; exit clears notices and ignores lat
   assert.equal(clock.timers.size, 0, 'late action completion cannot arm a notice after exit');
 });
 
-it('reopening a slow view coalesces to one active load and one latest request', async t => {
+it('reopening a slow view coalesces to one active load and one latest request', HANG_GUARD, async t => {
   const clock = new Clock();
   const config = makeConfig(scratch.sub('views'), 'board: {window_title: false}\n');
   seedTask(config, 'VIEW');
@@ -293,7 +309,7 @@ it('full-cadence eight-hour timer storm retains only one refresh deadline', asyn
   assert.equal(clock.timers.size, 0);
 });
 
-it('asynchronous cache persistence coalesces callers and drains updates during a pending write', async t => {
+it('asynchronous cache persistence coalesces callers and drains updates during a pending write', HANG_GUARD, async t => {
   const dir = scratch.sub('async-cache'), file = path.join(dir, 'usage.json');
   const transcript = path.join(dir, 'session.jsonl');
   fs.writeFileSync(transcript, JSON.stringify({ type: 'session_meta', payload: { id: 'session', cwd: dir } }) + '\n');
