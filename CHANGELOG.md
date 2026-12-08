@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- GATEFIX0296-P19: The p19-stdio test checks the final status on the first snapshot from a complete status collection; a watch cycle that skipped the collection under load no longer fails it. / Test p19-stdio sprawdza końcowy status na pierwszym snapshocie z pełnego zbierania statusu; cykl watch, który pod obciążeniem pominął ten etap, już go nie wywraca.
+
 - GATEFIX0296-BOARD: `tests/board-render.test.ts` waits for rendered frames instead of 4–10 s wall-clock deadlines and sleeps; every key waits for the frame of the previous one, because Ink merges printable keys written together and holds a lone Esc. / `tests/board-render.test.ts` czeka na wyrenderowane klatki zamiast terminów 4–10 s i uśpień; każdy klawisz czeka na klatkę poprzedniego, bo Ink łączy drukowalne klawisze wysłane razem i wstrzymuje samotny Esc.
 
 - GATEFIX0296-P85: The P85 MCP doctor test asserts the work done (no worktree walk, full answer under a held budget clock) instead of a 2 s wall-clock limit that failed on a loaded host. / Test P85 (MCP doctor) sprawdza wykonaną pracę (brak przechodzenia worktree, pełna odpowiedź przy zatrzymanym zegarze budżetu) zamiast limitu 2 s czasu zegarowego, który zawodził na obciążonym hoście.

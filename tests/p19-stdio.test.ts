@@ -119,7 +119,10 @@ describe('P19 over stdio: the MCP server is never held by a setup', () => {
       assert.match(again, /SLOW-1: already being started/);
 
       // the setup finished in the watcher although the server that took the order is gone
-      const status = await call(b.client, 'status', {});
+      // GATEFIX0296-P19: on a loaded host one watch cycle may skip its status collection ("pominięty etap"), so the snapshot carries
+      // no rows yet; the assertion is made on the first status from a complete collection, not on whichever snapshot comes first.
+      let status = await call(b.client, 'status', {});
+      while (/pominięty etap/.test(status.text)) { await sleep(300); status = await call(b.client, 'status', {}); }
       assert.match(status.text, /SLOW-1/);
       const log = fs.readFileSync(path.join(h.agentctlHome, '..', 'state', 'slow-1', 'setup.log'), 'utf8');
       assert.match(log, /installed-alpha[\s\S]*installed-beta/);
