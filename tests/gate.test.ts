@@ -45,6 +45,10 @@ it('REL0272-PRESSURE-START: initial synthetic load accounts for existing host pr
   assert.equal(initialPressureWorkers(18, 21), 23);
   assert.equal(initialPressureWorkers(18, 98), 5);
 });
+it('GATEFIX0296C-PRODSHAPE: publication can use the full 15 s canary tick SLA', async () => {
+  const {PRODSHAPE_WATCH_INTERVAL} = await import('../scripts/prodshape.ts');
+  assert.equal(PRODSHAPE_WATCH_INTERVAL * 750, 15_000);
+});
 it('REL0272-PRESSURE-POLICY: load workers keep their configured nice level outside the Darwin background group', async () => {
   const { pressureWorkerArgs } = await import('../scripts/prodshape.ts');
   assert.deepEqual(heavyCommand('node', ['scripts/prodshape.ts'], 'darwin'),

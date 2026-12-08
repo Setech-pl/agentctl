@@ -49,6 +49,7 @@ export const QUARANTINE: QuarantineEntry[] = [];
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'GATEFIX0296C-PRODSHAPE', fixedIn: '0.27.11', proofAgainst: '7b2ba6e7ba8e9f0ee5459cff7bb651999e3e9f79', symptom: 'Prodshape aligns the publication cycle budget with its existing 15 s tick SLA.', scenarios: [s('gate.test.ts', '^GATEFIX0296C-PRODSHAPE:')] },
   { id: 'GATEFIX0296C-SOAK', fixedIn: '0.27.11', noProof: 'Baseline runs reuse the current clock and event delivery fixture.', symptom: 'Board soak sends each watch burst and waits for each help frame on virtual time.', scenarios: [s('board-soak.test.ts', '^eight-hour Ink soak')] },
   { id: 'GATEFIX0296C-P19', fixedIn: '0.27.11', noProof: 'Baseline runs reuse the current setup fixture, including its explicit handoff.', symptom: 'P19 setup holds both repository steps open until the MCP reads reply.', scenarios: [s('p19-setup.test.ts', 'the watcher runs the checkout')] },
   { id: 'GATEFIX0296C-MCP', fixedIn: '0.27.11', noProof: 'Baseline runs reuse the current test fixtures and cannot reproduce the old wall-clock budget race.', symptom: 'FIELD0253-BG and P83 hold their MCP budget clock through preview and confirm.', scenarios: [s('field0253-codex-background.test.ts', '^FIELD0253-BACKGROUND:'), s('write-contracts.test.ts')] },

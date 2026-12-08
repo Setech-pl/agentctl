@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| GATEFIX0296C-PRODSHAPE | Prodshape aligns the publication cycle budget with its existing 15 s tick SLA. | `tests/gate.test.ts` (`^GATEFIX0296C-PRODSHAPE:`) | 0.27.11 | fails on 7b2ba6e7ba8e9f0ee5459cff7bb651999e3e9f79 (1 failing of 1) |
 | GATEFIX0296C-SOAK | Board soak sends each watch burst and waits for each help frame on virtual time. | `tests/board-soak.test.ts` (`^eight-hour Ink soak`) | 0.27.11 | not proven: Baseline runs reuse the current clock and event delivery fixture. |
 | GATEFIX0296C-P19 | P19 setup holds both repository steps open until the MCP reads reply. | `tests/p19-setup.test.ts` (`the watcher runs the checkout`) | 0.27.11 | not proven: Baseline runs reuse the current setup fixture, including its explicit handoff. |
 | GATEFIX0296C-MCP | FIELD0253-BG and P83 hold their MCP budget clock through preview and confirm. | `tests/field0253-codex-background.test.ts` (`^FIELD0253-BACKGROUND:`)<br>`tests/write-contracts.test.ts` | 0.27.11 | not proven: Baseline runs reuse the current test fixtures and cannot reproduce the old wall-clock budget race. |

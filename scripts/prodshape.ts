@@ -11,6 +11,9 @@ import { profileWatch } from './watch-profile.ts';
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 const load = () => os.loadavg()[0] ?? 0;
+// Stock watch gives a fresh snapshot's publication cycle 750 ms per interval second.
+// Match the canary's 15 s tick SLA so a healthy sweep is not cut off early.
+export const PRODSHAPE_WATCH_INTERVAL = 20;
 
 export function pressureWorkerArgs(platform = process.platform, extraNice = 19): string[] {
   // Competing application processes are outside the gate's Darwin background scheduling group.
@@ -49,7 +52,7 @@ async function runFixture(work: string, evidence: string, signal: AbortSignal, b
     current = await runIsolatedCanary(work, console.log, world => exerciseCanary(world, {
       scale: true, minTicks: 20, signal, load, observeStep: profile.observe, beforeWatch,
       sample: metrics => { current = {...metrics}; save({status: 'RUNNING'}); },
-    }), 2, 5, afterWatch);
+    }), 2, PRODSHAPE_WATCH_INTERVAL, afterWatch);
     assert.ok(current.ticks >= 20 && current.tasks >= 1500 && current.worktreeDirs >= 2000 && current.queued === 40 && current.wall >= 150);
     assert.ok(current.minLoad1 >= target, `CPU contention fell below ${target} during the watch`);
     save({status: 'PASS'});

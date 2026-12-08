@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- GATEFIX0296C-PRODSHAPE: Prodshape aligns the publication cycle budget with its existing 15 s tick SLA. / Prodshape dopasowuje budżet publikacji do dotychczasowego limitu 15 s na cykl.
+
 - GATEFIX0296C-SOAK: Board soak sends each watch burst and waits for each help frame on virtual time. / Test tablicy dostarcza serie zdarzeń i czeka na klatki pomocy w czasie wirtualnym.
 
 - GATEFIX0296C-P19: P19 setup holds both repository steps open until the MCP reads reply. / P19 wstrzymuje konfigurację obu repozytoriów do czasu odpowiedzi MCP.

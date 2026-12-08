@@ -909,6 +909,16 @@
       "G1b: codex fixture 4 marks limited and holds starts without usage data"
     ]
   },
+  "GATEFIX0296C-PRODSHAPE": {
+    "rev": "7b2ba6e7ba8e9f0ee5459cff7bb651999e3e9f79",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "GATEFIX0296C-PRODSHAPE: publication can use the full 15 s canary tick SLA",
+      "GATEFIX0296C-PRODSHAPE: publication can use the full 15 s canary tick SLA"
+    ]
+  },
   "GCINSTANCE0279": {
     "rev": "v0.27.8",
     "outcome": "IMPORT-ERROR",
