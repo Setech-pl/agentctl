@@ -4,6 +4,10 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- GATEFIX0296-P19: The P19 stdio test holds the setup until every read and a repeated confirm have answered during it, instead of asserting 5 s/2 s wall-clock budgets and a 25 s loop deadline. / Test P19 przez stdio wstrzymuje setup, aż każdy odczyt i powtórne potwierdzenie odpowiedzą w jego trakcie, zamiast sprawdzać budżety 5 s/2 s czasu rzeczywistego i 25 s limit pętli.
+
+- GATEFIX0296-SOAK: The board soak test waits for refresh, re-arm and render instead of racing 200 000 event-loop turns; virtual time moves only to deadlines due within the wait window. / Test wytrzymałościowy tablicy czeka na odświeżenie, ponowne uzbrojenie i rysowanie zamiast ścigać się z 200 000 obrotów pętli zdarzeń; czas wirtualny przesuwa się tylko do terminów w oknie oczekiwania.
+
 - GATEFIX0296-BUDGET: `field0253-gc`, `fix0227-d6` and the phone MCP test inject a held response-budget clock, so the 8 s wall budget never decides them on a loaded host; the journal and receipts do. / `field0253-gc`, `fix0227-d6` i test MCP trybu telefonu wstrzykują wstrzymany zegar budżetu odpowiedzi, więc 8 s budżet czasu rzeczywistego nie rozstrzyga ich na obciążonym hoście; rozstrzygają dziennik i potwierdzenia.
 
 - GATEFIX0296-UPDATE: The `agentctl-update` test fixture's fake git knows which branches origin has, so the UPDATEREF0291 lookup no longer turns `origin/main` into `origin/origin/main`; a new UPDATEREF0291 scenario covers the branch resolution. / Atrapa gita w testach `agentctl-update` zna gałęzie origin, więc wyszukiwanie UPDATEREF0291 nie zamienia już `origin/main` na `origin/origin/main`; nowy scenariusz UPDATEREF0291 sprawdza rozwiązywanie gałęzi.
