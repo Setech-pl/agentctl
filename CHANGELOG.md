@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- INT02712: The integration keeps two test-only adjustments: the prodshape canary record types its effort as a literal, and the board soak allows one WALL badge frame per refresh now that agent events no longer force a second refresh (BOARDSNAP0297). / Integracja zawiera dwie poprawki wyłącznie w testach: rekord canary prodshape ma typ literału dla effort, a soak boardu dopuszcza jedną klatkę plakietki WALL na odświeżenie, bo zdarzenia agentów nie wymuszają już drugiego odświeżenia (BOARDSNAP0297).
+
 - WRITEQ0298B FIFO: Deferred MCP writes reserve every task and queue entry in the confirmed scope, including prefixes, cohort cancellation and queue replacement. / Odroczone zapisy MCP zachowują kolejność dla wszystkich zadań i wpisów kolejki z potwierdzonego zakresu, także przy skrótach ID, anulowaniu kohorty i podmianie w kolejce.
 - WRITEQ0298B audit: Concurrent confirms and the watcher append complete audit records without overwriting each other. / Równoległe potwierdzenia i watch dopisują pełne wpisy audytu bez nadpisywania.
 - WRITEQ0298B recovery: Watch publishes missing final events after a restart. An interrupted write with an unknown outcome is reported as failed and requires a fresh preview. / Po restarcie watch publikuje brakujące zdarzenia końcowe. Przerwany zapis o nieznanym wyniku zgłasza jako błąd i wymaga nowego podglądu.
@@ -166,6 +168,12 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - SNAP0247 was prepared for 0.23.3. / Poprawka SNAP0247 została przygotowana do wydania 0.23.3.
 - DISK0248 was prepared for 0.24.0. / Zmiany DISK0248 zostały przygotowane do wydania 0.24.0.
+
+## [0.27.12]
+
+Stabilization of watch, board and MCP writes: cached watch inputs (HOTSCAN0295), board rows from the watch snapshot (BOARDSNAP0297), MCP writes on their own ordered, crash-safe loop (WRITEQ0298, WRITEQ0298B), swallowed Enter retry (SENDENTER0300), separate SSH reachability ping (SSHPROBE0299), deterministic gate tests and `agentctl-update --dry-run` without commands (GATEFIX0296, UPDATEDRY0296, USAGETEST0301). / Stabilizacja watch, boardu i zapisów MCP: buforowane dane watch (HOTSCAN0295), wiersze boardu z migawki watch (BOARDSNAP0297), zapisy MCP we własnej, uporządkowanej i odpornej na awarie pętli (WRITEQ0298, WRITEQ0298B), ponawianie połkniętego Enter (SENDENTER0300), osobny ping dostępności SSH (SSHPROBE0299), deterministyczne testy bramek i `agentctl-update --dry-run` bez uruchamiania poleceń (GATEFIX0296, UPDATEDRY0296, USAGETEST0301).
+
+[Release notes](docs/release-notes/0.27.12.en.md) · [Informacje o wydaniu](docs/release-notes/0.27.12.pl.md).
 
 ## [0.27.11]
 
