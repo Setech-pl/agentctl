@@ -49,6 +49,7 @@ export const QUARANTINE: QuarantineEntry[] = [];
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'GATEFIX0296C-CANDIDATE', fixedIn: '0.27.11', noProof: 'Baseline runs reuse the deterministic watch candidate test. Only the live snapshot polling race changed.', symptom: 'The live report-candidate check waits for a complete snapshot before reading MCP status.', scenarios: [s('hotfix-0173.test.ts', '^REL0272-CANDIDATE-WATCH:')] },
   { id: 'GATEFIX0296C-CANARY', fixedIn: '0.27.11', proofAgainst: '712d35897f75b707cd3dab1e41f543df8bf30d58', symptom: 'Prodshape uses its fake panes in process and checks the live inventory across GC archiving.', scenarios: [s('gate.test.ts', '^GATEFIX0296C-CANARY:')] },
   { id: 'GATEFIX0296C-PHONE', fixedIn: '0.27.11', noProof: 'Baseline runs reuse the deterministic phone contract tests. Mock service readiness is verified by the release live check.', symptom: 'Live phone waits for mock ntfy readiness, watcher observations and retry delivery.', scenarios: [s('phone-send.test.ts', 'retries after the backoff|watchTick prints the warning')] },
   { id: 'GATEFIX0296C-PRODSHAPE', fixedIn: '0.27.11', proofAgainst: '7b2ba6e7ba8e9f0ee5459cff7bb651999e3e9f79', symptom: 'Prodshape aligns the publication cycle budget with its existing 15 s tick SLA.', scenarios: [s('gate.test.ts', '^GATEFIX0296C-PRODSHAPE:')] },
