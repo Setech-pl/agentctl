@@ -3,7 +3,7 @@ import { pollCacheGet, pollCacheSet } from './poll-cache.ts';
 import { get as providerValue } from './providers/registry.ts';
 import type { ProviderValues } from './providers/registry.ts';
 import { activeProviders, PROVIDER_IDS } from './providers/registry.ts';
-import { atomicWriteFile, atomicAppendFile } from './atomic-file.ts';
+import { atomicWriteFile, atomicAppendFile, appendRecord } from './atomic-file.ts';
 import fs from 'node:fs';
 import { tryFileLock } from './file-lock.ts';
 import path from 'node:path';
@@ -62,9 +62,16 @@ export function recordSamples(config: GlobalConfig, plans: ProviderValues<PlanSt
     const stateFile = path.join(path.dirname(file), 'capacity-events.json');
     let seen: Record<string, number> = {};
     try { seen = JSON.parse(fs.readFileSync(stateFile, 'utf8')) as Record<string, number>; } catch { /* first read */ }
+    const appendUsage = (line: string): boolean => {
+      const journal = journalPath(config);
+      const unlock = tryFileLock(`${journal}.write.lock`);
+      if (!unlock) return false;
+      try { appendRecord(journal, line); return true; }
+      finally { unlock(); }
+    };
     const emit = (key: string, text: string): void => {
       if (seen[key] !== undefined) return;
-      atomicAppendFile(journalPath(config), `${JSON.stringify({ at: new Date(now).toISOString(), kind: 'usage', text })}\n`);
+      if (!appendUsage(`${JSON.stringify({ at: new Date(now).toISOString(), kind: 'usage', text })}\n`)) return;
       seen[key] = now;
       changed = true;
     };
@@ -73,7 +80,7 @@ export function recordSamples(config: GlobalConfig, plans: ProviderValues<PlanSt
       if (resetsAt === null) return emit(`${provider}|${kind}|open|reset`, text);
       const key = `${provider}|${kind}|reset-at`, last = seen[key];
       if (last !== undefined && Math.abs(resetsAt - last) < RESET_TOLERANCE_MS) return;
-      atomicAppendFile(journalPath(config), `${JSON.stringify({ at: new Date(now).toISOString(), kind: 'usage', text })}\n`);
+      if (!appendUsage(`${JSON.stringify({ at: new Date(now).toISOString(), kind: 'usage', text })}\n`)) return;
       seen[key] = resetsAt;
       changed = true;
     };

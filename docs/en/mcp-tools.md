@@ -12,6 +12,7 @@ With watch alive these confirmed tools also become durable requests: consult, un
 
 Accepted writes keep confirmation order across the full task IDs and queue entries they affect, including prefixes, cohort cancellation and queue replacement.
 Concurrent confirmations and the watcher append audit records to the same log.
+After restart, watch publishes any missing final events. When it cannot tell whether an interrupted operation ran, it emits a failure and asks for a fresh preview.
 
 `answer` has an additional menu-specific `token` bound to the normalized question and option labels, independent of scrolling; the chosen option must be visible and unchanged. Command approvals still bind the command. `send enter_only` has a separate exact-field token and `send_enter` permission; it submits only the unchanged text left by an earlier send. Neither mechanism grants automatic folder trust.
 

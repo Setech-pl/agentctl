@@ -12,6 +12,7 @@ Przy działającym watch potwierdzone narzędzia zapisują też trwałe żądani
 
 Przyjęte zapisy zachowują kolejność potwierdzeń dla pełnych ID zadań i wpisów kolejki objętych operacją, także przy skrótach ID, anulowaniu kohorty i podmianie w kolejce.
 Równoległe potwierdzenia i watch dopisują wpisy do wspólnego dziennika audytu.
+Po restarcie watch publikuje brakujące zdarzenia końcowe. Gdy wynik przerwanej operacji jest nieznany, zgłasza błąd i wymaga nowego podglądu.
 
 `answer` ma dodatkowy `token` znormalizowanego pytania i etykiet opcji, niezależny od przewijania; wybrana opcja musi być widoczna i niezmieniona. Zgoda na polecenie nadal wiąże jego treść. `send enter_only` ma osobny token dokładnego pola i uprawnienie `send_enter`; wysyła tylko niezmieniony tekst pozostawiony przez wcześniejsze send. Żaden mechanizm nie daje automatycznej zgody trust.
 

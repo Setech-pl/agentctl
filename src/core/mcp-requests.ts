@@ -5,7 +5,7 @@ import { atomicWriteFile, atomicWriteFileAsync } from './atomic-file.ts';
 import type { GlobalConfig } from './config.ts';
 import type { Context } from './context.ts';
 import { tryFileLock, withFileLock } from './file-lock.ts';
-import { recordJournal } from './journal.ts';
+import { indexedJournalChange, journalChangeIds, readJournal, recordJournalChanges } from './journal.ts';
 import type { Notifier } from './notify.ts';
 import { watchAlive } from './queue.ts';
 import { withoutResponseBudget } from './response-budget.ts';
@@ -33,6 +33,8 @@ export interface McpRequest {
   scope: string | null;
   /** Canonical resource keys from the confirmed preview, persisted with the request. */
   resources?: string[] | '*';
+  /** A terminal outcome stays in the outbox until its journal entry is durable. */
+  eventPending?: boolean;
   /** The preview's argument key (audit) and its token: a repeated confirm of one token records one request. */
   key: string;
   token?: string;
@@ -143,7 +145,7 @@ export async function saveGcProposal(ctx: Context, key: string, label: string, p
     if (known) return known;
     const at = ctx.runner.now();
     const iso = new Date(at).toISOString();
-    const request: McpRequest = { id: randomUUID(), seq: (all.at(-1)?.seq ?? 0) + 1, tool: 'gc_preview', args: {}, scope: null, key, label, requestedAt: iso, appliedAt: iso, status: 'done' };
+    const request: McpRequest = { id: randomUUID(), seq: (all.at(-1)?.seq ?? 0) + 1, tool: 'gc_preview', args: {}, scope: null, key, label, requestedAt: iso, appliedAt: iso, status: 'done', eventPending: false };
     fs.mkdirSync(mcpRequestDir(ctx.config), { recursive: true });
     atomicWriteFile(gcPreviewPlanFile(ctx.config, request.id), JSON.stringify({ at, plan }));
     writeRequest(ctx.config, request);
@@ -167,14 +169,14 @@ type Apply = (request: McpRequest) => Promise<{ text: string; announce?: string 
 const applyLock = (ctx: Context): string => path.join(ctx.config.stateDir, 'mcp-apply.lock');
 const nowIso = (ctx: Context): string => new Date(ctx.runner.now()).toISOString();
 
-/** A request left `applying` by a watcher that died may or may not have run: it is never run again, it fails as interrupted. */
-async function recoverInterrupted(ctx: Context, notifier: Notifier, opts: ApplyOptions): Promise<McpRequest[]> {
-  const finished: McpRequest[] = [];
-  for (const stale of (await readMcpRequestsAsync(ctx.config)).filter((r) => r.status === 'applying')) {
-    finished.push(await finish(ctx, notifier, { ...stale, status: 'failed', appliedAt: nowIso(ctx), error: 'interrupted: the watcher stopped while applying it; check status and preview again' }, opts));
-  }
-  return finished;
+function interrupted(ctx: Context, request: McpRequest): McpRequest {
+  return { ...request, status: 'failed', appliedAt: nowIso(ctx),
+    error: 'interrupted: the watcher stopped while applying it; check status and preview again' };
 }
+
+const terminal = (request: McpRequest): boolean => request.status === 'done' || request.status === 'failed';
+const needsEvent = (request: McpRequest): boolean =>
+  terminal(request) && request.eventPending !== false && !(request.tool === 'gc_preview' && !request.result && request.status === 'done');
 
 /**
  * pending → applying, durable before the request runs. Only the holder of mcp-apply.lock claims, and a confirm only creates new request
@@ -201,7 +203,7 @@ async function applyClaimed(ctx: Context, notifier: Notifier, apply: Apply, clai
 
 async function expireRequests(ctx: Context): Promise<void> {
   for (const old of await readMcpRequestsAsync(ctx.config)) {
-    if ((old.status === 'done' || old.status === 'failed') && ctx.runner.now() - Date.parse(old.appliedAt ?? old.requestedAt) > KEEP_MS) {
+    if (terminal(old) && !needsEvent(old) && ctx.runner.now() - Date.parse(old.appliedAt ?? old.requestedAt) > KEEP_MS) {
       if (old.tool === 'gc_preview') await fs.promises.rm(gcPreviewPlanFile(ctx.config, old.id), { force: true });
       await fs.promises.rm(requestFile(ctx.config, old.id), { force: true });
     }
@@ -219,10 +221,14 @@ export async function applyMcpRequests(ctx: Context, notifier: Notifier, apply: 
   const release = tryFileLock(applyLock(ctx));
   if (!release) return [];
   try {
-    const finished = await recoverInterrupted(ctx, notifier, opts);
-    for (const pending of (await readMcpRequestsAsync(ctx.config)).filter((r) => r.status === 'pending')) {
-      const claimed = await claimRequest(ctx, pending.id);
-      if (claimed) finished.push(await applyClaimed(ctx, notifier, apply, claimed, opts));
+    const finished: McpRequest[] = [];
+    for (const request of await readMcpRequestsAsync(ctx.config)) {
+      if (request.status === 'applying') finished.push(await finish(ctx, notifier, interrupted(ctx, request), opts));
+      else if (needsEvent(request)) await publishFinal(ctx, notifier, request, opts);
+      else if (request.status === 'pending') {
+        const claimed = await claimRequest(ctx, request.id);
+        if (claimed) finished.push(await applyClaimed(ctx, notifier, apply, claimed, opts));
+      }
     }
     await expireRequests(ctx);
     return finished;
@@ -306,7 +312,9 @@ export class McpWriteLoop {
     if (this.ctx.runner.dryRun) return;
     try {
       fs.mkdirSync(mcpRequestDir(this.ctx.config), { recursive: true });
-      this.watcher = fs.watch(mcpRequestDir(this.ctx.config), () => this.kick());
+      this.watcher = fs.watch(mcpRequestDir(this.ctx.config), (_event, file) => {
+        if (!file || /^[a-f0-9-]{36}\.json$/.test(file)) this.kick();
+      });
       this.watcher.on('error', () => undefined);
     } catch { /* no folder watch here: the poll applies */ }
     this.timer = setInterval(() => {
@@ -350,7 +358,6 @@ export class McpWriteLoop {
     if (!this.release) {
       this.release = tryFileLock(applyLock(this.ctx));
       if (!this.release) return;
-      await recoverInterrupted(this.ctx, this.notifier, this.opts);
     }
     // Done and failed requests never change again: a pass reads only the files that may still be pending.
     let names: string[];
@@ -359,8 +366,8 @@ export class McpWriteLoop {
     const requests = (await Promise.all(names.filter((n) => !this.final.has(n)).map(async (name) => {
       try {
         const request = JSON.parse(await fs.promises.readFile(path.join(mcpRequestDir(this.ctx.config), name), 'utf8')) as McpRequest;
-        if (request.status === 'done' || request.status === 'failed') this.final.add(name);
-        return typeof request.id === 'string' && request.status === 'pending' ? request : undefined;
+        if (terminal(request) && !needsEvent(request)) this.final.add(name);
+        return typeof request.id === 'string' && (request.status === 'pending' || request.status === 'applying' || needsEvent(request)) ? request : undefined;
       } catch { return undefined; }
     }))).filter((r): r is McpRequest => r !== undefined).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0) || a.requestedAt.localeCompare(b.requestedAt) || a.id.localeCompare(b.id));
     for (const request of requests) {
@@ -378,8 +385,14 @@ export class McpWriteLoop {
     // Outside any response budget, like the tick stage it replaces.
     const job = this.chains.run(mcpRequestResources(request), () => withoutResponseBudget(async () => {
       if (this.stopped) return;
-      const claimed = await claimRequest(this.ctx, request.id);
-      if (claimed) await applyClaimed(this.ctx, this.notifier, this.apply, claimed, this.opts);
+      const fresh = request.status === 'pending' ? request : await readMcpRequestAsync(this.ctx.config, request.id);
+      if (!fresh) return;
+      if (needsEvent(fresh)) await publishFinal(this.ctx, this.notifier, fresh, this.opts);
+      else if (fresh.status === 'applying') await finish(this.ctx, this.notifier, interrupted(this.ctx, fresh), this.opts);
+      else {
+        const claimed = await claimRequest(this.ctx, fresh.id);
+        if (claimed) await applyClaimed(this.ctx, this.notifier, this.apply, claimed, this.opts);
+      }
     })).catch((e: unknown) => this.log(`mcp: ${request.tool} ${request.label}: ${errorMessage(e)}`)).finally(() => {
       this.scheduled.delete(request.id);
       this.jobs.delete(job);
@@ -389,15 +402,32 @@ export class McpWriteLoop {
 }
 
 async function finish(ctx: Context, notifier: Notifier, request: McpRequest, opts: ApplyOptions): Promise<McpRequest> {
-  await writeRequestAsync(ctx.config, request);
+  const final = { ...request, eventPending: true };
+  await writeRequestAsync(ctx.config, final);
+  return publishFinal(ctx, notifier, final, opts);
+}
+
+async function publishFinal(ctx: Context, notifier: Notifier, request: McpRequest, opts: ApplyOptions): Promise<McpRequest> {
   const failed = request.status === 'failed';
   const reason = (request.error ?? '').split('\n').map((l) => l.trim().replace(/^- /, '')).filter(Boolean).slice(0, 2).join(' ');
   const text = failed
     ? `${request.tool} ${request.label}: nie wykonano – ${reason || 'n/d'} (request ${request.id.slice(0, 8)})`
     : request.tool === 'gc' && request.result?.startsWith('gc') ? request.result
       : `${request.tool} ${request.label}: wykonane przez watch – ${(request.result ?? '').split('\n')[0] ?? ''} (request ${request.id.slice(0, 8)})`;
-  await opts.log?.(`mcp: ${text}`);
-  await recordJournal(ctx, { kind: failed ? 'mcp-failed' : 'mcp-applied', ...(request.task ? { task: request.task } : {}), ...(typeof request.args.cohort === 'string' ? { cohort: request.args.cohort } : {}), text });
-  if (failed) await notifier.notify('agentctl', text).catch(() => undefined);
-  return request;
+  const kind = failed ? 'mcp-failed' : 'mcp-applied';
+  const legacyPublished = request.eventPending === undefined && readJournal(ctx.config, -1).some(entry =>
+    entry.kind === kind && entry.text === text && Date.parse(entry.at) >= Date.parse(request.appliedAt ?? request.requestedAt));
+  const alreadyPublished = legacyPublished || indexedJournalChange(await journalChangeIds(ctx.config), kind, request.id);
+  if (!alreadyPublished) {
+    const recorded = await recordJournalChanges(ctx, [{ kind, changeId: request.id, ...(request.task ? { task: request.task } : {}),
+      ...(typeof request.args.cohort === 'string' ? { cohort: request.args.cohort } : {}), text }], {useTaskHeader: true});
+    if (!recorded) throw new Error(`could not publish final MCP event for ${request.id}`);
+  }
+  const published = { ...request, eventPending: false };
+  await writeRequestAsync(ctx.config, published);
+  if (!alreadyPublished) {
+    try { await opts.log?.(`mcp: ${text}`); } catch { /* journal already recorded */ }
+    if (failed) await notifier.notify('agentctl', text).catch(() => undefined);
+  }
+  return published;
 }

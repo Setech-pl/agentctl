@@ -1,14 +1,18 @@
 import assert from 'node:assert/strict';
+import { fork } from 'node:child_process';
+import { once } from 'node:events';
 import fs from 'node:fs';
 import path from 'node:path';
 import { it } from 'node:test';
 import { Context } from '../src/core/context.ts';
-import { mcpRequestResources, readMcpRequests } from '../src/core/mcp-requests.ts';
+import { journalPath, readJournal } from '../src/core/journal.ts';
+import { McpWriteLoop, mcpRequestResources, readMcpRequests, recordMcpRequest } from '../src/core/mcp-requests.ts';
 import { applyMcpRequest, auditPath, MCP_TOOLS, type McpDeps } from '../src/core/mcp-tools.ts';
 import { saveEntry } from '../src/core/queue.ts';
 import { DiskRunner, FakeTmux, makeConfig, seedTask, specText, useScratch } from './helpers.ts';
 
 const scratch = useScratch();
+const notifier = {notify: async () => {}};
 
 function fixture(name: string) {
   const config = makeConfig(scratch.sub(name), 'mcp: {allow: [queue, queue_rm, cancel]}\n');
@@ -68,4 +72,30 @@ it('WRITEQ0298B-AUDIT: sync confirms and at least twenty concurrent applying wri
   const entries = fs.readFileSync(file, 'utf8').trimEnd().split('\n').map(line => JSON.parse(line));
   assert.equal(entries.filter(e => e.tool === 'cancel').length, injected ? 2 : 1);
   for (let i = 0; i < 24; i++) assert.equal(entries.filter(e => e.task === `AUDIT-${i}`).length, 2);
+});
+
+it('WRITEQ0298B-REPLAY: SIGKILL after claim or after apply leaves exactly one final event', {timeout: 75_000}, async () => {
+  for (const point of ['claim', 'event', 'published']) {
+    const {config, ctx} = fixture(point);
+    const {request} = await recordMcpRequest(ctx, {tool: 'queue_rm', args: {task: 'X'}, task: 'X', key: '', label: 'X', scope: null});
+    const marker = path.join(config.stateDir, 'applied');
+    const child = fork(new URL('./fixtures/writeq-crash.ts', import.meta.url), [config.path, point, marker], {stdio: ['ignore', 'inherit', 'inherit', 'ipc']});
+    const exited = once(child, 'exit');
+    try {
+      assert.equal(await Promise.race([once(child, 'message').then(([message]) => message), exited.then(() => 'exited')]), point);
+    } finally {
+      child.kill('SIGKILL');
+      await exited;
+    }
+    assert.equal(fs.existsSync(marker), point !== 'claim');
+    for (let restart = 0; restart < 2; restart++) {
+      const loop = new McpWriteLoop(ctx, notifier, async () => assert.fail('must not repeat interrupted writes'));
+      loop.start();
+      await loop.idle();
+      await loop.stop();
+    }
+    const final = readMcpRequests(config).find(r => r.id === request.id);
+    assert.equal(final?.status, point === 'claim' ? 'failed' : 'done');
+    assert.equal(readJournal(config, -1).filter(e => e.kind === (point === 'claim' ? 'mcp-failed' : 'mcp-applied')).length, 1, journalPath(config));
+  }
 });
