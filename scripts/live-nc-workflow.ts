@@ -37,7 +37,10 @@ const pause = (ms: number) => new Promise(resolve => setTimeout(resolve, ms));
 const until = async (condition: () => boolean, ms = 8000) => { const end = Date.now() + ms; while (Date.now() < end) { if (condition()) return true; await pause(50); } return condition(); };
 class SandboxRunner extends RealRunner {
   readonly harness: Harness;
+  /** Moves runner.now() forward so watch Enter backoffs (SENDENTER0300) are reached without waiting for them in wall-clock time. */
+  skewMs = 0;
   constructor(harness: Harness) { super(); this.harness = harness; }
+  override now() { return super.now() + this.skewMs; }
   override exec(cmd: string, args: string[], opts: ExecOptions = {}) { this.harness.check(); return super.exec(cmd, args, { ...opts, env: this.harness.env }); }
 }
 const plan = (now: number, used = 100, reset: number | null = now + 60000) => Object.fromEntries(['claude', 'codex'].map(provider => [provider, { provider, available: true, readAt: now, planType: null, windows: [{ kind: 'session', label: '5h', minutes: 300, usedPercent: used, resetsAt: reset }], maxPercent: used, note: '', stale: false }])) as Record<'claude' | 'codex', PlanState>;
@@ -146,7 +149,7 @@ await withHarness({ name: 'nc-workflow', cacheRoot: cache, config: 'watch: {inte
       }
     });
     await h.runCase('limited', async h => {
-      const config = loadGlobalConfig(h.agentctlHome), ctx = new Context(new SandboxRunner(h), config, () => {});
+      const config = loadGlobalConfig(h.agentctlHome), runner = new SandboxRunner(h), ctx = new Context(runner, config, () => {});
       const notices: string[] = [];
       const notifier = { notify: async (_title: string, text: string) => { notices.push(text); } };
       const session = h.tmux(['new-session', '-d', '-s', h.session, '-n', 'fixture']); assert.equal(session.code, 0, session.stderr);
@@ -164,7 +167,20 @@ await withHarness({ name: 'nc-workflow', cacheRoot: cache, config: 'watch: {inte
       await handleEvent(ctx, new Alerts(ctx, notifier), { task: seed.task, agent: 'claude', kind: 'user-prompt-submit', payload: { prompt: 'Followup while working' } });
       check('busy followup is confirmed by the current matching hook', await deliverPendingPrompt(ctx, seed.window) === 'sent');
       const before = fs.readFileSync(inputLog, 'utf8').split('\n').filter(l => l.includes('paste')).length; await sendPrompts(ctx, [{ task: seed.task, window: seed.window, prompt: 'Second busy followup' }]); check('second busy followup accepted without rejection/duplicate paste', fs.readFileSync(inputLog, 'utf8').split('\n').filter(l => l.includes('paste')).length === before + 1);
-      fs.writeFileSync(mode, 'stuck'); await pause(200); await queuePrompt(ctx, readTaskRecord(config, seed.window)!, 'Stuck message'); await deliverPendingPrompt(ctx, seed.window); await handleEvent(ctx, new Alerts(ctx, notifier), { task: seed.task, agent: 'claude', kind: 'notification', payload: { notification_type: 'idle_prompt' } }); await pause(1100); check('idle_prompt never confirms stuck real composer', await deliverPendingPrompt(ctx, seed.window) === 'needs-attention');
+      fs.writeFileSync(mode, 'stuck'); await pause(200); await queuePrompt(ctx, readTaskRecord(config, seed.window)!, 'Stuck message'); await deliverPendingPrompt(ctx, seed.window); await handleEvent(ctx, new Alerts(ctx, notifier), { task: seed.task, agent: 'claude', kind: 'notification', payload: { notification_type: 'idle_prompt' } }); await pause(1100);
+      // SENDENTER0300: idle_prompt is no proof; watch retries Enter only for the byte-exact paste (at most 7 Enters, backoff), never pastes again, then needs-attention + enter-only.
+      const inputs = () => fs.readFileSync(inputLog, 'utf8').trim().split('\n').map(l => JSON.parse(l) as { paste?: string; enter?: boolean });
+      const stuckFrom = inputs().findIndex(e => e.paste === 'Stuck message'), outcomes = [await deliverPendingPrompt(ctx, seed.window)];
+      for (let pass = 0; pass < 10 && outcomes.at(-1) !== 'needs-attention'; pass++) {
+        const record = readTaskRecord(config, seed.window)!, enters = record.deliveryEnters ?? 0;
+        // Exactly the backoff of watch after the last Enter (5/10/20/40 s; after the 7th the full last pause), well inside the give-up cap.
+        runner.skewMs = Date.parse(record.deliveryEnterAt!) + [5_000, 10_000, 20_000, 40_000][Math.min(3, Math.max(0, enters - 3))]! + 50 - Date.now();
+        outcomes.push(await deliverPendingPrompt(ctx, seed.window));
+      }
+      const stuck = readTaskRecord(config, seed.window)!, after = inputs().slice(stuckFrom);
+      check('idle_prompt never confirms stuck real composer', stuckFrom >= 0 && !outcomes.includes('sent') && outcomes.at(-1) === 'needs-attention' && stuck.promptDelivery === 'needs-attention' && stuck.deliveryResult === 'not-delivered-in-field');
+      check('stuck composer: one paste, at most 7 Enters (all by watch for the exact paste), then enter-only fallback', after.filter(e => e.paste).length === 1 && after.filter(e => e.enter).length === 7 && stuck.deliveryEnters === 7 && Boolean(stuck.promptError?.includes(`agentctl send --enter-only ${seed.task}`)));
+      runner.skewMs = 0;
       const stalePlans = plan(Date.now() - 3600000); await recordStaleCapacity(ctx, stalePlans); await recordStaleCapacity(ctx, stalePlans); check('stale plan event once per reading with live task', readJournal(config).filter(e => e.text.includes('claude: plan reading stale')).length === 1);
       journal.push(...readJournal(config));
     });

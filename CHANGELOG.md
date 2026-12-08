@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- REL02712-LIVE: The live delivery checks (hotfix-0173, nc-workflow, p15-send) follow the SENDENTER0300 contract: watch retries Enter only for the byte-exact paste (7 Enters at most, never a second paste), then needs-attention names `send --enter-only`; a retried Enter must be confirmed by the hook. / Testy live dostarczania sprawdzają kontrakt SENDENTER0300: watch ponawia Enter tylko dla dokładnie tej wklejki (najwyżej 7 Enter, bez drugiego wklejenia), potem needs-attention wskazuje `send --enter-only`; ponowiony Enter musi potwierdzić hook.
+
 - INT02712: The integration keeps two test-only adjustments: the prodshape canary record types its effort as a literal, and the board soak allows one WALL badge frame per refresh now that agent events no longer force a second refresh (BOARDSNAP0297). / Integracja zawiera dwie poprawki wyłącznie w testach: rekord canary prodshape ma typ literału dla effort, a soak boardu dopuszcza jedną klatkę plakietki WALL na odświeżenie, bo zdarzenia agentów nie wymuszają już drugiego odświeżenia (BOARDSNAP0297).
 
 - WRITEQ0298B FIFO: Deferred MCP writes reserve every task and queue entry in the confirmed scope, including prefixes, cohort cancellation and queue replacement. / Odroczone zapisy MCP zachowują kolejność dla wszystkich zadań i wpisów kolejki z potwierdzonego zakresu, także przy skrótach ID, anulowaniu kohorty i podmianie w kolejce.
