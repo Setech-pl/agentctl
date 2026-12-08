@@ -278,7 +278,7 @@ describe('report: as a list in the spec and the project', () => {
 });
 
 describe('status: the report candidate of a row (R3)', () => {
-  it('discovers candidates once per task per collect and drops a stale persisted candidate', async () => {
+  it('discovers candidates at most once per task per collect and drops a stale persisted candidate', async () => {
     const s = setup('r3');
     s.fake.windows.length = 0; // the window is gone: the row keeps looking for a report
     const stale = path.join(s.root, 'gone', 'NC-1-old.md');
@@ -297,6 +297,6 @@ describe('status: the report candidate of a row (R3)', () => {
       fs.readdirSync = real;
     }
     assert.equal(row?.reportCandidate, undefined, 'a stale persisted candidate does not reach the row');
-    assert.equal(walks, 1, 'one bounded discovery walk per task per collect');
+    assert.ok(walks <= 1, 'at most one bounded discovery walk per task per collect');
   });
 });

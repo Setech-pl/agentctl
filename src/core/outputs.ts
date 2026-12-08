@@ -1,3 +1,4 @@
+import { pollCacheGet, pollCacheSet } from './poll-cache.ts';
 import { cachedRequest } from './response-budget.ts';
 import { HostUnreachable } from './host-runner.ts';
 import { cleanWorktreeCache } from './worktree-cache.ts';
@@ -9,7 +10,7 @@ import { z } from 'zod';
 import type { Context } from './context.ts';
 import type { Runner } from './runner.ts';
 import type { TaskRecord } from './taskstore.ts';
-import { inspectReport, reportFingerprint } from './report-state.ts';
+import { readReportFacts, inspectReport, reportFingerprint } from './report-state.ts';
 import { recordJournal, readJournal } from './journal.ts';
 import { withFileLock } from './file-lock.ts';
 import { findRecordAnywhere } from './taskstore.ts';
@@ -254,7 +255,7 @@ type CheckRef = (repo: string, branch: string, sha: string, reportVersion: strin
 const statusRefCaches = new WeakMap<Runner, Map<string, RefCheck>>();
 
 /** Queue the uncached refs from one status sweep, then check them together by repository. */
-export function statusRefBatch(runner: Runner): { check: CheckRef; run(): Promise<void> } {
+export function statusRefBatch(runner: Runner, watch = false): { check: CheckRef; run(): Promise<void> } {
   const cache = statusRefCaches.get(runner) ?? new Map<string, RefCheck>();
   statusRefCaches.set(runner, cache);
   const repos = new Map<string, {
@@ -263,7 +264,7 @@ export function statusRefBatch(runner: Runner): { check: CheckRef; run(): Promis
   return {
     check(repo, branch, sha, reportVersion) {
       const key = JSON.stringify([repo, branch, sha, reportVersion]);
-      const hit = cache.get(key);
+      const hit = cache.get(key) ?? (watch ? pollCacheGet<RefCheck>(`git-ref:${key}`, key) : undefined);
       if (hit) return Promise.resolve(hit);
       return new Promise(resolve => {
         const refs = repos.get(repo) ?? [];
@@ -296,6 +297,7 @@ export function statusRefBatch(runner: Runner): { check: CheckRef; run(): Promis
           const result = { branch: heads.has(`refs/heads/${branch}`), commit };
           if (cache.size >= 4096) cache.delete(cache.keys().next().value!);
           cache.set(key, result);
+          if (watch && result.branch && result.commit) pollCacheSet(`git-ref:${key}`, key, result);
           resolve(result);
         }
       }
@@ -309,7 +311,7 @@ export async function readOutputs(ctx: Context, record: TaskRecord, options: { c
   const report = inspectReport(ctx.config, record, ctx.runner.now(), !record.attemptId);
   if (outputsPending(ctx.config, record, report, ctx.runner.now())) return { outputs: null, outputs_valid: false, outputs_errors: [], outputs_partial: false, outputs_pending: true };
   let data: OutputData;
-  try { data = parseOutputs(readReportText(ctx.config, record, record.report), { review: record.reviewOf != null }); }
+  try { data = structuredClone(readReportFacts(ctx.config, record).outputs); }
   catch { return { outputs: null, outputs_valid: false, outputs_errors: ['no report'] }; }
   if (!data.outputs || options.final) return data;
   const remoteCache = record.host ? path.join(ctx.config.stateDir, record.window, 'remote-outputs.json') : undefined;

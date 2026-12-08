@@ -1,3 +1,4 @@
+import { pollJson } from '../poll-cache.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -145,7 +146,7 @@ export function parseAgyUsage(stdout: string, now: number): PlanSnapshot | undef
 
 export function readAgySnapshot(config: Pick<GlobalConfig, 'path'>): PlanSnapshot | undefined {
   try {
-    const value: unknown = JSON.parse(fs.readFileSync(agyPlanFile(config), 'utf8'));
+    const value: unknown = pollJson(agyPlanFile(config));
     if (!isObject(value) || typeof value.at !== 'number' || !Array.isArray(value.windows)) return undefined;
     const windows = value.windows.filter((w): w is PlanWindow => isObject(w) && ['session', 'week', 'other'].includes(String(w.kind)) && typeof w.usedPercent === 'number' && w.usedPercent >= 0 && w.usedPercent <= 100 && (w.resetsAt === null || typeof w.resetsAt === 'number'));
     return windows.length ? { at: value.at, planType: null, windows } : undefined;

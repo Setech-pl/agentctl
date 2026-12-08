@@ -1,3 +1,4 @@
+import { pollJson } from '../poll-cache.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { UsageSupport, UsageCandidate, SessionRef } from './types.ts';
@@ -16,7 +17,7 @@ import { refreshKimiPlan } from './kimi-probe.ts';
 export const kimiPlanFile = (config: Pick<GlobalConfig, 'path'>): string => path.join(homeDir(config), 'usage', 'kimi-plan.json');
 export function readKimiSnapshot(config: Pick<GlobalConfig, 'path'>): PlanSnapshot | undefined {
   try {
-    const value: unknown = JSON.parse(fs.readFileSync(kimiPlanFile(config), 'utf8'));
+    const value: unknown = pollJson(kimiPlanFile(config));
     if (!isObject(value) || typeof value.at !== 'number' || !Array.isArray(value.windows)) return undefined;
     const windows = value.windows.filter((w): w is PlanWindow => isObject(w) && ['session', 'week', 'other'].includes(String(w.kind)) && typeof w.usedPercent === 'number' && w.usedPercent >= 0 && w.usedPercent <= 100 && (w.resetsAt === null || typeof w.resetsAt === 'number'));
     return windows.length ? { at: value.at, planType: typeof value.planType === 'string' ? value.planType : null, windows } : undefined;

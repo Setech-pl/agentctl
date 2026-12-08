@@ -1,3 +1,4 @@
+import { pollJson } from './poll-cache.ts';
 import { randomUUID } from 'node:crypto';
 import { codexLogPlan, codexSessions } from './providers/codex-usage.ts';
 import { claudeSessions, claudeSubagents } from './providers/claude-usage.ts';
@@ -107,8 +108,8 @@ export class UsageReader {
     this.data = emptyCache();
     if (!file) return;
     try {
-      const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
-      if (isObject(parsed) && parsed.v === 2 && isObject(parsed.meta) && isObject(parsed.files) && isObject(parsed.plans)) this.data = parsed as unknown as CacheData;
+      const parsed: unknown = pollJson(file);
+      if (isObject(parsed) && parsed.v === 2 && isObject(parsed.meta) && isObject(parsed.files) && isObject(parsed.plans)) this.data = structuredClone(parsed) as unknown as CacheData;
     } catch {
       // no cache yet, or an unreadable one: it is made again
     }

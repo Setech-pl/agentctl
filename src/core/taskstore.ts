@@ -1,3 +1,4 @@
+import { pollCacheGet, pollCacheSet } from './poll-cache.ts';
 import type { PerfSpec } from './perf-spec.ts';
 import { chatOwner } from './chat-quotas.ts';
 import { fileVersion } from './file-version.ts';
@@ -553,7 +554,8 @@ export async function scanRecordsIn(dir: string, asyncIO: boolean): Promise<Task
     }
     if (st) {
       const version = fileVersion(st);
-      const hit = files.get(file);
+      const key = `task:${file}`;
+      const hit = files.get(file) ?? pollCacheGet<{ version: string; record: TaskRecord }>(key, version);
       if (version !== undefined && hit?.version === version) {
         return hit.record;
       } else {
@@ -564,6 +566,7 @@ export async function scanRecordsIn(dir: string, asyncIO: boolean): Promise<Task
           record = undefined;
         }
         files.set(file, { version, record });
+        if (record) pollCacheSet(key, version, { version, record });
         return record;
       }
     }

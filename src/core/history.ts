@@ -1,3 +1,5 @@
+import { fileVersion } from './file-version.ts';
+import { pollCacheGet, pollCacheSet } from './poll-cache.ts';
 import { packageVersion } from './version.ts';
 import { taskMetrics, type TaskMetrics } from './task-metrics.ts';
 import { inspectReport } from './report-state.ts';
@@ -157,9 +159,20 @@ export async function snapshot(ctx: Context, record: TaskRecord, event: HistoryE
 }
 
 export function readHistory(config: { path: string }): HistoryRecord[] {
+  return readHistorySince(config, -Infinity);
+}
+
+function readHistorySince(config: { path: string }, cutoff: number): HistoryRecord[] {
+  const file = historyPath(config), key = `${Number.isFinite(cutoff) ? 'recent-history' : 'history'}:${file}`;
+  let version: string | undefined;
   let text: string;
   try {
-    text = fs.readFileSync(historyPath(config), 'utf8');
+    version = fileVersion(fs.statSync(file, { bigint: true }));
+    const hit = pollCacheGet<{ cutoff: number | null; records: HistoryRecord[] }>(key, version);
+    if (hit && (hit.cutoff === null || hit.cutoff <= cutoff)) {
+      return hit.cutoff === cutoff || !Number.isFinite(cutoff) ? hit.records : hit.records.filter(record => Date.parse(record.at) >= cutoff);
+    }
+    text = fs.readFileSync(file, 'utf8');
   } catch {
     return [];
   }
@@ -168,11 +181,12 @@ export function readHistory(config: { path: string }): HistoryRecord[] {
     if (line.trim() === '') continue;
     try {
       const o: unknown = JSON.parse(line);
-      if (isObject(o) && o.v === 1 && typeof o.task === 'string' && typeof o.event === 'string' && typeof o.at === 'string') out.push(o as unknown as HistoryRecord);
+      if (isObject(o) && o.v === 1 && typeof o.task === 'string' && typeof o.event === 'string' && typeof o.at === 'string' && (!Number.isFinite(cutoff) || Date.parse(o.at) >= cutoff)) out.push(o as unknown as HistoryRecord);
     } catch {
       // a half-written line: skipped
     }
   }
+  pollCacheSet(key, version, { cutoff: Number.isFinite(cutoff) ? cutoff : null, records: out });
   return out;
 }
 
@@ -308,6 +322,12 @@ export function selectHistory(ctx: Context, filter: HistoryFilter = {}): TaskHis
   return foldHistory(readHistory(ctx.config))
     .filter((t) => Date.parse(t.at) >= cutoff && (wanted === undefined || (t.cohort !== null && cohortKey(t.cohort) === wanted)))
     .sort((a, b) => Date.parse(b.at) - Date.parse(a.at));
+}
+
+/** Capacity measures only activity in the trailing seven days. The log retains its all-time fold. */
+export function selectCapacityHistory(ctx: Context): TaskHistory[] {
+  const cutoff = ctx.runner.now() - parseAge('7d');
+  return foldHistory(readHistorySince(ctx.config, cutoff));
 }
 
 // ---- log

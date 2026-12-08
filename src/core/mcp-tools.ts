@@ -2729,7 +2729,7 @@ export async function buildMcpSnapshot(ctx: Context, rows?: StatusRow[], at?: nu
     {name: 'MCP permissions', status: 'ok', detail: ctx.config.mcp.allow.join(', ') || 'writes off'},
     ...(safeMode ? [{name: 'watch safe mode', status: 'warn', detail: WATCH_SAFE_MODE_TEXT}] : []),
     {name: 'task inventory', status: 'ok', detail: `${observed.length} records; per-task report/link checks skipped in snapshot mode`},
-    ...(stats ? [{name: 'status collection', status: 'ok', detail: `pollMs ${stats.pollMs}; ${stats.windows} live windows: ${stats.captures} screen captures, ${stats.reused} settled by session files (Claude registry ${stats.registry} live sessions)`}] : []),
+    ...(stats ? [{name: 'status collection', status: 'ok', detail: `pollMs ${stats.pollMs}; ${stats.windows} live windows: ${stats.captures} screen captures, ${stats.reused} reused screens (Claude registry ${stats.registry} live sessions)`}] : []),
     {name: 'tools/providers', status: 'warn', detail: 'Version, registration and provider probes deferred; run CLI doctor for installation diagnostics. Watch never starts provider CLIs for this snapshot.'},
     ...[...new Set([...(ctx.config.warnings ?? []), ...quotaWarnings(ctx.config), ...ctx.config.mcp.warnings])].map(detail => ({name: 'config warning', status: 'warn', detail})),
   ];

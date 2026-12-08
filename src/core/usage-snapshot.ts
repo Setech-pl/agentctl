@@ -1,4 +1,4 @@
-import fs from 'node:fs';
+import { pollJson } from './poll-cache.ts';
 import path from 'node:path';
 import type { AgentName } from './config.ts';
 import type { Context } from './context.ts';
@@ -58,7 +58,7 @@ export const usageSnapshotPath = (config: Context['config']): string => path.joi
 /** The snapshot as written, or undefined when there is none or it is not this version's. */
 export function readUsageSnapshot(config: Context['config']): UsageSnapshot | undefined {
   try {
-    const data = JSON.parse(fs.readFileSync(usageSnapshotPath(config), 'utf8')) as UsageSnapshot;
+    const data = pollJson(usageSnapshotPath(config)) as UsageSnapshot;
     return data.version === USAGE_SNAPSHOT_VERSION && typeof data.at === 'number' && Array.isArray(data.tasks) && Array.isArray(data.providers) ? data : undefined;
   } catch {
     return undefined;

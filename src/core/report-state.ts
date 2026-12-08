@@ -1,4 +1,6 @@
-import { dependencyVerdict, parseOutputs } from './outputs.ts';
+import type { OutputData, OutputVerdict } from './outputs.ts';
+import { pollCacheGet, pollCacheSet } from './poll-cache.ts';
+import { dependencyVerdict, parseOutputs, reviewVerdict, reviewVerdictAsOutput } from './outputs.ts';
 import { fileVersion } from './file-version.ts';
 import { checkReportPath, readReportText } from './report-path.ts';
 import fs from 'node:fs';
@@ -19,17 +21,20 @@ export interface ReportState { ready: boolean; exists: boolean; mtime?: number; 
 interface ReportDigest {
   signature: string;
   lastDirective: string;
-  declaredAttempts: Set<string>;
+  declaredAttempts: string[];
+  verdict: OutputVerdict | undefined;
+  outputs: OutputData;
   structured: boolean;
 }
 
-/** Digests per report path; only a reusable high-resolution file version permits a hit. */
-const reportDigests = new Map<string, { version: string; digest: ReportDigest }>();
+const digestKey = (file: string, review: boolean) => `report:${review}:${file}`;
 
 function digestReport(config: Pick<GlobalConfig, 'reportSettleS'> & Partial<Pick<GlobalConfig, 'cache'>>, record: TaskRecord, file: string, st: fs.BigIntStats): ReportDigest {
   const version = fileVersion(st);
-  const hit = reportDigests.get(file);
-  if (version !== undefined && hit?.version === version) return hit.digest;
+  const review = Boolean(record.reviewOf);
+  const key = digestKey(file, review);
+  const hit = pollCacheGet<ReportDigest>(key, version);
+  if (hit) return hit;
   const text = config.cache ? readReportText({ cache: config.cache }, record, file) : fs.readFileSync(file, 'utf8');
   let fence: string | null = null, lastDirective = '', hasEndMarker = false;
   const declaredAttempts = new Set<string>();
@@ -40,14 +45,27 @@ function digestReport(config: Pick<GlobalConfig, 'reportSettleS'> & Partial<Pick
     if (!fence && lastDirective === REPORT_END) hasEndMarker = true;
     if (!fence) { const attempt = /^<!-- agentctl:attempt ([^>]+) -->$/.exec(line.trim())?.[1]; if (attempt) declaredAttempts.add(attempt); }
   }
-  const digest: ReportDigest = { signature: createHash('sha256').update(text).digest('hex'), lastDirective, declaredAttempts, structured: !hasEndMarker && !!dependencyVerdict(text, !!record.reviewOf) && parseOutputs(text, {review: !!record.reviewOf}).outputs_valid };
-  if (reportDigests.size > 5000) reportDigests.delete(reportDigests.keys().next().value!);
-  if (version !== undefined) reportDigests.set(file, { version, digest });
-  else reportDigests.delete(file);
+  const dependency = dependencyVerdict(text, review);
+  const first = review ? reviewVerdict(text) : undefined;
+  const outputs = parseOutputs(text, { review });
+  const digest: ReportDigest = {
+    signature: createHash('sha256').update(text).digest('hex'), lastDirective, declaredAttempts: [...declaredAttempts],
+    structured: !hasEndMarker && !!dependency && outputs.outputs_valid,
+    verdict: first ? reviewVerdictAsOutput(first.first) : dependency, outputs,
+  };
+  pollCacheSet(key, version, digest);
   return digest;
 }
 
-export function invalidateReportDigest(file: string): void { reportDigests.delete(file); }
+export function invalidateReportDigest(file: string): void {
+  for (const review of [false, true]) pollCacheSet(digestKey(file, review), undefined, undefined);
+}
+
+/** Authorization is checked on every access, even if the derived report facts are unchanged. */
+export function readReportFacts(config: Pick<GlobalConfig, 'cache' | 'reportSettleS'>, record: TaskRecord): Pick<ReportDigest, 'verdict' | 'outputs'> {
+  const file = checkReportPath(config, record, record.report, { existing: true });
+  return digestReport(config, record, file, fs.lstatSync(file, { bigint: true }));
+}
 
 /** Single report readiness rule for status, hooks, history, cohorts and dependency consumers. */
 export function inspectReport(config: Pick<GlobalConfig, 'reportSettleS'> & Partial<Pick<GlobalConfig, 'cache'>>, record: TaskRecord, now: number, turnEnded: boolean, file = record.report): ReportState {
@@ -68,7 +86,7 @@ export function inspectReport(config: Pick<GlobalConfig, 'reportSettleS'> & Part
     if (record.attemptReportBaseline && signature === record.attemptReportBaseline) return { ready: false, exists: true, mtime: mtimeMs, signature, reason: 'unchanged from previous attempt' };
     // In-place revisions can retain an older directive after the current one.
     // A previous-attempt-only report remains ineligible, regardless of mtime.
-    if (declaredAttempts.size && (!record.attemptId || !declaredAttempts.has(record.attemptId))) return { ready: false, exists: true, mtime: mtimeMs, signature, reason: 'different report attempt' };
+    if (declaredAttempts.length && (!record.attemptId || !declaredAttempts.includes(record.attemptId))) return { ready: false, exists: true, mtime: mtimeMs, signature, reason: 'different report attempt' };
     const sentinel = lastDirective === REPORT_END;
     const copiedComplete = file === record.report && signature === record.reportCompleteHash;
     const ended = turnEnded || (!!record.turnEndedAt && Date.parse(record.turnEndedAt) >= (Number.isFinite(start) ? start : 0) && (config.reportSettleS === 0 || Date.parse(record.turnEndedAt) >= Math.floor(mtimeMs)));

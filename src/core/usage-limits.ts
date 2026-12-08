@@ -1,7 +1,7 @@
+import { pollJson } from './poll-cache.ts';
 import { providerHolds, providerHoldText } from './provider-hold.ts';
 import { get as providerValue } from './providers/registry.ts';
 import type { ProviderValues } from './providers/registry.ts';
-import fs from 'node:fs';
 import path from 'node:path';
 import { provider as adapter, alternatives } from './providers/registry.ts';
 import type { AgentName, GlobalConfig } from './config.ts';
@@ -44,7 +44,7 @@ export const alertsFile = (config: Pick<GlobalConfig, 'path'>): string => path.j
 
 export function readAlertLedger(config: Pick<GlobalConfig, 'path'>): Record<string, Level> {
   try {
-    const data: unknown = JSON.parse(fs.readFileSync(alertsFile(config), 'utf8'));
+    const data: unknown = pollJson(alertsFile(config));
     const out: Record<string, Level> = {};
     if (isObject(data)) for (const [k, v] of Object.entries(data)) if (v === 'warn' || v === 'critical') out[k] = v;
     return out;

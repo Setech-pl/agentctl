@@ -1,5 +1,5 @@
+import { pollJson } from '../poll-cache.ts';
 import { claudeProbeFile } from './claude-probe.ts';
-import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import type { AgentName, GlobalConfig } from '../config.ts';
@@ -31,7 +31,7 @@ export function readClaudeProbeSnapshot(config: Pick<GlobalConfig, 'path'>): Pla
 }
 export function readSnapshotFile(file: string): PlanSnapshot | undefined {
   try {
-    const data: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const data: unknown = pollJson(file);
     if (!isObject(data) || typeof data.at !== 'number' || !Number.isFinite(data.at) || !Array.isArray(data.windows)) return undefined;
     const windows: PlanWindow[] = [];
     for (const w of data.windows) {
