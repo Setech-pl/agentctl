@@ -20,7 +20,7 @@ interface Run {
  * Run the script with fake git, npm and tmux in front of PATH: they only log their arguments (and fake a few answers),
  * so no real git, npm or tmux is involved. A `worktree add` creates the stable dir with a fake bin/agentctl.ts.
  */
-function runUpdate(name: string, args: string[], env: Record<string, string> = {}, opts: { missingRef?: boolean; requiredOnly?: boolean; stableExists?: boolean; dirty?: boolean; windows?: string; doctorRc?: number; healthRc?: number; mutateConfig?: boolean; script?: string } = {}): Run & { dir: string; stable: string } {
+function runUpdate(name: string, args: string[], env: Record<string, string> = {}, opts: { missingRef?: boolean; requiredOnly?: boolean; stableExists?: boolean; dirty?: boolean; windows?: string; doctorRc?: number; healthRc?: number; mutateConfig?: boolean; script?: string; /** Branches the fake origin has (refs/remotes/origin/<name>); default: main. */ remoteBranches?: string[] } = {}): Run & { dir: string; stable: string } {
   const dir = scratch.sub(name);
   const bin = path.join(dir, 'fakebin');
   const log = path.join(dir, 'calls.log');
@@ -51,6 +51,8 @@ case "$*" in
   *"worktree add"*) mkdir -p "$6/dist/bin" ; cp ${path.join(dir, 'fake-agentctl')} "$6/dist/bin/agentctl.js"; cp ${path.join(dir, 'fake-package.json')} "$6/package.json" ;;
   *"status --porcelain"*) ${opts.dirty ? 'echo " M src/cli.ts"' : 'true'} ;;
   *"checkout "*) case "$*" in *"checkout --detach "*) true ;; *) echo "already used by worktree" >&2; exit 128 ;; esac ;;
+  *"rev-parse --verify -q refs/remotes/origin/"*) for a; do r="$a"; done; case " ${(opts.remoteBranches ?? ['main']).join(' ')} " in *" \${r#refs/remotes/origin/} "*) exit 0 ;; *) exit 1 ;; esac ;;
+  *"rev-parse --short"*) echo "0123456" ;;
   *"log -1"*) echo "abc1234 Some commit title" ;;
   *"rev-parse --verify --quiet"*) ${opts.missingRef ? 'exit 1' : 'echo 0123456789012345678901234567890123456789'} ;;
   *"rev-parse HEAD"*) echo "0123456789012345678901234567890123456789" ;;
@@ -92,6 +94,15 @@ describe('agentctl-update: paths', () => {
     const r = runUpdate('occupied-worktree', ['--no-watch', '--no-link'], {}, { stableExists: true });
     assert.equal(r.code, 0, r.stderr);
     assert.ok(r.calls.some((c) => c.endsWith('checkout --detach origin/main')));
+  });
+  it('UPDATEREF0291: a branch name deploys the fetched origin/<branch>, a tag or the default origin/main stays as given', () => {
+    const branch = runUpdate('remote-branch', ['--no-watch', '--no-link', '--ref', 'pilot-fixes'], {}, { remoteBranches: ['main', 'pilot-fixes'] });
+    assert.equal(branch.code, 0, branch.stderr);
+    assert.match(branch.stdout, /^ref resolved to origin\/pilot-fixes \(0123456\)$/m);
+    assert.ok(branch.calls.some((c) => c.endsWith(`worktree add --detach ${branch.stable} origin/pilot-fixes`)), branch.calls.join('\n'));
+    const tag = runUpdate('remote-tag', ['--no-watch', '--no-link', '--ref', 'v1.2']);
+    assert.equal(tag.code, 0, tag.stderr);
+    assert.ok(tag.calls.some((c) => c.endsWith(`worktree add --detach ${tag.stable} v1.2`)), tag.calls.join('\n'));
   });
   it('0173-10: restarts renamed watch and board through role-aware CLI commands', () => {
     const r = runUpdate('renamed-watch', ['--no-link'], {}, { windows: '@7\\tchanged title\\twatch\\n@8\\tother\\tboard\\n' });
@@ -191,6 +202,7 @@ describe('agentctl-update: a real run against mocked git, npm and tmux', () => {
       [
         `git -C ${r.dir}/repo fetch origin`,
         `git -C ${r.dir}/repo rev-parse --verify --quiet origin/main^{commit}`,
+        `git -C ${r.dir}/repo rev-parse --verify -q refs/remotes/origin/origin/main`,
         `git -C ${r.dir}/repo worktree add --detach ${r.stable} origin/main`,
         `npm ci (cwd ${fs.realpathSync(r.stable)})`,
         `npm run build (cwd ${fs.realpathSync(r.stable)})`,

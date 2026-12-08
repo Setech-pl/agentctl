@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- GATEFIX0296-UPDATE: The `agentctl-update` test fixture's fake git knows which branches origin has, so the UPDATEREF0291 lookup no longer turns `origin/main` into `origin/origin/main`; a new UPDATEREF0291 scenario covers the branch resolution. / Atrapa gita w testach `agentctl-update` zna gałęzie origin, więc wyszukiwanie UPDATEREF0291 nie zamienia już `origin/main` na `origin/origin/main`; nowy scenariusz UPDATEREF0291 sprawdza rozwiązywanie gałęzi.
+
 - GATEFIX0296-PROOF: The SNAPSTARVE0288B regression proof is taken on 51113f8, the last commit before the fix, where it fails; the stale `PASSES` record on v0.27.10 (which had no publication cycle) is replaced. / Dowód regresji SNAPSTARVE0288B jest liczony na 51113f8, ostatnim commicie przed poprawką, gdzie scenariusz się wywraca; nieaktualny wpis `PASSES` na v0.27.10 (bez cyklu publikacji) został zastąpiony.
 
 - GATEFIX0296-DOCS: `docs/configuration.md` and its Polish version describe `watch.archive_after_h` (RETAIN0291), so the configuration documentation check passes again. / `docs/configuration.md` i wersja polska opisują `watch.archive_after_h` (RETAIN0291), więc kontrola dokumentacji konfiguracji znów przechodzi.

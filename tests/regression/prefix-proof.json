@@ -2822,6 +2822,17 @@
       "UPDATE0278-REF: a ref missing on origin after fetch fails early with \"push it first\", before any checkout or npm step"
     ]
   },
+  "UPDATEREF0291": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "UPDATEREF0291: a branch name deploys the fetched origin/<branch>, a tag or the default origin/main stays as given",
+      "agentctl-update: paths",
+      "UPDATEREF0291: a branch name deploys the fetched origin/<branch>, a tag or the default origin/main stays as given"
+    ]
+  },
   "UPGRADE0272": {
     "rev": "v0.27.1",
     "outcome": "FAILS",
