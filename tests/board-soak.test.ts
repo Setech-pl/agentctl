@@ -215,7 +215,9 @@ it('eight-hour Ink soak keeps timers, watchers, listeners, caches and tick work 
     assert.ok(sample.tickWork! <= first.tickWork! + 10, 'provider work per tick stays bounded');
     assert.ok(sample.cacheBytes! <= first.cacheBytes! + 32768, 'serialized cache work stays bounded');
     assert.ok(sample.fileOps! <= first.fileOps! + 50, 'filesystem work per tick stays bounded');
-    assert.ok(sample.renders! <= sample.ticks! + 4, 'at most one board render per refresh plus the hourly key probes');
+    // BOARDSNAP0297: events only mark the board dirty, so the background WALL badge read (at most one per refresh) is its own frame
+    // instead of riding on an event-driven second refresh; total renders per hour still fall.
+    assert.ok(sample.renders! <= 2 * sample.ticks! + 4, 'at most one board render per refresh, one WALL badge update per refresh, plus the hourly key probes');
     assert.equal(sample.maxOverlap, 1);
     if ((globalThis as typeof globalThis & { gc?: () => void }).gc) assert.ok(sample.heapUsed! <= first.heapUsed! + 8 * 1024 ** 2, 'post-GC heap stays within an 8 MiB warm-up allowance');
     assert.ok(sample.keyToRenderMs! <= 50, 'key renders in one virtual render quantum');
