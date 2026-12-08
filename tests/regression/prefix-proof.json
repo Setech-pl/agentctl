@@ -1901,6 +1901,16 @@
       "PREAMBLE0277-CODEX: Claude gets no preamble; prompt_preamble switches it off or sets one per provider"
     ]
   },
+  "PRODSHAPE0303": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "PRODSHAPE0303: without a native recursive watch the task index never asks for a recursive watch and still sees TASK.md written by another process",
+      "PRODSHAPE0303: without a native recursive watch the task index never asks for a recursive watch and still sees TASK.md written by another process"
+    ]
+  },
   "QUEUEHOLD0279": {
     "rev": "v0.27.8",
     "outcome": "FAILS",
