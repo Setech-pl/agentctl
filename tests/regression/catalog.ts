@@ -28,6 +28,7 @@ export interface BugEntry {
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'SENDENTER0300', fixedIn: '0.27.11', symptom: 'A follow-up whose Enter a busy, redrawing or loaded TUI swallowed stayed in the input field ("nie dostarczono – tekst w polu wpisywania: no acknowledgement …", needs-attention) until a human attached.', scenarios: [s('sendenter0300.test.ts', '^SENDENTER0300:')] },
   { id: 'WRITEQ0298', fixedIn: '0.27.11', symptom: 'Accepted MCP writes (close, gc) waited for the watch tick, so a slow status collection held them for minutes and the heartbeat stopped.', scenarios: [s('writeq0298.test.ts', '^WRITEQ0298:')] },
   { id: 'HOTSCAN0295', fixedIn: '0.27.11', symptom: 'Watch repeatedly captured idle report-ready panes and reparsed static files.', scenarios: [s('hotscan0295.test.ts', '^HOTSCAN0295: settled panes')] },
   { id: 'TMUXSNAP0294', fixedIn: '0.27.11', symptom: 'The tmux status bar ran a full task sweep every ten seconds.', scenarios: [s('statusline.test.ts', '^TMUXSNAP0294:')] },

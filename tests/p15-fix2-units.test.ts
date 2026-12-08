@@ -164,15 +164,17 @@ describe('echo (R4)', () => {
   });
 });
 
-describe('the note after the last Enter (R10) and the permission send_enter (P15-FIX3: no Enter is ever retried by watch)', () => {
-  it('never promises a retry; names the two ways out while the record of the paste is there', () => {
-    const base = { task: 'T1', deliveryResult: 'not-delivered-in-field', promptDelivery: 'confirming', deliveryField: 'image:0123456789abcdef01234567', deliveryEnters: 3 } as never;
-    for (const promptDelivery of ['confirming', 'needs-attention']) {
-      const note = deliveryNote({ ...(base as object), promptDelivery } as never)!;
+describe('the note after the last Enter (R10) and the permission send_enter (SENDENTER0300: watch retries Enter for the exact paste, bounded)', () => {
+  it('promises a retry only while Enters are left; after the bound or needs-attention it names the two ways out', () => {
+    const base = { task: 'T1', agent: 'claude', deliveryResult: 'not-delivered-in-field', promptDelivery: 'confirming', deliveryField: 'image:0123456789abcdef01234567', deliveryId: 'd1', pendingPrompt: 'x', deliveryStartedAt: '2026-12-08T12:00:00Z', deliveryEnters: 3 } as never;
+    const retrying = deliveryNote(base)!;
+    assert.match(retrying, /ponowi Enter tylko dla dokładnie tej wklejki/); assert.match(retrying, /bez ponownego wklejania/); assert.match(retrying, /agentctl send --enter-only T1/);
+    for (const extra of [{ promptDelivery: 'needs-attention' }, { deliveryEnters: 7 }]) {
+      const note = deliveryNote({ ...(base as object), ...extra } as never)!;
       assert.doesNotMatch(note, /ponowi/); assert.match(note, /nie naciśnie już Enter sam/); assert.match(note, /agentctl send --enter-only T1/); assert.match(note, /attach/);
     }
     const noTrace = deliveryNote({ ...(base as object), deliveryField: undefined } as never)!;
-    assert.doesNotMatch(noTrace, /enter-only/); assert.match(noTrace, /attach/);
+    assert.doesNotMatch(noTrace, /enter-only/); assert.doesNotMatch(noTrace, /ponowi/); assert.match(noTrace, /attach/);
   });
   it('the screen-only class says "queued, not confirmed" and keeps the message', () => {
     const note = deliveryNote({ task: 'T1', deliveryResult: 'queued-in-agent', promptDelivery: 'confirming' } as never)!;
