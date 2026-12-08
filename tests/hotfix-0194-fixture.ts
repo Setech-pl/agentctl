@@ -8,7 +8,7 @@ export function world(name: string) {
   const tmux = new FakeTmux();
   const runner = new DiskRunner({ dryRun: false, startTime: Date.now() + 1000, respond: tmux.respond });
   const ctx = new Context(runner, config, () => {});
-  const deps = { context: () => ctx, notify: async () => {} };
+  const deps = { context: () => ctx, notify: async () => {}, budgetClock: { now: () => 0, schedule: () => () => {} } };
   // `extra` (e.g. a held budgetClock) yields a one-call deps object; without it the shared deps keep the MCP session identity.
   const call = async (name: string, input: Record<string, unknown>, extra?: Record<string, unknown>) => {
     const tool = MCP_TOOLS.find(t => t.name === name)!;

@@ -49,6 +49,7 @@ export const QUARANTINE: QuarantineEntry[] = [];
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'GATEFIX0296C-MCP', fixedIn: '0.27.11', noProof: 'Baseline runs reuse the current test fixtures and cannot reproduce the old wall-clock budget race.', symptom: 'FIELD0253-BG and P83 hold their MCP budget clock through preview and confirm.', scenarios: [s('field0253-codex-background.test.ts', '^FIELD0253-BACKGROUND:'), s('write-contracts.test.ts')] },
   { id: 'TMUXSNAP0294', fixedIn: '0.27.11', symptom: 'The tmux status bar ran a full task sweep every ten seconds.', scenarios: [s('statusline.test.ts', '^TMUXSNAP0294:')] },
   { id: 'GITCACHE0294', fixedIn: '0.27.11', symptom: 'Every status sweep spawned separate Git processes for report refs, even for final tasks.', scenarios: [s('report-ref-cache.test.ts', '^GITCACHE0294:')] },
   { id: 'SNAPSTARVE0288B', fixedIn: '0.27.11', proofAgainst: '51113f8feaf1d3b504dff44af7337d315e28d3aa', symptom: 'With a complete snapshot older than the interval budget, every publication cycle was cut at interval * 750 ms and only re-published a degraded copy of the old snapshot, so status showed stale rows or "No tasks" forever.', scenarios: [s('watchstall0286.test.ts', '^SNAPSTARVE0288B:')] },
