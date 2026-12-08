@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- GATEFIX0296-PROOF: The SNAPSTARVE0288B regression proof is taken on 51113f8, the last commit before the fix, where it fails; the stale `PASSES` record on v0.27.10 (which had no publication cycle) is replaced. / Dowód regresji SNAPSTARVE0288B jest liczony na 51113f8, ostatnim commicie przed poprawką, gdzie scenariusz się wywraca; nieaktualny wpis `PASSES` na v0.27.10 (bez cyklu publikacji) został zastąpiony.
+
 - GATEFIX0296-DOCS: `docs/configuration.md` and its Polish version describe `watch.archive_after_h` (RETAIN0291), so the configuration documentation check passes again. / `docs/configuration.md` i wersja polska opisują `watch.archive_after_h` (RETAIN0291), więc kontrola dokumentacji konfiguracji znów przechodzi.
 
 - TMUXSNAP0294: The tmux status bar reads task counts from the watch snapshot and shows `stale` when the snapshot is missing or more than two minutes old. / Pasek statusu tmux czyta liczniki zadań z migawki watch i pokazuje `stale`, gdy migawki brakuje lub ma ponad dwie minuty.

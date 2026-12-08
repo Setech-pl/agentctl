@@ -2731,11 +2731,14 @@
     ]
   },
   "SNAPSTARVE0288B": {
-    "rev": "v0.27.10",
-    "outcome": "PASSES",
-    "failed": 0,
-    "passed": 1,
-    "failing": []
+    "rev": "51113f8feaf1d3b504dff44af7337d315e28d3aa",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "SNAPSTARVE0288B: a stale complete snapshot does not starve the sweep behind the interval budget",
+      "SNAPSTARVE0288B: a stale complete snapshot does not starve the sweep behind the interval budget"
+    ]
   },
   "SPEED0277-GUARD": {
     "rev": "v0.27.6",
