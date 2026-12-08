@@ -6,7 +6,7 @@ import { diskStartHold, taskDiskStartHold } from './disk.ts';
 import { hostAvailability } from './host-availability.ts';
 import { checkHostLimit } from './host-limits.ts';
 import type { HostSlot } from './host-limits.ts';
-import { readHostsCache } from './hosts.ts';
+import { hostCapabilitiesFresh, readHostsCache } from './hosts.ts';
 import { collectMachine } from './machine.ts';
 import { legacyLocalTarget, resolveSpec, specHost, splitSpecs } from './spec.ts';
 import { findRecordAnywhere } from './taskstore.ts';
@@ -39,7 +39,7 @@ export function choosePlacement(config: GlobalConfig, order: PlacementOrder, liv
     const disk = diskStartHold(config, resolveSpec(raw, { config, owner: order.owner }).repos);
     return disk ? { hold: disk } : { reason: '[local] host domyślny' };
   }
-  const cache = readHostsCache();
+  const cache = readHostsCache(process.env, now);
   const health = new Map(cache?.hosts.map(sample => [sample.name, sample]));
   const eligible: { name: string; running: number }[] = [];
   const reasons: string[] = [];
@@ -63,7 +63,8 @@ export function choosePlacement(config: GlobalConfig, order: PlacementOrder, liv
   for (const name of names) {
     const host = name === 'local' ? undefined : name;
     const sample = health.get(name);
-    const available = hostAvailability(config, name, sample, now);
+    const freshCapabilities = sample !== undefined && hostCapabilitiesFresh(sample, now);
+    const available = hostAvailability(config, name, freshCapabilities ? sample : undefined, now);
     if (available) { reasons.push(available); continue; }
     const policy = host ? config.hosts[host] : config.localHost;
     if (host && !policy) { reasons.push(`[${host}] brak konfiguracji`); continue; }
@@ -75,7 +76,7 @@ export function choosePlacement(config: GlobalConfig, order: PlacementOrder, liv
       if (host) {
         try {
           const connection = JSON.parse(fs.readFileSync(path.join(config.stateDir, 'hosts', `${host}.json`), 'utf8'));
-          if (connection.unreachable && connection.retryAt > now) backoff = connection.retryAt;
+          if (connection.reachabilityState && connection.unreachable && connection.retryAt > now) backoff = connection.retryAt;
         } catch { /* No runtime sample yet. */ }
       }
       if (backoff || !sample || !Number.isFinite(age) || age > 60_000 || sample.state !== 'reachable') {
@@ -84,6 +85,7 @@ export function choosePlacement(config: GlobalConfig, order: PlacementOrder, liv
         reasons.push(`[${name}] ${backoff ? 'SSH niedostępne' : sample?.state === 'reachable' || !sample ? 'brak świeżej próbki hosta' : sample.state}`);
         continue;
       }
+      if (!freshCapabilities) { reasons.push(`[${name}] brak świeżej próbki możliwości hosta`); continue; }
       const cli = sample.clis?.find(cli => cli.id === order.agent);
       if (!cli?.present || cli.loggedIn !== 'in') { reasons.push(`[${name}] ${order.agent}: wymagany CLI i logowanie`); continue; }
       if (host && (!sample.tmux?.present || source.repos.some(repo => !sample.repos?.some(r => r.present && r.name === (repo.name ?? path.basename(repo.path)))))) {
@@ -99,6 +101,7 @@ export function choosePlacement(config: GlobalConfig, order: PlacementOrder, liv
       continue;
     }
     if (!host && auto && source.repos.some(repo => !fs.existsSync(repo.path))) { reasons.push('[local] brak klonu repozytorium'); continue; }
+    if (host && config.disk.minFreeStartGb > 0 && sample?.capabilitiesStale && !freshCapabilities) { reasons.push(`[${name}] brak świeżego odczytu work_dir`); continue; }
     const disk = host ? taskDiskStartHold(config, host, [], now) : diskStartHold(config, source.repos);
     const limit = checkHostLimit(config, { host, agent: order.agent, perf: order.perf }, live) ?? (auto ? chatQuotaWait(config, { ...order, host }, live) : undefined);
     if (disk || limit) { reasons.push(`[${name}] ${disk ?? limit}`); continue; }
