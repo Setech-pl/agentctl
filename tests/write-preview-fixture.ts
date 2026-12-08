@@ -7,10 +7,11 @@ import { Context } from '../src/core/context.ts';
 import { areaKey, fieldArea } from '../src/core/input-field.ts';
 import { saveEntry } from '../src/core/queue.ts';
 import { taskFile } from '../src/core/taskstore.ts';
+import type { BudgetClock } from '../src/core/response-budget.ts';
 import { DiskRunner, makeConfig, seedTask } from './helpers.ts';
 
 export const WRITE_NAMES = ['close', 'cancel', 'interrupt', 'hide', 'unhide', 'archive', 'mark', 'report_from', 'adopt', 'send', 'answer', 'queue_rm', 'queue_retry', 'gc'];
-export async function writePreviewFixture(root: string, count = 400, files = 300_000) {
+export async function writePreviewFixture(root: string, count = 400, files = 300_000, budgetClock?: BudgetClock) {
   const config = makeConfig(root, `providers: [claude, codex, kimi]\nmcp: {allow: [${WRITE_NAMES.join(', ')}, send_enter], max_response_kb: 256}\ncapacity: {snapshot: false, codex_refresh: false}\ncancel: {grace: 0}\n`);
   const repo = path.join(root, 'repo'), wt = path.join(root, 'worktree');
   fs.mkdirSync(repo, { recursive: true }); fs.mkdirSync(wt, { recursive: true });
@@ -50,7 +51,7 @@ export async function writePreviewFixture(root: string, count = 400, files = 300
   const ctx = new Context(runner, config, () => {});
   for (const [i, name] of ['WAITING', 'FAILED'].entries()) await saveEntry(ctx, { seq: i + 1, order: i + 1, task: name, status: name === 'FAILED' ? 'failed' : 'queued', priority: 'normal', queuedAt: new Date().toISOString(), agent: 'claude', model: 'opus', effort: 'high', after: [], spec: `---\ntask: ${name}\nagent: claude\nrepos:\n - path: ${repo}\n   worktree: ${wt}-retry\n---\nWait.` });
   const source = path.join(wt, 'SOURCE.md'); fs.writeFileSync(source, 'Verdict: PASS\nCopied.\n<!-- agentctl:report-end -->\n');
-  const deps = { context: (out: (line: string) => void) => new Context(runner, config, out), notify: async () => {} };
+  const deps = { context: (out: (line: string) => void) => new Context(runner, config, out), notify: async () => {}, ...(budgetClock ? { budgetClock } : {}) };
   const scenarios: [string, Record<string, unknown>, boolean][] = [
     ['close', { task: 'CLOSE' }, true], ['cancel', { task: 'CANCEL' }, true], ['interrupt', { task: 'INTERRUPT' }, true],
     ['hide', { tasks: ['HIDE'] }, true], ['unhide', { tasks: ['HIDE'] }, true], ['archive', {}, true],

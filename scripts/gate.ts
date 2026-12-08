@@ -10,6 +10,9 @@ import { cleanLiveCache, humanSize } from './gate-clean.ts';
 import { checkRuntime, node22Path, node26Label, node26Runtime, runtimesDir } from './runtime.ts';
 
 import { acquireLock } from './gate-lock.ts';
+import { failuresFromEvents, quarantineLine, quarantineProblems, splitFailures, suiteFails, todayUtc } from './quarantine.ts';
+import type { QuarantineHit } from './quarantine.ts';
+import { QUARANTINE } from '../tests/regression/catalog.ts';
 import { writeGateMarker } from '../src/core/gate-wait.ts';
 import type { GateMarker } from '../src/core/gate-wait.ts';
 export { acquireLock } from './gate-lock.ts';
@@ -168,7 +171,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   const sources = Object.fromEntries([...filesUnder('src'), ...filesUnder('tests')].filter(f => f.endsWith('.ts')).map(f => [f, fs.readFileSync(f, 'utf8')]));
   const affected = affectedTests(changed, sources, tests);
   const plan = planTier(opts.tier, affected.tests, live, opts.skipLive, opts.node26Only);
-  const result: any = { sha, dirty, allowDirty: opts.allowDirty, tier: opts.tier, node26Only: Boolean(opts.node26Only), base, dryRun: opts.dryRun, uncertainMapping: affected.uncertain, plan, nodeVersions: {}, counts: { pass: 0, fail: 0, skip: 0 }, retriedFiles: [], steps: [], status: 'FAIL', durationMs: 0 };
+  const result: any = { sha, dirty, allowDirty: opts.allowDirty, tier: opts.tier, node26Only: Boolean(opts.node26Only), base, dryRun: opts.dryRun, uncertainMapping: affected.uncertain, plan, nodeVersions: {}, counts: { pass: 0, fail: 0, skip: 0 }, retriedFiles: [], quarantined: [], steps: [], status: 'FAIL', durationMs: 0 };
   const sealed = opts.tier === 'release' ? releaseInputs() : undefined;
   if (sealed) {
     if (sealed.sha !== sha) throw new Error('release HEAD changed while enumerating inputs');
@@ -232,17 +235,26 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
     result.counts.pass += summary.counts.passed;
     result.counts.fail += summary.counts.failed;
     result.counts.skip += summary.counts.skipped;
-    const failed = [...new Set<string>(parsed.filter(e => e.type === 'test:fail').map(e => e.data.file).filter(Boolean).map(f => path.relative(process.cwd(), f)))];
+    // GATEFIX0296: a failure of a reviewed, unexpired QUARANTINE entry is printed and recorded but does not fail the build.
+    const report = (hits: QuarantineHit[], run: string) => { for (const { entry } of hits) {
+      console.log(`gate: ${quarantineLine(entry, `failed on ${run}`)}`);
+      result.quarantined.push({ id: entry.id, node: label, run, file: entry.file, test: entry.test, expires: entry.expires });
+    } };
+    const split = splitFailures(failuresFromEvents(parsed), QUARANTINE);
+    report(split.quarantined, label);
+    const failed = [...new Set<string>(split.rest.map(f => f.file).filter(Boolean))];
     let retryFailed = false;
     for (const file of failed) {
       result.retriedFiles.push({ node: label, file });
       const retry = await invoke([file], '-retry');
       result.retriedFiles.at(-1).code = retry.code;
       result.steps.at(-1).testEvents = events(retry.text);
-      retryFailed ||= retry.code !== 0;
+      const again = splitFailures(failuresFromEvents(result.steps.at(-1).testEvents), QUARANTINE);
+      report(again.quarantined, `${label} retry`);
+      retryFailed ||= retry.code !== 0 && (again.rest.length > 0 || !again.quarantined.length);
     }
-    // Initial failures remain visible in counts; a successful retry is explicitly recorded.
-    if (first.code !== 0 && (!failed.length || retryFailed)) throw new Error(`Tests failed on ${label}`);
+    // Initial failures remain visible in counts; a successful retry is explicitly recorded. Only quarantined failures pass.
+    if (suiteFails(first.code, split, retryFailed)) throw new Error(`Tests failed on ${label}`);
   }
   const runProdshape = async (node: string) => {
     const evidence = path.join(path.dirname(output), `${opts.tier}-${runId}-prodshape.json`);
@@ -255,6 +267,11 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
   };
   try {
     assertClean(opts, dirty);
+    // GATEFIX0296: every active quarantine entry is printed; an expired or incomplete one fails every tier.
+    const today = todayUtc();
+    for (const entry of QUARANTINE) console.log(`gate: ${quarantineLine(entry, entry.expires < today ? 'EXPIRED' : 'active')}`);
+    const quarantineFailures = quarantineProblems(QUARANTINE, today);
+    if (quarantineFailures.length) { result.counts.fail += quarantineFailures.length; throw new Error(`Quarantine check failed: ${quarantineFailures.join('; ')}`); }
     if (opts.dryRun) { result.status = 'PASS'; console.log(JSON.stringify({ ...result, runtimes: [node22Path(), node26Label()], loadPolicy: 'nice -n 10; macOS taskpolicy -b; no load waiting', lock: path.join(runtimesDir(), '.gate.lock') }, null, 2)); result.status = 'PASS'; return; }
     fs.mkdirSync(env.TMPDIR, { recursive: true }); fs.mkdirSync(env.AGENTCTL_TEST_TMP, { recursive: true });
     if (opts.tier !== 'quick') release = await acquireLock(path.join(runtimesDir(), '.gate.lock'), undefined, async () => {
@@ -325,7 +342,7 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
     const json = JSON.stringify(result, null, 2) + '\n';
     fs.writeFileSync(output, json);
     fs.writeFileSync(path.join(path.dirname(output), `${opts.tier}-${runId}.json`), json);
-    console.log(`gate ${opts.tier} ${result.status} sha=${sha} dirty=${dirty} dryRun=${opts.dryRun} pass=${result.counts.pass} fail=${result.counts.fail} skip=${result.counts.skip} duration=${result.durationMs}ms result=${output}`);
+    console.log(`gate ${opts.tier} ${result.status} sha=${sha} dirty=${dirty} dryRun=${opts.dryRun} pass=${result.counts.pass} fail=${result.counts.fail} skip=${result.counts.skip} quarantined=${result.quarantined.length} duration=${result.durationMs}ms result=${output}`);
   }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(path.resolve(process.argv[1])).href) main().catch(error => { console.error(String(error)); process.exitCode = 1; });

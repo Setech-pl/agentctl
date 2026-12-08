@@ -23,6 +23,27 @@ export interface BugEntry {
   noProof?: string;
 }
 
+/**
+ * A reviewed known failure (GATEFIX0296, scripts/quarantine.ts). The gate prints QUARANTINED for it, a failure of exactly this
+ * test does not fail the build, every other failure still does, and the entry fails every gate tier once it has expired.
+ * Quarantine only what cannot be made deterministic now; the window is at most 30 days and the reviewer is not the owner.
+ */
+export interface QuarantineEntry {
+  id: string;
+  /** Path from the repository root, e.g. tests/board-soak.test.ts. */
+  file: string;
+  /** Exact title of the failing test (not a pattern). */
+  test: string;
+  reason: string;
+  owner: string;
+  reviewer: string;
+  /** YYYY-MM-DD */
+  added: string;
+  /** YYYY-MM-DD; the entry fails the gate from the next day on. */
+  expires: string;
+}
+export const QUARANTINE: QuarantineEntry[] = [];
+
 // P19 scenarios leave out the three tests with sub-2-second wall-clock windows (R5 background parent, hung-worker timeout, collectDisk budget):
 // a regression scenario must not flake on a loaded host. Their coverage stays in the normal test run.
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
@@ -37,10 +58,19 @@ export const BUGS: BugEntry[] = [
   { id: 'HOTSCAN0295', fixedIn: '0.27.11', symptom: 'Watch repeatedly captured idle report-ready panes and reparsed static files.', scenarios: [s('hotscan0295.test.ts', '^HOTSCAN0295: settled panes')] },
   { id: 'BOARDSNAP0297', fixedIn: '0.27.11', symptom: 'The board was a second status collector: every agent event queued a reload every 500 ms, each running collectStatus over current + archive and Git probes per row, even with a fresh watch snapshot.', scenarios: [s('boardsnap0297.test.ts', '^BOARDSNAP0297:')] },
   { id: 'SSHPROBE0299', fixedIn: '0.27.11', symptom: 'A slow health probe or a stalled SSH control socket made a running PC appear offline.', scenarios: [s('hosts.test.ts', '^SSHPROBE0299:'), s('host-tasks.test.ts', '^SSHPROBE0299:')] },
+  { id: 'GATEFIX0296C-CANDIDATE', fixedIn: '0.27.11', noProof: 'Baseline runs reuse the deterministic watch candidate test. Only the live snapshot polling race changed.', symptom: 'The live report-candidate check waits for a complete snapshot before reading MCP status.', scenarios: [s('hotfix-0173.test.ts', '^REL0272-CANDIDATE-WATCH:')] },
+  { id: 'GATEFIX0296C-CANARY', fixedIn: '0.27.11', proofAgainst: '712d35897f75b707cd3dab1e41f543df8bf30d58', symptom: 'Prodshape uses its fake panes in process and checks the live inventory across GC archiving.', scenarios: [s('gate.test.ts', '^GATEFIX0296C-CANARY:')] },
+  { id: 'GATEFIX0296C-PHONE', fixedIn: '0.27.11', noProof: 'Baseline runs reuse the deterministic phone contract tests. Mock service readiness is verified by the release live check.', symptom: 'Live phone waits for mock ntfy readiness, watcher observations and retry delivery.', scenarios: [s('phone-send.test.ts', 'retries after the backoff|watchTick prints the warning')] },
+  { id: 'GATEFIX0296C-PRODSHAPE', fixedIn: '0.27.11', proofAgainst: '7b2ba6e7ba8e9f0ee5459cff7bb651999e3e9f79', symptom: 'Prodshape aligns the publication cycle budget with its existing 15 s tick SLA.', scenarios: [s('gate.test.ts', '^GATEFIX0296C-PRODSHAPE:')] },
+  { id: 'GATEFIX0296C-SOAK', fixedIn: '0.27.11', noProof: 'Baseline runs reuse the current clock and event delivery fixture.', symptom: 'Board soak sends each watch burst and waits for each help frame on virtual time.', scenarios: [s('board-soak.test.ts', '^eight-hour Ink soak')] },
+  { id: 'GATEFIX0296C-P19', fixedIn: '0.27.11', noProof: 'Baseline runs reuse the current setup fixture, including its explicit handoff.', symptom: 'P19 setup holds both repository steps open until the MCP reads reply.', scenarios: [s('p19-setup.test.ts', 'the watcher runs the checkout')] },
+  { id: 'GATEFIX0296C-MCP', fixedIn: '0.27.11', noProof: 'Baseline runs reuse the current test fixtures and cannot reproduce the old wall-clock budget race.', symptom: 'FIELD0253-BG and P83 hold their MCP budget clock through preview and confirm.', scenarios: [s('field0253-codex-background.test.ts', '^FIELD0253-BACKGROUND:'), s('write-contracts.test.ts')] },
   { id: 'TMUXSNAP0294', fixedIn: '0.27.11', symptom: 'The tmux status bar ran a full task sweep every ten seconds.', scenarios: [s('statusline.test.ts', '^TMUXSNAP0294:')] },
   { id: 'GITCACHE0294', fixedIn: '0.27.11', symptom: 'Every status sweep spawned separate Git processes for report refs, even for final tasks.', scenarios: [s('report-ref-cache.test.ts', '^GITCACHE0294:')] },
-  { id: 'SNAPSTARVE0288B', fixedIn: '0.27.11', symptom: 'With a complete snapshot older than the interval budget, every publication cycle was cut at interval * 750 ms and only re-published a degraded copy of the old snapshot, so status showed stale rows or "No tasks" forever.', scenarios: [s('watchstall0286.test.ts', '^SNAPSTARVE0288B:')], noProof: 'v0.27.10 has no snapshot publication cycle (it builds the snapshot inside the tick with the 20 s step budget), so the scenario passes there; the starvation came with 520ae06/54ca6d2 after it. Measured: the scenario fails on 51113f8 and passes after the fix.' },
+  { id: 'SNAPSTARVE0288B', fixedIn: '0.27.11', proofAgainst: '51113f8feaf1d3b504dff44af7337d315e28d3aa', symptom: 'With a complete snapshot older than the interval budget, every publication cycle was cut at interval * 750 ms and only re-published a degraded copy of the old snapshot, so status showed stale rows or "No tasks" forever.', scenarios: [s('watchstall0286.test.ts', '^SNAPSTARVE0288B:')] },
   { id: 'STATUSJSON0288', fixedIn: '0.27.11', symptom: 'On a loaded host the first watch sweep exceeded interval * 750 ms, so only a heartbeat snapshot without rows, queue or capacity existed and MCP status format=json returned no tasks.', scenarios: [s('watchstall0286.test.ts', '^STATUSJSON0288:')], noProof: 'v0.27.10 has no snapshot publication cycle (it builds the snapshot inside the tick with the 20 s step budget), so the scenario passes there; the regression came with 520ae06/54ca6d2 after it. Measured: the scenario fails on b278031 and passes after the fix.' },
+  { id: 'UPDATEREF0291', fixedIn: '0.27.11', symptom: 'agentctl-update --ref <branch> deployed a stale local branch of that name instead of the fetched origin/<branch>.', scenarios: [s('update.test.ts', '^UPDATEREF0291:')] },
+  { id: 'UPDATEDRY0296', fixedIn: '0.27.11', proofAgainst: 'ca516b09eb8d370c01313d2887e0998eeb10d1df', symptom: 'agentctl-update --dry-run ran git rev-parse for the RETAIN0291 branch lookup instead of only printing it.', scenarios: [s('update.test.ts', '^UPDATEDRY0296:')] },
   { id: 'RETAIN0291', fixedIn: '0.27.11', symptom: 'Closed and cancelled tasks were never archived, so the task folder and every watch scan grew without bound.', scenarios: [s('retain0291.test.ts', '^RETAIN0291:')] },
   { id: 'BOARDCPU0292', fixedIn: '0.27.11', symptom: 'The board refreshed every 2 s regardless of cost (about 80% of a core on a loaded host), even unattended, and agents started at normal priority.', scenarios: [s('boardcpu0292.test.ts', '^BOARDCPU0292:')] },
   { id: 'CONSULTBODY0287', fixedIn: '0.27.11', symptom: 'CONSULT dropped prose after the YAML header, so panelists reviewed the repository instead of the owner’s proposal.', scenarios: [s('consult.test.ts', '^CONSULTBODY0287:')] },

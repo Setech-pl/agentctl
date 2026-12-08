@@ -9,7 +9,7 @@ import { measureWritePreviews, writePreviewFixture } from './write-preview-fixtu
 import { useScratch } from './helpers.ts';
 const scratch = useScratch();
 it('P83: all write previews and metadata confirms use headers/cached facts, never workers, du or worktree walks', async () => {
-  const f = await writePreviewFixture(scratch.sub('contracts'), 400, 1);
+  const f = await writePreviewFixture(scratch.sub('contracts'), 400, 1, { now: () => 0, schedule: () => () => {} });
   const Worker = threads.Worker, read = fs.readFileSync, readdir = fs.readdirSync;
   let workers = 0, walks = 0, fullInventories = 0;
   threads.Worker = class extends Worker { constructor(...args: ConstructorParameters<typeof Worker>) { workers++; super(...args); } } as typeof Worker;
@@ -90,7 +90,7 @@ it('P83: cached GC preview checks dirt without recursive measurements; refuses d
 it('P83: cohort close/cancel preview and confirm never inspect unrelated reports or discover worktree files', async () => {
   const { setHeaderField, taskFile } = await import('../src/core/taskstore.ts');
   const { MCP_TOOLS } = await import('../src/core/mcp-tools.ts');
-  const f = await writePreviewFixture(scratch.sub('cohort-contracts'), 400, 1);
+  const f = await writePreviewFixture(scratch.sub('cohort-contracts'), 400, 1, { now: () => 0, schedule: () => () => {} });
   await setHeaderField(f.ctx.runner, taskFile(f.config, 'close'), 'cohort', 'CLOSE-GROUP');
   await setHeaderField(f.ctx.runner, taskFile(f.config, 'cancel'), 'cohort', 'CANCEL-GROUP');
   const read = fs.readFileSync, readdir = fs.readdirSync;

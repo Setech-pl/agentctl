@@ -6,11 +6,37 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { once } from 'node:events';
 import { pathToFileURL } from 'node:url';
 import { liveCacheRoot } from './live-cache.ts';
-import { exerciseCanary, runIsolatedCanary, type CanaryMetrics } from '../src/core/canary.ts';
+import { exerciseCanary, runIsolatedCanary, type CanaryMetrics, type CanaryWorld } from '../src/core/canary.ts';
+import { Context } from '../src/core/context.ts';
 import { profileWatch } from './watch-profile.ts';
 
 const sleep = (ms: number) => new Promise<void>(resolve => setTimeout(resolve, ms));
 const load = () => os.loadavg()[0] ?? 0;
+// Stock watch gives a fresh snapshot's publication cycle 750 ms per interval second.
+// Match the canary's 15 s tick SLA so a healthy sweep is not cut off early.
+export const PRODSHAPE_WATCH_INTERVAL = 20;
+
+export function prodshapeWorld(world: CanaryWorld): CanaryWorld {
+  const source = world.runner;
+  // Keep the measurements and fake panes in the same process. Watch uses isolated
+  // Node workers for a RealRunner, which cannot see the canary's in-memory panes.
+  const ctx = new Context({
+    dryRun: source.dryRun,
+    exec: source.exec.bind(source),
+    mkdir: source.mkdir.bind(source),
+    writeFile: source.writeFile.bind(source),
+    appendFile: source.appendFile.bind(source),
+    copyFile: source.copyFile.bind(source),
+    rename: source.rename.bind(source),
+    remove: source.remove.bind(source),
+    symlink: source.symlink.bind(source),
+    sleep: source.sleep.bind(source),
+    now: source.now.bind(source),
+    note: source.note.bind(source),
+  }, world.config, line => world.ctx.out(line));
+  ctx.fetch = world.ctx.fetch;
+  return { ...world, ctx, deps: { ...world.deps, context: () => ctx } };
+}
 
 export function pressureWorkerArgs(platform = process.platform, extraNice = 19): string[] {
   // Competing application processes are outside the gate's Darwin background scheduling group.
@@ -46,10 +72,11 @@ async function runFixture(work: string, evidence: string, signal: AbortSignal, b
     ...details, ...(current ? {metrics: current} : {})}, null, 2) + '\n');
   const profile = profileWatch(console.log);
   try {
-    current = await runIsolatedCanary(work, console.log, world => exerciseCanary(world, {
+    current = await runIsolatedCanary(work, console.log, world => exerciseCanary(prodshapeWorld(world), {
       scale: true, minTicks: 20, signal, load, observeStep: profile.observe, beforeWatch,
+      expectCurrentInventory: true,
       sample: metrics => { current = {...metrics}; save({status: 'RUNNING'}); },
-    }), 2, 5, afterWatch);
+    }), 2, PRODSHAPE_WATCH_INTERVAL, afterWatch);
     assert.ok(current.ticks >= 20 && current.tasks >= 1500 && current.worktreeDirs >= 2000 && current.queued === 40 && current.wall >= 150);
     assert.ok(current.minLoad1 >= target, `CPU contention fell below ${target} during the watch`);
     save({status: 'PASS'});

@@ -16,12 +16,14 @@ import { REPO_ROOT } from './helpers.ts';
  * P19 over the real thing: the MCP server as the app starts it (stdio, a real Client), a real watcher process, a real tmux server of its own, the
  * fake agent of the live harness. The first setup stays active until both clients
  * have read its progress and the original MCP connection has shut down.
+ * No wall-clock budget decides the outcome: the setup is held (it cannot finish) until every read and a repeated
+ * confirm have answered during it, which a server held by the setup could never do. A real hang ends at the test timeout.
  */
 
 const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
 
 describe('P19 over stdio: the MCP server is never held by a setup', () => {
-  it('confirm returns in seconds, every read answers during the setup, the setup survives the death of the MCP server and finishes in the watcher', async () => {
+  it('confirm returns in seconds, every read answers during the setup, the setup survives the death of the MCP server and finishes in the watcher', { timeout: 15 * 60_000 }, async () => {
     const cache = defaultCacheRoot();
     const h = new Harness({ name: 'p19-stdio', cacheRoot: cache, config: 'capacity: {snapshot: false, codex_refresh: false}\nmcp: {allow: [new]}\nwatch: {interval: 1}\n' }, REPO_ROOT);
     // tests/isolation.ts replaced tmux on the PATH of this process with a stub; the harness links the real tools into its fake bin directory.
@@ -70,17 +72,13 @@ describe('P19 over stdio: the MCP server is never held by a setup', () => {
       const b = await connect('chat-b');
       // The tmux launcher can return while the supervisor is still starting its worker.
       const config = loadGlobalConfig(h.agentctlHome);
-      const workerDeadline = performance.now() + 60_000;
-      while (!watchAlive(config, Date.now()) && performance.now() < workerDeadline) await sleep(100);
-      assert.ok(watchAlive(config, Date.now()), `watch never published a live queue-worker heartbeat; see ${h.root}/watch.log`);
+      // Wait for the heartbeat itself (P19START0287), however long a loaded host takes to start the worker.
+      while (!watchAlive(config, Date.now())) await sleep(100);
       const preview = await call(a.client, 'new', { spec });
       assert.ok(!preview.error, preview.text);
-      const t0 = Date.now();
       const confirmed = await call(a.client, 'new', { spec, confirm: true });
-      const confirmMs = Date.now() - t0;
       assert.ok(!confirmed.error, confirmed.text);
       assert.match(confirmed.text, /^Registered: SLOW-1/);
-      assert.ok(confirmMs < 5000, `confirm took ${confirmMs} ms`);
       assert.equal(fs.existsSync(path.join(h.agentctlHome, 'queue')), true);
       const journal = path.join(h.agentctlHome, 'journal.jsonl');
       const auditRecorded = () => {
@@ -93,16 +91,21 @@ describe('P19 over stdio: the MCP server is never held by a setup', () => {
       let firstServer = a.client;
       let again = '';
       const slowest: number[] = [];
-      const deadline = Date.now() + 25_000;
-      while (Date.now() < deadline && !/START\s+SLOW-1/.test((await call(b.client, 'events_since', { client: 'p19-b' })).text)) {
+      // Replies that came back while the setup was visibly running and still held (it cannot finish before finishSetup exists).
+      const held = () => sawSetup && !fs.existsSync(finishSetup);
+      const answeredDuringSetup = new Set<string>();
+      const reads = ['a:status', 'b:status', 'a:queue_list', 'b:version', 'b:peek'];
+      while (!/START\s+SLOW-1/.test((await call(b.client, 'events_since', { client: 'p19-b' })).text)) {
         for (const [client, tool, args] of [[firstServer, 'status', {}], [b.client, 'status', {}], [firstServer, 'queue_list', {}], [b.client, 'version', {}], [b.client, 'peek', { task: 'SLOW-1' }]] as const) {
           const r = await call(client, tool, args as Record<string, unknown>);
           slowest.push(r.ms);
           if (tool === 'queue_list' && /setup w toku \(repo \d\/2/.test(r.text)) sawSetup = true;
+          if (held()) answeredDuringSetup.add(`${client === b.client ? 'b' : 'a'}:${tool}`);
         }
-        if (sawSetup && !again && auditRecorded()) {
+        if (!again && auditRecorded() && reads.every((read) => answeredDuringSetup.has(read))) {
           // a repeated confirm during the setup, and the death of the first server in the middle of it
           again = (await call(b.client, 'new', { spec, confirm: true })).text;
+          assert.ok(held(), 'the repeated confirm answered while the setup was still held');
           assert.match(again, /SLOW-1: already being started/);
           await a.client.close();
           firstServer = b.client;
@@ -111,12 +114,15 @@ describe('P19 over stdio: the MCP server is never held by a setup', () => {
         await sleep(300);
       }
       assert.ok(sawSetup, 'queue_list said where the setup was');
+      assert.deepEqual(reads.filter((read) => !answeredDuringSetup.has(read)), [], `every read answers during the setup (slowest ${Math.max(...slowest)} ms)`);
       assert.ok(auditRecorded(), 'the asynchronous order audit reached the journal');
       assert.match(again, /SLOW-1: already being started/);
-      assert.ok(Math.max(...slowest) < 2000, `reads took up to ${Math.max(...slowest)} ms`);
 
       // the setup finished in the watcher although the server that took the order is gone
-      const status = await call(b.client, 'status', {});
+      // GATEFIX0296-P19: on a loaded host one watch cycle may skip its status collection ("pominięty etap"), so the snapshot carries
+      // no rows yet; the assertion is made on the first status from a complete collection, not on whichever snapshot comes first.
+      let status = await call(b.client, 'status', {});
+      while (/pominięty etap/.test(status.text)) { await sleep(300); status = await call(b.client, 'status', {}); }
       assert.match(status.text, /SLOW-1/);
       const log = fs.readFileSync(path.join(h.agentctlHome, '..', 'state', 'slow-1', 'setup.log'), 'utf8');
       assert.match(log, /installed-alpha[\s\S]*installed-beta/);

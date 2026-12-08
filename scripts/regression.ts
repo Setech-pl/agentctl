@@ -3,7 +3,8 @@ import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { liveCacheRoot } from './live-cache.ts';
-import { BUGS, NOT_BUGS } from '../tests/regression/catalog.ts';
+import { BUGS, NOT_BUGS, QUARANTINE } from '../tests/regression/catalog.ts';
+import { quarantineLine, quarantineProblems, todayUtc } from './quarantine.ts';
 import type { BugEntry, Scenario } from '../tests/regression/catalog.ts';
 
 /*
@@ -93,6 +94,7 @@ export function renderCatalog(proof: Proof = readProof()): string {
     return `| ${bug.id} | ${cell(bug.symptom)} | ${scenario} | ${bug.fixedIn} | ${cell(status)} |`;
   });
   const excluded = Object.entries(NOT_BUGS).map(([id, why]) => `- ${id}: ${why}`);
+  const quarantined = QUARANTINE.map(e => `| ${e.id} | \`${e.file}\` › ${cell(e.test)} | ${cell(e.reason)} | ${cell(e.owner)} | ${cell(e.reviewer)} | ${e.added} | ${e.expires} |`);
   return [
     '# Regression catalog',
     '',
@@ -107,6 +109,15 @@ export function renderCatalog(proof: Proof = readProof()): string {
     '| Bug | Symptom | Scenario | Fixed in | Pre-fix proof |',
     '| --- | --- | --- | --- | --- |',
     ...rows,
+    '',
+    '## Quarantine',
+    '',
+    'Reviewed known failures (`QUARANTINE` in `tests/regression/catalog.ts`, checked by `scripts/quarantine.ts`). Every gate tier prints',
+    '`QUARANTINED` for each active entry and for each quarantined failure; a failure of exactly that test (same file, exact title) does not',
+    'fail the build, every other failure still does. An entry needs a reason, an owner, a reviewer who is not the owner and an expiry at most',
+    '30 days after it was added; an expired or incomplete entry fails every tier and `npm run regression`. A catalogued scenario cannot be quarantined.',
+    '',
+    ...(quarantined.length ? ['| Entry | Test | Reason | Owner | Reviewer | Added | Expires |', '| --- | --- | --- | --- | --- | --- | --- |', ...quarantined] : ['No test is quarantined.']),
     '',
     '## Not catalogued',
     '',
@@ -153,10 +164,15 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
     const idArg = args.indexOf('--ids') >= 0 ? args[args.indexOf('--ids') + 1] : undefined;
     return against(rev, idArg?.split(','), args.includes('--record'));
   }
+  // GATEFIX0296: every tier runs this step, so an expired or incomplete quarantine entry fails all of them.
+  const today = todayUtc();
+  for (const entry of QUARANTINE) console.log(`regression: ${quarantineLine(entry, entry.expires < today ? 'EXPIRED' : 'active')}`);
+  const quarantine = quarantineProblems(QUARANTINE, today);
+  for (const problem of quarantine) console.log(`regression: FAIL quarantine ${problem}`);
   const env = testEnv();
   const scenarios = groupScenarios(BUGS);
   const results = await pool(scenarios, 2, sc => run(root, sc, env));
-  let failed = 0;
+  let failed = quarantine.length;
   for (const r of results) {
     const bad = r.code !== 0 || r.fail > 0 || r.pass === 0;
     if (bad) { failed++; console.log(r.text); }

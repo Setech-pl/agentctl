@@ -45,6 +45,35 @@ it('REL0272-PRESSURE-START: initial synthetic load accounts for existing host pr
   assert.equal(initialPressureWorkers(18, 21), 23);
   assert.equal(initialPressureWorkers(18, 98), 5);
 });
+it('GATEFIX0296C-PRODSHAPE: publication can use the full 15 s canary tick SLA', async () => {
+  const {PRODSHAPE_WATCH_INTERVAL} = await import('../scripts/prodshape.ts');
+  assert.equal(PRODSHAPE_WATCH_INTERVAL * 750, 15_000);
+});
+it('GATEFIX0296C-CANARY: watch publishes current fixture tasks using fake panes and omits archives', async () => {
+  const { prodshapeWorld } = await import('../scripts/prodshape.ts');
+  const { runIsolatedCanary, seedCanaryRecord } = await import('../src/core/canary.ts');
+  const { watchSnapshotPath } = await import('../src/core/watch-snapshot.ts');
+  const { runWatch } = await import('../src/core/watch.ts');
+  await runIsolatedCanary(scratch.sub('prodshape-inventory'), () => {}, async original => {
+    const world = prodshapeWorld(original);
+    const record = {
+      task: 'CANARY-CLOSED', window: 'canary-closed', session: world.config.session,
+      agent: 'claude' as const, model: 'opus', effort: 'high',
+      started: new Date().toISOString(), closed: true,
+      requested: { agent: 'claude' as const, model: 'opus', effort: 'high' },
+      env: {}, links: [], repos: [], report: path.join(world.config.cache, 'closed.md'),
+    };
+    seedCanaryRecord(world, record);
+    seedCanaryRecord(world, { ...record, task: 'CANARY-ARCHIVED', window: 'canary-archived' }, true);
+    world.runner.addPane('canary-running', 'claude', 'Working (esc to interrupt)');
+    seedCanaryRecord(world, { ...record, task: 'CANARY-RUNNING', window: 'canary-running', closed: false, report: path.join(world.config.cache, 'running.md') });
+    await runWatch(world.ctx, { notify: async () => {} }, { insideTmux: false, backgroundStarts: true, maxTicks: 1 });
+    const snapshot = JSON.parse(fs.readFileSync(watchSnapshotPath(world.config), 'utf8'));
+    assert.equal(snapshot.degraded, undefined);
+    assert.deepEqual(Object.fromEntries(snapshot.rows.map((row: { task: string; state: string }) => [row.task, row.state])),
+      { 'CANARY-CLOSED': 'closed', 'CANARY-RUNNING': 'working' });
+  });
+});
 it('REL0272-PRESSURE-POLICY: load workers keep their configured nice level outside the Darwin background group', async () => {
   const { pressureWorkerArgs } = await import('../scripts/prodshape.ts');
   assert.deepEqual(heavyCommand('node', ['scripts/prodshape.ts'], 'darwin'),

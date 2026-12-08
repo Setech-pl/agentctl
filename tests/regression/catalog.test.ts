@@ -2,7 +2,9 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import path from 'node:path';
 import { it } from 'node:test';
-import { BUGS, NOT_BUGS } from './catalog.ts';
+import { BUGS, NOT_BUGS, QUARANTINE } from './catalog.ts';
+import type { QuarantineEntry } from './catalog.ts';
+import { failuresFromEvents, quarantineLine, quarantineProblems, splitFailures, suiteFails, todayUtc } from '../../scripts/quarantine.ts';
 import { PREVIOUS_RELEASE, groupScenarios, parseSummary, renderCatalog } from '../../scripts/regression.ts';
 import type { Proof } from '../../scripts/regression.ts';
 
@@ -67,4 +69,45 @@ it('scenario runs are grouped per file and a scenario without a name selects the
   ]);
   assert.deepEqual(runs, [{ file: 'x.test.ts', name: '(?:one)|(?:two)' }, { file: 'y.test.ts' }]);
   assert.deepEqual(parseSummary('ℹ tests 5\nℹ pass 4\nℹ fail 1\nℹ skipped 2\n'), { pass: 4, fail: 1, skipped: 2 });
+});
+
+const entry = (over: Partial<QuarantineEntry> = {}): QuarantineEntry => ({ id: 'Q-1', file: 'tests/x.test.ts', test: 'a flaky test', reason: 'races the host clock', owner: 'alice', reviewer: 'bob', added: '2026-12-01', expires: '2026-12-20', ...over });
+
+it('GATEFIX0296-QUARANTINE: every quarantine entry is reviewed, unexpired, names one existing test and no catalogued scenario', () => {
+  assert.deepEqual(quarantineProblems(QUARANTINE, todayUtc()), []);
+  for (const q of QUARANTINE) {
+    assert.ok(fs.existsSync(path.join(root, q.file)), `${q.id}: ${q.file} is missing`);
+    assert.ok(titlesOf(path.relative('tests', q.file)).includes(q.test), `${q.id}: no test of ${q.file} is titled ${q.test}`);
+    const scenario = BUGS.find(b => b.scenarios.some(sc => `tests/${sc.file}` === q.file && (!sc.name || new RegExp(sc.name).test(q.test))));
+    assert.equal(scenario, undefined, `${q.id}: ${q.test} is the regression scenario of ${scenario?.id}; a fixed bug cannot be quarantined`);
+  }
+});
+
+it('GATEFIX0296-QUARANTINE: an expired, incomplete, self-reviewed or over-long entry fails; a valid one is active up to its expiry day', () => {
+  assert.deepEqual(quarantineProblems([entry()], '2026-12-20'), [], 'active on its expiry day');
+  assert.match(quarantineProblems([entry()], '2026-12-21').join('\n'), /Q-1: EXPIRED on 2026-12-20/);
+  assert.match(quarantineProblems([entry({ reviewer: 'alice' })], '2026-12-08').join('\n'), /reviewer must not be the owner/);
+  assert.match(quarantineProblems([entry({ reason: ' ' })], '2026-12-08').join('\n'), /reason is required/);
+  assert.match(quarantineProblems([entry({ expires: '2027-01-15' })], '2026-12-08').join('\n'), /more than 30 days/);
+  assert.match(quarantineProblems([entry({ expires: 'soon' })], '2026-12-08').join('\n'), /expires must be YYYY-MM-DD/);
+  assert.match(quarantineProblems([entry(), entry()], '2026-12-08').join('\n'), /duplicate id/);
+  assert.match(quarantineLine(entry(), 'active'), /^QUARANTINED Q-1 tests\/x\.test\.ts › a flaky test – active; reason: races the host clock; owner alice, reviewed by bob, expires 2026-12-20$/);
+});
+
+it('GATEFIX0296-QUARANTINE: only a failure of exactly the quarantined test passes the gate; anything else, or a crash, still fails it', () => {
+  const cwd = '/repo';
+  const fail = (file: string, name: string, failureType = 'testCodeFailure') => ({ type: 'test:fail', data: { file: `${cwd}/${file}`, name, details: { error: { failureType } } } });
+  const events = [fail('tests/x.test.ts', 'a flaky test'), fail('tests/x.test.ts', 'suite', 'subtestsFailed'), { type: 'test:pass', data: { name: 'ok' } }];
+  const failures = failuresFromEvents(events, cwd);
+  assert.deepEqual(failures, [{ file: 'tests/x.test.ts', name: 'a flaky test' }], 'a parent failing only through its subtest is not a failure of its own');
+  const only = splitFailures(failures, [entry()]);
+  assert.equal(only.quarantined.length, 1);
+  assert.equal(suiteFails(1, only, false), false, 'a run whose only failure is quarantined passes');
+  const other = splitFailures(failuresFromEvents([...events, fail('tests/x.test.ts', 'a flaky test 2')], cwd), [entry()]);
+  assert.deepEqual(other.rest, [{ file: 'tests/x.test.ts', name: 'a flaky test 2' }], 'titles match exactly, not as a prefix');
+  assert.equal(suiteFails(1, other, true), true, 'another failure that fails its retry fails the gate');
+  assert.equal(suiteFails(1, other, false), false, 'another failure that passes its retry is the existing retry rule');
+  assert.equal(suiteFails(1, splitFailures(failures, []), true), true, 'without an entry the same failure fails');
+  assert.equal(suiteFails(1, { quarantined: [], rest: [] }, false), true, 'a crash without a parsable failure fails');
+  assert.equal(suiteFails(0, { quarantined: [], rest: [] }, false), false);
 });

@@ -921,6 +921,26 @@
       "G1b: codex fixture 4 marks limited and holds starts without usage data"
     ]
   },
+  "GATEFIX0296C-CANARY": {
+    "rev": "712d35897f75b707cd3dab1e41f543df8bf30d58",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "GATEFIX0296C-CANARY: watch publishes current fixture tasks using fake panes and omits archives",
+      "GATEFIX0296C-CANARY: watch publishes current fixture tasks using fake panes and omits archives"
+    ]
+  },
+  "GATEFIX0296C-PRODSHAPE": {
+    "rev": "7b2ba6e7ba8e9f0ee5459cff7bb651999e3e9f79",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "GATEFIX0296C-PRODSHAPE: publication can use the full 15 s canary tick SLA",
+      "GATEFIX0296C-PRODSHAPE: publication can use the full 15 s canary tick SLA"
+    ]
+  },
   "GCINSTANCE0279": {
     "rev": "v0.27.8",
     "outcome": "IMPORT-ERROR",
@@ -2766,11 +2786,14 @@
     ]
   },
   "SNAPSTARVE0288B": {
-    "rev": "v0.27.10",
-    "outcome": "PASSES",
-    "failed": 0,
-    "passed": 1,
-    "failing": []
+    "rev": "51113f8feaf1d3b504dff44af7337d315e28d3aa",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "SNAPSTARVE0288B: a stale complete snapshot does not starve the sweep behind the interval budget",
+      "SNAPSTARVE0288B: a stale complete snapshot does not starve the sweep behind the interval budget"
+    ]
   },
   "SPEED0277-GUARD": {
     "rev": "v0.27.6",
@@ -2865,6 +2888,28 @@
       "UPDATE0278-REF: a ref missing on origin after fetch fails early with \"push it first\", before any checkout or npm step",
       "agentctl-update: a real run against mocked git, npm and tmux",
       "UPDATE0278-REF: a ref missing on origin after fetch fails early with \"push it first\", before any checkout or npm step"
+    ]
+  },
+  "UPDATEDRY0296": {
+    "rev": "ca516b09eb8d370c01313d2887e0998eeb10d1df",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "UPDATEDRY0296: the branch lookup of --ref <branch> is printed, not run",
+      "agentctl-update: --dry-run",
+      "UPDATEDRY0296: the branch lookup of --ref <branch> is printed, not run"
+    ]
+  },
+  "UPDATEREF0291": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "UPDATEREF0291: a branch name deploys the fetched origin/<branch>, a tag or the default origin/main stays as given",
+      "agentctl-update: paths",
+      "UPDATEREF0291: a branch name deploys the fetched origin/<branch>, a tag or the default origin/main stays as given"
     ]
   },
   "UPGRADE0272": {
