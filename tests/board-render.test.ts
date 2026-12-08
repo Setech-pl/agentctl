@@ -13,6 +13,11 @@ import { splitSpecs } from '../src/core/spec.ts';
 import { FakeTmux, makeConfig, makeContext, seedTask, useScratch } from './helpers.ts';
 
 const scratch = useScratch();
+/**
+ * GATEFIX0296-BOARD: waits follow rendered frames, never a short wall-clock deadline or a sleep. This guard only turns a real
+ * hang into a readable failure; on a loaded host (nice 19 next to a CPU burner) rendering may be slow but still arrives.
+ */
+const HANG_GUARD_MS = 180_000;
 
 /** A terminal that is a TTY of a given size and keeps what is written to it. */
 class FakeTerminal extends EventEmitter {
@@ -52,7 +57,7 @@ class FakeTerminal extends EventEmitter {
       const timer = setTimeout(() => {
         this.off('frame', listener);
         reject(new Error(`expected terminal frame was never emitted:\n${stripVTControlCharacters(this.frames.at(-1) ?? '')}`));
-      }, 10_000);
+      }, HANG_GUARD_MS);
       this.on('frame', listener);
     });
   }
@@ -95,17 +100,13 @@ class FakeKeyboard extends PassThrough {
   }
 }
 
-const wait = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
-async function until(check: () => boolean, ms = 4000): Promise<void> {
-  const deadline = Date.now() + ms;
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error('timed out waiting for the screen');
-    await wait(25);
-  }
-}
 
 describe('board: the Ink front renders the model', () => {
+  /** Resolves on the first frame (already written or still to come) after which the check holds. */
+  const until = async (term: FakeTerminal, check: () => boolean): Promise<void> => void await term.frameMatching(() => check());
+  /** A frame written after the given frame count: the previous key has been handled and rendered. */
+  const nextFrame = (term: FakeTerminal, after: number, match: (frame: string) => boolean = () => true): Promise<string> => term.frameMatching(match, after);
+
   function launch(config: GlobalConfig, columns: number, tmux: FakeTmux, snapshotAgeMs?: number) {
     const made = makeContext(config, { respond: tmux.respond });
     if (snapshotAgeMs !== undefined) fs.writeFileSync(path.join(config.stateDir, 'mcp-state-snapshot.json'), JSON.stringify({version: 1, at: made.runner.now() - snapshotAgeMs}));
@@ -223,7 +224,7 @@ describe('board: the Ink front renders the model', () => {
 
   it('at 80 columns it shows the list without the preview, each line within 80 columns, and q leaves', async () => {
     const { term, keys, done } = setup('rd1', 80);
-    await until(() => term.screen().includes('Finished (1)'));
+    await until(term, () => term.screen().includes('Finished (1)') && /NC-1\s+cl O HI\s+⚙ working/.test(term.screen()) && /codex\s+n\/d/.test(term.screen()));
     let screen = term.screen();
     assert.match(screen, /TASK\s+AGENT\s+STATE\s+TIME\s+TOKENS\s+PROGRESS\s+REPORT/);
     assert.match(screen, /claude\s+n\/d/, 'the usage panel: no reading of the plan, so n/d');
@@ -233,7 +234,7 @@ describe('board: the Ink front renders the model', () => {
     assert.match(screen, /\+ Finished \(1\) – z opens/);
     assert.match(screen, /Enter – open the agent · F12 – back to the list/);
     keys.write('z');
-    await until(() => term.screen().includes('NC-2'));
+    await until(term, () => term.screen().includes('NC-2'));
     screen = term.screen();
     assert.match(screen, /- Finished \(1\) – z closes/);
     assert.match(screen, /NC-2\s+cx S 6\.1 LO/);
@@ -246,7 +247,7 @@ describe('board: the Ink front renders the model', () => {
   it('SNAP0247: a narrow board shows disk and the stale watch restart guidance', async () => {
     const { term, keys, done } = setup('watch-warning', 80, '', 121_000);
     try {
-      await until(() => term.screen().includes('NC-1'));
+      await until(term, () => term.screen().includes('NC-1') && /Disk: .*free /.test(term.screen()) && term.screen().includes('watch nie odpowiada'));
       assert.match(term.screen(), /Disk: .*free /);
       assert.match(term.screen(), /watch nie odpowiada od 2 min – agentctl watch --tmux --restart/);
     } finally { keys.write('q'); await done; }
@@ -254,7 +255,7 @@ describe('board: the Ink front renders the model', () => {
 
   it('at 120 columns the preview of the selected window is next to the list', async () => {
     const { term, keys, done } = setup('rd2', 120);
-    await until(() => term.screen().includes('NC-1 · last'));
+    await until(term, () => term.screen().includes('NC-1 · last') && term.screen().includes('● Reading src/menu.ts'));
     assert.match(term.screen(), /● Reading src\/menu\.ts/);
     assert.ok(!term.screen().includes('esc to interrupt'), 'footer lines are not in the preview');
     keys.write('q');
@@ -263,33 +264,36 @@ describe('board: the Ink front renders the model', () => {
 
   it('keys reach the model: ? opens the help, m opens the message field', async () => {
     const { term, keys, done } = setup('rd3', 100);
-    await until(() => term.screen().includes('NC-1'));
-    await wait(100);
+    await until(term, () => term.screen().includes('NC-1'));
     keys.write('?');
-    await until(() => term.frames.some((f) => f.includes('Press any other key')));
+    await until(term, () => term.frames.some((f) => f.includes('Press any other key')));
+    let mark = term.frames.length;
     keys.write('\u001b[6~'); // page down twice: help is bounded at 24 rows
-    await wait(50);
+    await nextFrame(term, mark);
     keys.write('\u001b[6~');
-    await until(() => term.frames.some((f) => f.includes('leave the board')));
+    await until(term, () => term.frames.some((f) => f.includes('leave the board')));
+    // Ink delivers printable keys written together as one input ("xm"), so every key waits for the frame of the previous one.
+    mark = term.frames.length;
     keys.write('x'); // any key closes the help
-    await wait(100);
+    await nextFrame(term, mark, (f) => f.includes('TASK') && !f.includes('Press any other key'));
     keys.write('m');
-    await until(() => term.frames.some((f) => f.includes('Message to NC-1')));
-    keys.write('\u001b'); // Esc
-    await wait(100);
+    await until(term, () => term.frames.some((f) => f.includes('Message to NC-1')));
+    mark = term.frames.length;
+    keys.write('\u001b'); // Esc; a lone ESC is held by Ink until it is flushed, so q waits for the frame without the field
+    await nextFrame(term, mark, (f) => f.includes('TASK') && !f.includes('Message to NC-1'));
     keys.write('q');
     await done;
   });
 
   it('l shows the log of the tasks (the history), Esc comes back to the list', async () => {
     const { term, keys, done } = setup('rd4', 100);
-    await until(() => term.screen().includes('NC-1'));
-    await wait(100);
+    await until(term, () => term.screen().includes('NC-1'));
     keys.write('l');
-    await until(() => term.frames.some((f) => f.includes('Log –')));
+    await until(term, () => term.frames.some((f) => f.includes('Log –')));
     assert.ok(term.frames.some((f) => f.includes('No history yet')));
+    const mark = term.frames.length;
     keys.write('\u001b');
-    await wait(150);
+    await nextFrame(term, mark, (f) => f.includes('TASK') && !f.includes('Log –'));
     keys.write('q');
     await done;
   });
@@ -303,17 +307,19 @@ describe('board: the Ink front renders the model', () => {
       seedTask(config, 'NEON-BACKEND-TASK-12', { agent: 'codex', model: 'gpt-6.1-sol', effort: 'xhigh' });
       tmux.add('neon-backend-task-12', 'Working (esc to interrupt)\n');
       keys.write('r');
-      await until(() => /NEON-BACKEND-TASK-12\s+cx S 6\.1 XH/.test(term.screen()), 6000);
+      await until(term, () => /NEON-BACKEND-TASK-12\s+cx S 6\.1 XH/.test(term.screen()));
       assert.match(term.screen(), /cl O 5\.5 HI/);
       assert.match(term.screen(), /TASK\s+AGENT\s+STATE\s+TIME\s+TOKENS\s+PROGRESS\s+REPORT/);
       assert.match(term.screen(), /model: opus.*effort: high/);
       keys.write('?');
-      await until(() => term.frames.some(f => f.includes('model: opus') && f.includes('MN minimal')));
+      await until(term, () => term.frames.some(f => f.includes('model: opus') && f.includes('MN minimal')));
       assert.ok(!term.frames.some(f => /\u001b\[(?:3[0-7]|9[0-7]|38);?/.test(f)), 'NO_COLOR has no foreground color escape');
     } finally {
+      // Any key leaves help; the second q, sent after the list is back, leaves the board.
+      const mark = term.frames.length;
       keys.write('q');
-      // Any key leaves help; send q again to leave the list.
-      await wait(100); keys.write('q'); await done;
+      await nextFrame(term, mark, (f) => f.includes('TASK') && !f.includes('MN minimal'));
+      keys.write('q'); await done;
       if (previous === undefined) delete process.env.NO_COLOR; else process.env.NO_COLOR = previous;
     }
   });

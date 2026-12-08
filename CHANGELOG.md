@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- GATEFIX0296-BOARD: `tests/board-render.test.ts` waits for rendered frames instead of 4–10 s wall-clock deadlines and sleeps; every key waits for the frame of the previous one, because Ink merges printable keys written together and holds a lone Esc. / `tests/board-render.test.ts` czeka na wyrenderowane klatki zamiast terminów 4–10 s i uśpień; każdy klawisz czeka na klatkę poprzedniego, bo Ink łączy drukowalne klawisze wysłane razem i wstrzymuje samotny Esc.
+
 - GATEFIX0296-P85: The P85 MCP doctor test asserts the work done (no worktree walk, full answer under a held budget clock) instead of a 2 s wall-clock limit that failed on a loaded host. / Test P85 (MCP doctor) sprawdza wykonaną pracę (brak przechodzenia worktree, pełna odpowiedź przy zatrzymanym zegarze budżetu) zamiast limitu 2 s czasu zegarowego, który zawodził na obciążonym hoście.
 
 - UPDATEDRY0296: `agentctl-update --dry-run` again runs no command: the RETAIN0291 branch lookup (`git rev-parse refs/remotes/origin/<ref>`) is printed with a note instead of being executed. / `agentctl-update --dry-run` znów nie uruchamia żadnego polecenia: wyszukiwanie gałęzi RETAIN0291 (`git rev-parse refs/remotes/origin/<ref>`) jest tylko wypisywane z adnotacją, a nie wykonywane.
