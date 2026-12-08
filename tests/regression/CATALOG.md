@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| SSHPROBE0299 | A slow health probe or a stalled SSH control socket made a running PC appear offline. | `tests/hosts.test.ts` (`^SSHPROBE0299:`)<br>`tests/host-tasks.test.ts` (`^SSHPROBE0299:`) | 0.27.11 | fails on v0.27.10 (4 failing of 4) |
 | TMUXSNAP0294 | The tmux status bar ran a full task sweep every ten seconds. | `tests/statusline.test.ts` (`^TMUXSNAP0294:`) | 0.27.11 | fails on v0.27.10 (2 failing of 2) |
 | GITCACHE0294 | Every status sweep spawned separate Git processes for report refs, even for final tasks. | `tests/report-ref-cache.test.ts` (`^GITCACHE0294:`) | 0.27.11 | fails on v0.27.10 (1 failing of 1) |
 | SNAPSTARVE0288B | With a complete snapshot older than the interval budget, every publication cycle was cut at interval * 750 ms and only re-published a degraded copy of the old snapshot, so status showed stale rows or "No tasks" forever. | `tests/watchstall0286.test.ts` (`^SNAPSTARVE0288B:`) | 0.27.11 | not proven: v0.27.10 has no snapshot publication cycle (it builds the snapshot inside the tick with the 20 s step budget), so the scenario passes there; the starvation came with 520ae06/54ca6d2 after it. Measured: the scenario fails on 51113f8 and passes after the fix. |

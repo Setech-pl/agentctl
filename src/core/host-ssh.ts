@@ -1,11 +1,15 @@
+import { randomBytes } from 'node:crypto';
+import fs from 'node:fs';
 import path from 'node:path';
+import { atomicWriteFile } from './atomic-file.ts';
+import { tryFileLock } from './file-lock.ts';
 import type { HostConfig, HostState } from './hosts.ts';
 import { sshSocketDir } from './hosts.ts';
 import type { ExecResult, ExecOptions, Runner } from './runner.ts';
 
 /*
  * The SSH transport to a remote host. One multiplexed connection per host: OpenSSH ControlMaster with a
- * control socket under ~/.agentctl/ssh/<host>.sock; after the first connect, later commands reuse it
+ * control socket under ~/.agentctl/ssh; after the first connect, later commands reuse it
  * (ControlPersist keeps it open). The configured host name is handed to ssh verbatim on every call: ssh
  * resolves it each time, and agentctl never caches an IP (the owner's WSL box may get a new IP after a
  * reboot — then the config value is updated once, and nothing else remembers the old address).
@@ -18,24 +22,37 @@ import type { ExecResult, ExecOptions, Runner } from './runner.ts';
  */
 
 export const SSH_CONNECT_TIMEOUT_S = 8;
+const SSH_PING_TIMEOUT_MS = 9_000;
+const SSH_MUX_PING_TIMEOUT_MS = 3_000;
 /** Default ceiling for one remote command including connection setup. */
 export const SSH_COMMAND_TIMEOUT_MS = 20_000;
 
 export function sshSocketPath(hostName: string, env: NodeJS.ProcessEnv = process.env): string {
-  return path.join(sshSocketDir(env), `${hostName}.sock`);
+  const dir = sshSocketDir(env);
+  try {
+    const generation = fs.readFileSync(path.join(dir, `${hostName}.generation`), 'utf8');
+    if (/^[0-9a-f]{16}$/.test(generation)) return path.join(dir, `mux-${generation}.sock`);
+  } catch { /* first connection */ }
+  return path.join(dir, `${hostName}.sock`);
 }
 
 /** The fixed ssh options; `command` (one string) runs in the login shell of the remote user. */
 export function sshArgs(hostName: string, host: HostConfig, command: string, env: NodeJS.ProcessEnv = process.env): string[] {
+  return connectionArgs(host, command, sshSocketPath(hostName, env));
+}
+
+function connectionArgs(host: HostConfig, command: string, socket: string | null): string[] {
   const args = [
     '-p', String(host.port),
     ...(host.identityFile ? ['-i', host.identityFile] : []),
-    '-S', sshSocketPath(hostName, env),
-    '-o', 'ControlMaster=auto',
-    '-o', 'ControlPersist=120',
+    ...(socket === null
+      ? ['-o', 'ControlPath=none', '-o', 'ControlMaster=no', '-o', 'ControlPersist=no']
+      : ['-S', socket, '-o', 'ControlMaster=auto', '-o', 'ControlPersist=120']),
     '-o', 'BatchMode=yes',
     '-o', 'StrictHostKeyChecking=yes',
     '-o', `ConnectTimeout=${SSH_CONNECT_TIMEOUT_S}`,
+    '-o', 'ServerAliveInterval=5',
+    '-o', 'ServerAliveCountMax=2',
     host.ssh,
   ];
   if (command !== '') args.push(command);
@@ -68,10 +85,50 @@ export function classifySshFailure(stderr: string, timedOut: boolean): HostState
  */
 export async function runOnHost(runner: Runner, hostName: string, host: HostConfig, command: string, timeoutMs: number = SSH_COMMAND_TIMEOUT_MS, env: NodeJS.ProcessEnv = process.env, options: ExecOptions = {}): Promise<HostRunResult> {
   if (!runner.dryRun) await runner.mkdir(sshSocketDir(env));
-  const result = await runner.exec('ssh', sshArgs(hostName, host, command, env), { ...options, timeoutMs, readOnly: options.readOnly ?? false });
-  const timedOut = /ETIMEDOUT after \d+ms/.test(result.stderr);
+  return runSsh(runner, sshArgs(hostName, host, command, env), timeoutMs, options);
+}
+
+export function probeTimedOut(stderr: string): boolean {
+  return /(?:^|\n)ETIMEDOUT (?:after \d+ms|or interrupted before launch)/.test(stderr);
+}
+
+async function runSsh(runner: Runner, args: string[], timeoutMs: number, options: ExecOptions): Promise<HostRunResult> {
+  const result = await runner.exec('ssh', args, { ...options, timeoutMs, readOnly: options.readOnly ?? false });
+  const timedOut = probeTimedOut(result.stderr);
   if (result.code !== 255 && !timedOut && !(result.code === 127 && /spawn ssh.*ENOENT/.test(result.stderr))) return { ...result, state: 'reachable', timedOut: false };
   return { ...result, state: classifySshFailure(result.stderr, timedOut), timedOut };
+}
+
+function rotateSocket(hostName: string, socket: string, env: NodeJS.ProcessEnv): void {
+  const marker = path.join(sshSocketDir(env), `${hostName}.generation`);
+  const release = tryFileLock(`${marker}.lock`);
+  if (!release) return;
+  try {
+    if (sshSocketPath(hostName, env) !== socket) return;
+    // The old master can finish existing sessions and clean up its own path.
+    atomicWriteFile(marker, randomBytes(8).toString('hex'));
+    if (fs.lstatSync(socket, { throwIfNoEntry: false })?.isSocket()) fs.unlinkSync(socket);
+  } finally {
+    release();
+  }
+}
+
+/** Compare only safe pings. The command that encountered a transport failure is never replayed. */
+export async function pingHost(runner: Runner, name: string, host: HostConfig, env: NodeJS.ProcessEnv = process.env): Promise<HostRunResult> {
+  if (!runner.dryRun) await runner.mkdir(sshSocketDir(env));
+  const socket = sshSocketPath(name, env);
+  const ping = (controlPath: string | null, timeoutMs: number) => runSsh(runner, connectionArgs(host, 'true', controlPath), timeoutMs, { readOnly: true });
+  const mux = await ping(socket, fs.existsSync(socket) ? SSH_MUX_PING_TIMEOUT_MS : SSH_PING_TIMEOUT_MS);
+  if (mux.state === 'reachable' && mux.code === 0) return mux;
+  const direct = await ping(null, SSH_PING_TIMEOUT_MS);
+  if (direct.state === 'reachable' && direct.code === 0) {
+    if (!runner.dryRun) {
+      try { rotateSocket(name, socket, env); }
+      catch (error) { runner.note(`[${name}] could not rotate SSH control socket: ${error instanceof Error ? error.message : String(error)}`); }
+    }
+    return direct;
+  }
+  return direct.state === 'reachable' ? { ...direct, state: 'unreachable' } : direct;
 }
 
 /** Exit the multiplex master of one host (the socket lingers at most ControlPersist seconds more). */

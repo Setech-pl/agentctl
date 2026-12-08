@@ -42,6 +42,7 @@ export interface HostConfig {
   macSsh?: string;
   fetchRemote?: string;
   trustWorkDir?: boolean;
+  reachabilityFailures?: number;
 }
 
 export type LocalHostConfig = Pick<HostConfig, 'limits' | 'maxTotal' | 'loadThreshold' | 'availability'> & { repos?: Record<string, string> };
@@ -139,7 +140,7 @@ function parseRepoPaths(raw: unknown, where: string, p: Problems): Record<string
   }));
 }
 
-export const HOST_KEYS = ['ssh', 'port', 'identity_file', 'work_dir', 'repos', 'providers', 'limits', 'env', 'max_total', 'load_threshold', 'availability', 'sync', 'mac_ssh', 'fetch_remote', 'trust_work_dir'];
+export const HOST_KEYS = ['ssh', 'port', 'identity_file', 'work_dir', 'repos', 'providers', 'limits', 'env', 'max_total', 'load_threshold', 'availability', 'sync', 'mac_ssh', 'fetch_remote', 'trust_work_dir', 'reachability_failures'];
 export const HOST_NAME = /^[a-z0-9][a-z0-9_-]{0,31}$/;
 
 function parseHostName(name: string, p: Problems): void {
@@ -202,6 +203,7 @@ export function parseHosts(v: unknown, p: Problems): Record<string, HostConfig> 
     if (raw.fetch_remote !== undefined && !fetchRemote) p.add(`${where}.fetch_remote must be a Git remote name`);
     if (raw.trust_work_dir !== undefined && typeof raw.trust_work_dir !== 'boolean') p.add(`${where}.trust_work_dir must be boolean`);
     const env = parseEnv(raw.env, `${where}.env`, p);
+    const reachabilityFailures = positive(raw.reachability_failures, `${where}.reachability_failures`, p);
     if (ssh && typeof raw.work_dir === 'string' && raw.work_dir.trim() !== '' && isObject(raw.repos)) {
       hosts[name] = {
         ssh,
@@ -211,6 +213,7 @@ export function parseHosts(v: unknown, p: Problems): Record<string, HostConfig> 
         repos,
         providers,
         ...policy,
+        ...(reachabilityFailures !== undefined ? { reachabilityFailures } : {}),
         ...(raw.sync === 'off' || raw.sync === 'fetch-back' ? { sync: raw.sync } : {}),
         ...(macSsh ? { macSsh } : {}),
         ...(fetchRemote ? { fetchRemote } : {}),
@@ -228,6 +231,12 @@ export function sshSocketDir(env: NodeJS.ProcessEnv = process.env): string {
 }
 
 export type HostState = 'reachable' | 'unreachable' | 'auth-failed' | 'host-key-unknown' | 'host-key-changed';
+
+export function reachabilityAfterPing(state: HostState, failures: number, previous: HostState = 'reachable', threshold = 2): { state: HostState; failures: number } {
+  if (state !== 'unreachable') return { state, failures: 0 };
+  failures = Math.min(failures + 1, threshold);
+  return { state: failures >= threshold ? 'unreachable' : previous, failures };
+}
 
 export const HOST_STATE_TEXT: Record<HostState, string> = {
   reachable: 'reachable',
@@ -281,7 +290,22 @@ export interface HostHealth {
   tmux?: { present: boolean; version?: string };
   clis?: HostCli[];
   repos?: HostRepo[];
+  capabilitiesAt?: string;
+  capabilitiesStale?: boolean;
+  reachabilityFailures?: number;
   probedAt: string;
+}
+
+export const HOST_CAPABILITY_TTL_MS = 60_000;
+
+export function hostCapabilitiesFresh(health: HostHealth, now: number): boolean {
+  const sampledAt = health.capabilitiesAt ?? (health.capabilitiesStale === undefined ? health.probedAt : '');
+  const age = now - Date.parse(sampledAt);
+  return age >= 0 && age < HOST_CAPABILITY_TTL_MS;
+}
+
+export function hostCapabilitiesStale(health: HostHealth, now: number): boolean {
+  return health.capabilitiesStale === true || (health.capabilitiesAt !== undefined && !hostCapabilitiesFresh(health, now));
 }
 
 /** The exact command the owner runs once to accept a first-time host key (doctor prints it). */
@@ -309,6 +333,7 @@ export function readHostsCache(env: NodeJS.ProcessEnv = process.env, now: number
     const parsed = JSON.parse(fs.readFileSync(hostsCachePath(env), 'utf8')) as HostsCache;
     if (!Array.isArray(parsed.hosts) || typeof parsed.writtenAt !== 'string') return undefined;
     if (now - Date.parse(parsed.writtenAt) > maxAgeMs) return undefined;
+    for (const host of parsed.hosts) if (hostCapabilitiesStale(host, now)) host.capabilitiesStale = true;
     return parsed;
   } catch {
     return undefined;

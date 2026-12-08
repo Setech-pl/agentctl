@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- SSHPROBE0299: SSH reachability uses a separate ping and confirms outages after two failed checks by default (`reachability_failures` per host). A working direct connection lets agentctl replace a stalled SSH socket without repeating writes. Capability samples are cached for 60 seconds and marked stale after a timeout or expiry. / Dostępność SSH sprawdza osobny ping, a domyślnie awarię potwierdzają dwie nieudane próby (`reachability_failures` dla hosta). Działające połączenie bezpośrednie pozwala wymienić zawieszone gniazdo SSH bez ponawiania zapisów. Próbki możliwości hosta są ważne przez 60 sekund, a po przekroczeniu limitu czasu lub wygaśnięciu mają oznaczenie `capabilities stale`.
+
 - TMUXSNAP0294: The tmux status bar reads task counts from the watch snapshot and shows `stale` when the snapshot is missing or more than two minutes old. / Pasek statusu tmux czyta liczniki zadań z migawki watch i pokazuje `stale`, gdy migawki brakuje lub ma ponad dwie minuty.
 
 - GITCACHE0294: Status batches local Git checks for open reports and reuses their results until the report changes. It skips Git checks for closed, cancelled, archived and already-pulled reports. / Status grupuje lokalne kontrole Git otwartych raportów i zachowuje wyniki do zmiany raportu. Pomija kontrole Git raportów zamkniętych, anulowanych, zarchiwizowanych i już pobranych zadań.

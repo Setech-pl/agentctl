@@ -5,7 +5,7 @@ import path from 'node:path';
 import { describe, it } from 'node:test';
 import { loadGlobalConfig } from '../src/core/config.ts';
 import { classifySshFailure, runOnHost, sshArgs, sshSocketPath } from '../src/core/host-ssh.ts';
-import { healthScript, hostsViewLines, parseHealthOutput, probeHost, probeHosts, renderHostsHealth } from '../src/core/host-health.ts';
+import { healthScript, hostsViewLines, parseHealthOutput, probeHost, probeHosts, probeLocalHost, renderHostsHealth } from '../src/core/host-health.ts';
 import { firstConnectCommand, readHostsCache, summarizeHosts, writeHostsCache } from '../src/core/hosts.ts';
 import type { HostConfig, HostHealth } from '../src/core/hosts.ts';
 import { newTasks } from '../src/core/new.ts';
@@ -125,6 +125,8 @@ describe('ssh transport', () => {
     assert.ok(args.includes('BatchMode=yes'));
     assert.ok(args.includes('StrictHostKeyChecking=yes'));
     assert.ok(args.includes('ConnectTimeout=8'));
+    assert.ok(args.includes('ServerAliveInterval=5'));
+    assert.ok(args.includes('ServerAliveCountMax=2'));
     assert.deepEqual(args.slice(0, 2), ['-p', '2222']);
     assert.equal(args[args.length - 2], 'krzet@192.168.2.64');
     assert.equal(args[args.length - 1], 'echo hi');
@@ -165,7 +167,7 @@ describe('ssh transport', () => {
 });
 
 describe('host health probe', () => {
-  it('collects and parses everything in one ssh call', async () => {
+  it('pings before collecting and parsing capabilities in a single ssh call', async () => {
     const { config, host } = hostConfig();
     const runner = new RecordingRunner({ respond: fakeSsh({ 'krzet@192.168.2.64': { stdout: HEALTHY } }) });
     const health = await probeHost(runner, 'gpu-pc', host, config);
@@ -175,8 +177,8 @@ describe('host health probe', () => {
     assert.deepEqual(health.tmux, { present: true, version: '3.4a' });
     assert.deepEqual(health.clis, [{ id: 'claude', command: 'claude', present: true, version: '1.0.55 (Claude Code)', loggedIn: 'in' }]);
     assert.deepEqual(health.repos, [{ name: 'app', path: '~/src/app', present: true, head: 'a1b2c3d4e5f6a7b8', remoteUrl: 'git@github.com:me/app.git' }]);
-    // Exactly one ssh invocation carried the whole probe.
-    assert.equal(runner.calls.filter((c) => c.line.startsWith('ssh ')).length, 1);
+    assert.equal(runner.queries.filter(line => line.startsWith('ssh ')).length, 2);
+    assert.match(runner.queries[0]!, / true$/);
   });
 
   it('absent GPU, missing CLI and logged-out are data, not errors', async () => {
@@ -225,6 +227,7 @@ unknown
     ];
     for (const [target, stderr, state] of cases) {
       const runner = new RecordingRunner({ respond: fakeSsh({ [target]: { code: 255, stderr } }) });
+      if (state === 'unreachable') assert.equal((await probeHost(runner, 'gpu-pc', host, config)).state, 'reachable');
       const health = await probeHost(runner, 'gpu-pc', host, config);
       assert.equal(health.state, state);
       assert.ok(health.detail?.includes(stderr.split('\n')[0]!.slice(0, 20)), `${state}: ${health.detail}`);
@@ -238,6 +241,8 @@ unknown
   b: {ssh: u@b, work_dir: /w, repos: {}, providers: [claude]}
 `);
     const runner = new RecordingRunner({ respond: fakeSsh({ 'u@a': { stdout: HEALTHY }, 'u@b': { code: 255, stderr: 'Connection refused' } }) });
+    const first = await probeHosts(runner, config.hosts, config);
+    assert.equal(first.find(h => h.name === 'b')?.state, 'reachable');
     const health = await probeHosts(runner, config.hosts, config);
     assert.deepEqual(health.map((h) => h.name).sort(), ['a', 'b']);
     assert.equal(health.find((h) => h.name === 'a')?.state, 'reachable');
@@ -273,6 +278,80 @@ unknown
     assert.ok(script.includes(`[ -f "$HOME/.claude/.credentials.json" ]`));
     assert.ok(script.includes(`[ -f "$HOME/.codex/auth.json" ]`));
   });
+});
+
+it('SSHPROBE0299: slow remote auth marks cached capabilities stale while the host stays reachable', async () => {
+  const { config, host } = hostConfig();
+  const env = { AGENTCTL_HOME: scratch.sub('slow-auth') };
+  let slow = false, capabilityCalls = 0, pingCalls = 0;
+  const runner = new DiskRunner({ respond: (cmd, args, opts) => {
+    assert.equal(cmd, 'ssh');
+    if (args.at(-1) === 'true') {
+      pingCalls++;
+      assert.notEqual(opts.timeoutMs, 5000);
+      return { code: 0 };
+    }
+    capabilityCalls++;
+    assert.equal(opts.timeoutMs, 5000);
+    assert.match(args.at(-1)!, /auth status/);
+    return slow ? { code: 1, stderr: 'ETIMEDOUT after 5000ms', stdout: '==cli== claude claude\n' } : { stdout: HEALTHY };
+  } });
+  const sample = () => probeHost(runner, 'gpu-pc', host, config, { env, timeoutMs: 5000 });
+  const first = await sample();
+  slow = true;
+  assert.equal((await sample()).capabilitiesAt, first.capabilitiesAt);
+  assert.equal(capabilityCalls, 1);
+  await runner.sleep(60_001);
+  const stale = await sample();
+  assert.equal(stale.state, 'reachable');
+  assert.equal(stale.capabilitiesStale, true);
+  assert.equal(stale.capabilitiesAt, first.capabilitiesAt);
+  assert.deepEqual(stale.clis, first.clis);
+  assert.match(hostsViewLines([stale], stale.probedAt).join('\n'), /capabilities stale/);
+  assert.equal(pingCalls, 3);
+  assert.equal(capabilityCalls, 2);
+});
+
+it('SSHPROBE0299: dead mux rotates once, outages take two pings and recovery takes one', async () => {
+  const { config, host } = hostConfig();
+  const env = { AGENTCTL_HOME: scratch.sub('mux-recovery') };
+  const old = sshSocketPath('gpu-pc', env);
+  let offline = false, direct = 0;
+  const runner = new DiskRunner({ dryRun: false, respond: (cmd, args) => {
+    assert.equal(cmd, 'ssh');
+    if (args.includes('ControlPath=none')) {
+      direct++;
+      assert.equal(args.at(-1), 'true');
+      assert.ok(args.includes('ControlMaster=no'));
+      assert.ok(!args.includes('-S'));
+    }
+    if (offline) return { code: 255, stderr: 'Connection refused' };
+    if (args[args.indexOf('-S') + 1] === old) return { code: 1, stderr: 'ETIMEDOUT after 9000ms' };
+    return { stdout: args.at(-1) === 'true' ? '' : HEALTHY };
+  } });
+  const sample = () => probeHost(runner, 'gpu-pc', host, config, { env });
+  assert.equal((await sample()).state, 'reachable');
+  const rotated = sshSocketPath('gpu-pc', env);
+  assert.notEqual(rotated, old);
+  assert.equal((await sample()).state, 'reachable');
+  assert.equal(direct, 1);
+  offline = true;
+  assert.equal((await sample()).state, 'reachable');
+  assert.equal((await sample()).state, 'unreachable');
+  assert.equal(sshSocketPath('gpu-pc', env), rotated);
+  offline = false;
+  assert.equal((await sample()).state, 'reachable');
+  assert.equal(sshSocketPath('gpu-pc', env), rotated);
+});
+
+it('SSHPROBE0299: local auth timeout leaves login unknown without a cached sample', async () => {
+  const config = makeConfig(scratch.sub('local-auth'), 'providers: [claude, codex]');
+  const runner = new DiskRunner({ respond: (_cmd, args) => args[0] === 'auth'
+    ? { code: 1, stderr: 'ETIMEDOUT after 3000ms' } : { stdout: 'fake-cli 1.0' } });
+  const health = await probeLocalHost(runner, config);
+  assert.equal(health.state, 'reachable');
+  assert.equal(health.capabilitiesStale, true);
+  assert.deepEqual(health.clis?.find(cli => cli.id === 'claude'), { id: 'claude', command: 'claude', present: true, loggedIn: 'unknown' });
 });
 
 describe('hosts health cache', () => {

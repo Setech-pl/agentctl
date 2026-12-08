@@ -22,7 +22,10 @@ import { listTaskRecords, readTaskRecord, setHeaderField, taskFile } from './tas
 import type { TaskRecord } from './taskstore.ts';
 import { Tmux } from './tmux.ts';
 import type { WindowInfo, Capture } from './tmux.ts';
-import { firstConnectCommand } from './hosts.ts';
+import { firstConnectCommand, reachabilityAfterPing } from './hosts.ts';
+import type { HostState } from './hosts.ts';
+import { pingHost } from './host-ssh.ts';
+import { commandStageRemaining } from './command-stage.ts';
 import { shellQuote } from './util.ts';
 
 const liveHostRequest = new AsyncLocalStorage<'preview' | 'confirm'>();
@@ -37,7 +40,7 @@ export function applyWithLiveHosts<T>(write: () => Promise<T>): Promise<T> {
   return liveHostRequest.run('confirm', write);
 }
 
-interface Connection { unreachable: boolean; failures: number; retryAt: number; detail: string; windows: WindowInfo[]; screens?: Record<string, Capture> }
+interface Connection { unreachable: boolean; failures: number; retryAt: number; detail: string; reachabilityState?: HostState; windows: WindowInfo[]; screens?: Record<string, Capture> }
 
 /** Per-context clients, with durable backoff so a watcher restart cannot flood an offline host. */
 export class HostRuntime {
@@ -53,6 +56,7 @@ export class HostRuntime {
     if (!c) {
       try { const text = fs.readFileSync(this.file(name), 'utf8'); c = JSON.parse(text); this.persisted.set(name, text); } catch { /* first sample */ }
       if (!c || !Array.isArray(c.windows) || !Number.isFinite(c.retryAt)) c = { unreachable: false, failures: 0, retryAt: 0, detail: '', windows: [] };
+      if (!c.reachabilityState) Object.assign(c, { unreachable: false, failures: 0, retryAt: 0, detail: '' });
       this.connections.set(name, c);
     }
     if (!this.config.hosts[name]) { c.unreachable = true; c.detail = 'host removed from config; restore its hosts: entry'; }
@@ -70,15 +74,30 @@ export class HostRuntime {
   forHost(name: string): HostRunner {
     const host = this.config.hosts[name];
     if (!host) throw new HostUnreachable(name, 'host removed from config; restore its hosts: entry');
-    return new HostRunner(this.runner, name, host, (up, detail) => {
-      const c = this.connection(name);
-      if (up) { c.unreachable = false; c.failures = 0; c.retryAt = 0; c.detail = ''; }
-      else {
-        c.unreachable = true; c.detail = detail; c.failures++;
-        c.retryAt = this.runner.now() + Math.min(300_000, 5_000 * 2 ** Math.min(c.failures - 1, 6));
-        return this.persist(name);
-      }
+    return new HostRunner(this.runner, name, host, async up => {
+      if (!up) await this.checkReachability(name);
     });
+  }
+  private readonly pings = new Map<string, Promise<void>>();
+  private async checkReachability(name: string): Promise<void> {
+    const host = this.config.hosts[name];
+    const c = this.connection(name);
+    if (!host || this.runner.now() < c.retryAt || commandStageRemaining() <= 0) return;
+    const pending = this.pings.get(name);
+    if (pending) return pending;
+    const check = (async () => {
+      const ping = await pingHost(this.runner, name, host);
+      if (ping.state !== 'reachable' && commandStageRemaining() <= 0) return;
+      const { state, failures } = reachabilityAfterPing(ping.state, c.failures, c.reachabilityState, host.reachabilityFailures);
+      c.reachabilityState = state;
+      c.unreachable = state !== 'reachable';
+      c.failures = failures;
+      c.detail = ping.state === 'reachable' ? '' : `${ping.state}: ${ping.stderr.trim()}`;
+      c.retryAt = ping.state === 'reachable' ? 0 : this.runner.now() + 5000;
+      await this.persist(name);
+    })();
+    this.pings.set(name, check);
+    try { await check; } finally { this.pings.delete(name); }
   }
   tmux(name: string): Tmux {
     return new Tmux(this.forHost(name), `agentctl-${name}`, { taskRoles: true, icons: knownIcons(this.config.watch.windowIcons), idFor: window => readTaskRecord(this.config, window)?.windowId });
@@ -101,7 +120,11 @@ export class HostRuntime {
     const names = [...new Set(records.map(r => r.host!))];
     return (await Promise.all(names.map(async name => {
       const c = this.connection(name);
-      if (cachedOnly || only === undefined && cachedRequest() && !liveHostRequest.getStore() || c.unreachable && this.runner.now() < c.retryAt) return c.windows;
+      if (cachedOnly || only === undefined && cachedRequest() && !liveHostRequest.getStore() || this.runner.now() < c.retryAt) return c.windows;
+      if (c.retryAt) {
+        await this.checkReachability(name);
+        if (c.retryAt) return c.windows;
+      }
       try {
         const discovered = await this.tmux(name).windows();
         c.windows = [];
@@ -117,8 +140,6 @@ export class HostRuntime {
       }
       catch (error) {
         if (!(error instanceof HostUnreachable)) throw error;
-        c.unreachable = true; c.detail = error.message;
-        if (!c.retryAt) c.retryAt = this.runner.now() + 5000;
       }
       await this.persist(name);
       return c.windows;
@@ -141,6 +162,8 @@ export function taskTmux(local: Tmux, hosts: HostRuntime, config: GlobalConfig):
           const window = String(args[0]);
           const host = readTaskRecord(config, window)?.host;
           if (host && key === 'capture' && cachedRequest() && !liveHostRequest.getStore()) return Promise.resolve(hosts.cachedCapture(host, window));
+          const listedCapture = host && key === 'capture' && Array.isArray(args[2]) && !args[4];
+          if (listedCapture && hosts.runner.now() < hosts.connection(host).retryAt) return Promise.resolve(hosts.cachedCapture(host, window));
           const client = host ? hosts.tmux(host) : target;
           // A caller may pass the aggregate listing; remote capture/lookup must see only this host's windows.
           if (host && key === 'capture' && Array.isArray(args[2])) args[2] = (args[2] as WindowInfo[]).filter(w => w.host === host);
@@ -152,6 +175,9 @@ export function taskTmux(local: Tmux, hosts: HostRuntime, config: GlobalConfig):
             // WATCHHOST0279: a capture never waits longer than its budget for the task's mirror (a hung host held every capture).
             if (record) await withinBudget(syncRemoteOnce({ runner: hosts.runner, config, hosts } as Context, record), CAPTURE_SYNC_BUDGET_MS);
             return screen;
+          }).catch(error => {
+            if (listedCapture && error instanceof HostUnreachable && !hosts.connection(host).unreachable) return hosts.cachedCapture(host, window);
+            throw error;
           });
           return result;
         };
@@ -229,7 +255,7 @@ async function withinBudget(work: Promise<unknown>, ms: number): Promise<void> {
 export async function syncRemoteFiles(ctx: Context, record: TaskRecord, closing = false): Promise<boolean> {
   if (!record.host || !record.remoteReport || !record.remoteDir || ctx.runner.dryRun || cachedRequest()) return false;
   const connection = ctx.hosts.connection(record.host);
-  if (connection.unreachable && ctx.runner.now() < connection.retryAt) return false;
+  if (ctx.runner.now() < connection.retryAt) return false;
   const remote = ctx.hosts.forHost(record.host);
   // Read one bounded JSON envelope; files use a rename on the host, so partial transfers cannot replace the mirror.
   const script = remoteMirrorScript(record);
