@@ -3183,6 +3183,16 @@
       "WRITEQ0298B-FIFO: prefix, cohort cancel and replacement reserve all affected task resources"
     ]
   },
+  "WRITEQ0298B-PULSE": {
+    "rev": "3111ae8",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WRITEQ0298: an accepted write applies and no heartbeat interval exceeds 2 s during a 30 s collection stall",
+      "WRITEQ0298: an accepted write applies and no heartbeat interval exceeds 2 s during a 30 s collection stall"
+    ]
+  },
   "WRITEQ0298B-REPLAY": {
     "rev": "3111ae8",
     "outcome": "FAILS",

@@ -38,21 +38,21 @@ export class WatchSteps {
     });
   }
 
-  flush(ctx: Context): void {
-    if (ctx.runner.dryRun || !this.last) return;
-    try {
-      fs.mkdirSync(ctx.config.stateDir, {recursive: true});
-      fs.writeFileSync(watchHeartbeatPath(ctx.config), this.heartbeat(ctx), {mode: 0o600});
-    } catch (error) { ctx.out(`watch heartbeat: ${errorMessage(error)}`); }
+  private writing?: Promise<void>;
+
+  async flush(ctx: Context): Promise<void> {
+    if (!this.last) return;
+    await this.writing;
+    await this.pulse(ctx);
   }
 
-  /** WRITEQ0298: the heartbeat between ticks (the write loop's poll), without blocking the event loop: a stalled stage stays in `running`. */
-  async pulse(ctx: Context): Promise<void> {
-    if (ctx.runner.dryRun) return;
-    try {
-      await fs.promises.mkdir(ctx.config.stateDir, {recursive: true});
-      await atomicWriteFileAsync(watchHeartbeatPath(ctx.config), this.heartbeat(ctx));
-    } catch (error) { ctx.out(`watch heartbeat: ${errorMessage(error)}`); }
+  /** The poll can publish independently of a stalled step. Serialize writes so heartbeat times cannot go backwards. */
+  pulse(ctx: Context): Promise<void> {
+    if (ctx.runner.dryRun) return Promise.resolve();
+    this.writing ??= atomicWriteFileAsync(watchHeartbeatPath(ctx.config), this.heartbeat(ctx))
+      .catch(error => ctx.out(`watch heartbeat: ${errorMessage(error)}`))
+      .finally(() => { delete this.writing; });
+    return this.writing;
   }
 
   /** When the step now running started; undefined when it is not running. */
@@ -124,7 +124,7 @@ export class WatchSteps {
       }
       if (state === 'done') { this.skipped.delete(name); this.finished.add(name); }
       this.last = {step: name, state, since, ...(reason ? {reason} : {})};
-      if (state === 'skipped' && reason) this.flush(ctx);
+      if (state === 'skipped' && reason) void this.flush(ctx);
       if (reason) {
         const line = `${new Date(ctx.runner.now()).toISOString()}  watch ${name}: ${reason}`;
         ctx.out(line);

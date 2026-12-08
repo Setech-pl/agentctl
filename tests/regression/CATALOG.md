@@ -13,6 +13,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 | WRITEQ0298B-FIFO | Deferred MCP writes could overtake earlier writes to the same task through a prefix, cohort or queue replacement. | `tests/writeq0298-fix.test.ts` (`^WRITEQ0298B-FIFO:`) | 0.27.11 | fails on 3111ae8 (1 failing of 1) |
 | WRITEQ0298B-AUDIT | Concurrent MCP writers could overwrite completed audit lines. | `tests/writeq0298-fix.test.ts` (`^WRITEQ0298B-AUDIT:`) | 0.27.11 | fails on 3111ae8 (1 failing of 1) |
 | WRITEQ0298B-REPLAY | A watcher crash between applying a write and publishing its final event could lose that event. | `tests/writeq0298-fix.test.ts` (`^WRITEQ0298B-REPLAY:`) | 0.27.11 | fails on 3111ae8 (1 failing of 1) |
+| WRITEQ0298B-PULSE | Synchronous snapshot I/O could stall the heartbeat during status collection. | `tests/writeq0298.test.ts` (`^WRITEQ0298:`) | 0.27.11 | fails on 3111ae8 (1 failing of 1) |
 | WRITEQ0298 | Accepted MCP writes (close, gc) waited for the watch tick, so a slow status collection held them for minutes and the heartbeat stopped. | `tests/writeq0298.test.ts` (`^WRITEQ0298:`) | 0.27.11 | fails on v0.27.10 (1 failing of 1) |
 | HOTSCAN0295 | Watch repeatedly captured idle report-ready panes and reparsed static files. | `tests/hotscan0295.test.ts` (`^HOTSCAN0295: settled panes`) | 0.27.11 | fails on v0.27.10 (1 failing of 1) |
 | TMUXSNAP0294 | The tmux status bar ran a full task sweep every ten seconds. | `tests/statusline.test.ts` (`^TMUXSNAP0294:`) | 0.27.11 | fails on v0.27.10 (2 failing of 2) |

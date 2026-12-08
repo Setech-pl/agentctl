@@ -11,7 +11,7 @@ import { chatOwner, effectiveChatCeilings, quotaWarnings } from './chat-quotas.t
 import { accountTasks, taskNames } from './task-accounting.ts';
 import { planRemoteGc } from './host-gc.ts';
 import { refreshDiskFreeSpace, taskDiskStartHold, worktreeCostEstimates } from './disk.ts';
-import { WATCH_SAFE_MODE_TEXT, watchSnapshotPath, watchSnapshotTime, watchSnapshotWarning, watchStepWarning } from './watch-snapshot.ts';
+import { WATCH_SAFE_MODE_TEXT, readWatchSnapshot, watchSnapshotPath, watchSnapshotTime, watchSnapshotWarning, watchStepWarning } from './watch-snapshot.ts';
 import { peakLines, peakHold } from './peak.ts';
 import { pulledOpen, pulledSummary, pulledCohortTasks, checkPulledClose } from './pulled.ts';
 import { holdUntil, readProviderHoldState, providerHoldText, providerHoldLines } from './provider-hold.ts';
@@ -33,7 +33,7 @@ import { dispatchTable } from './dispatch-table.ts';
 import type { AgentName } from './config.ts';
 import { provider, activeProviders, perProvider, PROVIDER_IDS } from './providers/registry.ts';
 import { checkReportPath, readReportText, reportPathWarnings } from './report-path.ts';
-import { appendRecord, appendRecordAsync, atomicWriteFile } from './atomic-file.ts';
+import { appendRecord, appendRecordAsync, atomicWriteFile, atomicWriteFileAsync } from './atomic-file.ts';
 import { missingLinkTargets, checkLinkTargets } from './links.ts';
 import { inspectReport } from './report-state.ts';
 import { findBlocked } from './depends.ts';
@@ -2754,7 +2754,7 @@ function durableStatus(ctx: Context, scopedChat?: string): string {
 export async function publishMcpSnapshot(ctx: Context, rows?: StatusRow[], at?: number, signal?: AbortSignal, disk?: DiskReport): Promise<void> {
   if (ctx.runner.dryRun) return;
   const snapshot = await buildMcpSnapshot(ctx, rows, at, disk);
-  if (!signal?.aborted) writeWatchSnapshot(ctx, snapshot);
+  if (!signal?.aborted) await writeWatchSnapshot(ctx, snapshot);
 }
 
 export async function buildMcpSnapshot(ctx: Context, rows?: StatusRow[], at?: number, disk?: DiskReport, safeMode?: boolean, statusStats?: StatusCollectStats): Promise<object> {
@@ -2790,18 +2790,14 @@ export async function buildMcpSnapshot(ctx: Context, rows?: StatusRow[], at?: nu
     config: JSON.parse(config.text), doctor };
 }
 
-export function writeWatchSnapshot(ctx: Context, snapshot: object): void {
-  fs.mkdirSync(ctx.config.stateDir, { recursive: true });
-  atomicWriteFile(watchSnapshotPath(ctx.config), JSON.stringify(snapshot));
+export function writeWatchSnapshot(ctx: Context, snapshot: object): Promise<void> {
+  return atomicWriteFileAsync(watchSnapshotPath(ctx.config), JSON.stringify(snapshot));
 }
 
-export function publishDegradedMcpSnapshot(ctx: Context, disk: DiskReport | undefined, step: string, heartbeat?: {rows?: StatusRow[] | undefined; safeMode?: boolean | undefined}): void {
-  let previous: Record<string, unknown> | undefined;
-  try {
-    previous = JSON.parse(fs.readFileSync(watchSnapshotPath(ctx.config), 'utf8'));
-  } catch { /* no previous snapshot */ }
+export async function publishDegradedMcpSnapshot(ctx: Context, disk: DiskReport | undefined, step: string, heartbeat?: {rows?: StatusRow[] | undefined; safeMode?: boolean | undefined}): Promise<void> {
+  const previous = await readWatchSnapshot(ctx.config);
   const degraded = degradedMcpSnapshot(previous, ctx.runner.now(), step, disk, heartbeat);
-  if (degraded) writeWatchSnapshot(ctx, degraded);
+  if (degraded) await writeWatchSnapshot(ctx, degraded);
 }
 
 export function degradedMcpSnapshot(previous: Record<string, unknown> | undefined, now: number, step: string, disk: DiskReport | undefined,

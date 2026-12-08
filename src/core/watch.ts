@@ -31,7 +31,7 @@ import { WATCH_STEP_TIMEOUT_MS, WatchStalled, WatchSteps, type WatchStepObserver
 import { RealRunner } from './runner.ts';
 import { WATCH_SIZE_TIMEOUT_S, watchMaintenance } from './watch-maintenance.ts';
 import { withCommandStage } from './command-stage.ts';
-import { watchPublicationTime, watchSnapshotPath, watchProgressPath, watchStallIncidentPath } from './watch-snapshot.ts';
+import { readWatchSnapshot, watchSnapshotPath, watchProgressPath, watchStallIncidentPath } from './watch-snapshot.ts';
 import { atomicWriteFile, readStateWriteFailure, stateWriteFailure } from './atomic-file.ts';
 import { taskLock, withFileLock } from './file-lock.ts';
 import { fenceLegacyLimits } from './config-compat.ts';
@@ -108,6 +108,7 @@ export class WatchMemory {
   diskSample?: Promise<DiskReport> | undefined;
   diskReading?: {config: GlobalConfig; report: DiskReport};
   snapshot?: Record<string, unknown>;
+  snapshotHeartbeatWrite?: Promise<void>;
   sizeSample?: Promise<void> | undefined;
   integrationAt = -Infinity;
   /** RETAIN0291: last automatic archive of old closed tasks. */
@@ -643,7 +644,8 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
     let prepared: Record<string, unknown> | undefined;
     publishSnapshot = async () => {
       if (options.signal?.aborted) return;
-      const previous = memory.snapshot ?? await fs.promises.readFile(snapshot, 'utf8').then(JSON.parse).catch(() => undefined);
+      await memory.snapshotHeartbeatWrite;
+      const previous = memory.snapshot ?? await readWatchSnapshot(ctx.config);
       const next = prepared ?? degradedMcpSnapshot(previous, ctx.runner.now(), allRows() ? 'snapshot preparation' : 'status collection',
         memory.diskReading?.report, {rows: allRows(), safeMode: options.safeMode});
       if (!next) return;
@@ -667,7 +669,7 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
           : await buildMcpSnapshot(ctx, rows, undefined, sample, options.safeMode);
         if (!snapshot || ctx.config !== config || publishSignal.aborted) return;
         if (options.backgroundStarts) prepared = snapshot as Record<string, unknown>;
-        else writeWatchSnapshot(ctx, snapshot);
+        else await writeWatchSnapshot(ctx, snapshot);
       } else if (options.backgroundStarts) {
         const snapshot = await buildMcpSnapshot(ctx, rows, undefined, await disk());
         if (!publishSignal.aborted) prepared = snapshot as Record<string, unknown>;
@@ -677,7 +679,7 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
     stage('degraded snapshot', async signal => {
       if (published || stateWriteFailure(snapshot)) return;
       // Recovery can publish without redoing a slow disk inventory. A prior complete snapshot retains its age and rows.
-      if (!signal.aborted) publishDegradedMcpSnapshot(ctx, undefined, allRows() ? 'snapshot preparation' : 'status collection');
+      if (!signal.aborted) await publishDegradedMcpSnapshot(ctx, undefined, allRows() ? 'snapshot preparation' : 'status collection');
     }, 'snapshot preparation');
     stage('state write recovery event', async () => {
       if (published && snapshotFailed) memory.recoveredWrites.add('snapshot watch');
@@ -740,7 +742,7 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
     if (priority) await execute(priority);
     for (const name of stages.keys()) await execute(name);
   }
-  memory.steps.flush(ctx);
+  await memory.steps.flush(ctx);
   return events;
 }
 
@@ -825,23 +827,25 @@ export async function runWatch(ctx: Context, notifier: Notifier, opts: WatchOpti
 /**
  * WRITEQ0298: while status collection runs past the publication interval, the snapshot is published again as degraded ("status
  * collection", its data age kept in `at`) from the write loop's poll, so readers never see a silent watch because a sweep is slow.
- * Read and write are synchronous in one turn, so a complete snapshot written in the meantime is kept, never overwritten by an older one.
+ * Recheck the collection after the read. A complete publication waits for a degraded write already in progress.
  */
 export async function collectionHeartbeat(ctx: Context, memory: WatchMemory, safeMode: boolean): Promise<void> {
-  if (memory.steps.runningSince('status collection') === undefined || memory.steps.runningSince('snapshot write') !== undefined) return;
+  const collecting = () => memory.steps.runningSince('status collection') !== undefined &&
+    memory.steps.runningSince('snapshot write') === undefined;
+  if (!collecting()) return;
   const every = Math.max(3 * ctx.config.watch.interval * 1000, 10_000);
-  // The cached publication time (one stat) gates the read of the snapshot itself.
-  if (ctx.runner.now() - (watchPublicationTime(ctx.config) ?? 0) < every) return;
-  const {degradedMcpSnapshot, writeWatchSnapshot} = await import('./mcp-tools.ts');
-  let previous: Record<string, unknown> | undefined;
-  try { previous = JSON.parse(fs.readFileSync(watchSnapshotPath(ctx.config), 'utf8')); } catch { /* none yet */ }
+  const known = memory.snapshot;
+  const previous = known ?? await readWatchSnapshot(ctx.config);
   const now = ctx.runner.now();
   const published = Math.max(Number(previous?.at) || 0, Number(previous?.degraded_at) || 0);
-  if (now - published < every) return;
+  if (now - published < every || !collecting() || memory.snapshot !== known) return;
+  const {degradedMcpSnapshot, writeWatchSnapshot} = await import('./mcp-tools.ts');
+  if (!collecting() || memory.snapshot !== known) return;
   const next = degradedMcpSnapshot(previous, now, 'status collection', memory.diskReading?.report, {rows: memory.rows, safeMode});
   if (!next) return;
-  writeWatchSnapshot(ctx, next);
-  memory.snapshot = next;
+  const write = writeWatchSnapshot(ctx, next).then(() => { memory.snapshot = next; });
+  memory.snapshotHeartbeatWrite = write.catch(() => undefined);
+  try { await write; } finally { delete memory.snapshotHeartbeatWrite; }
 }
 
 async function watchLoop(ctx: Context, notifier: Notifier, opts: WatchOptions): Promise<void> {
@@ -879,12 +883,18 @@ async function watchLoop(ctx: Context, notifier: Notifier, opts: WatchOptions): 
     try { atomicWriteFile(watchStallIncidentPath(ctx.config), JSON.stringify({version: 1, stages, at: ctx.runner.now()})); }
     catch (error) { ctx.out(`watch stall incident: ${errorMessage(error)}`); }
   };
+  let snapshotHeartbeat: Promise<void> | undefined;
   // WRITEQ0298: accepted MCP writes and the heartbeat run on their own loop, never behind the tick, status collection or maintenance.
   const writes = !ctx.runner.dryRun && (opts.backgroundStarts ?? (opts.maxTicks === undefined && !opts.onTick)) ? new McpWriteLoop(ctx,
     {get clickable() { return current.clickable; }, notify: (title, message, click) => current.notify(title, message, click)},
     acceptedWriteApplier(ctx, {notify: (title, message, click) => current.notify(title, message, click)}, opts.self), {
       log: line => ctx.runner.appendFile(watchLogPath(ctx), `${new Date(ctx.runner.now()).toISOString()}  ${line}\n`).then(() => ctx.out(line)),
-      pulse: async () => { await memory.steps.pulse(ctx); await collectionHeartbeat(ctx, memory, opts.safeMode === true); },
+      pulse: () => {
+        snapshotHeartbeat ??= collectionHeartbeat(ctx, memory, opts.safeMode === true)
+          .catch(error => ctx.out(`watch snapshot heartbeat: ${errorMessage(error)}`))
+          .finally(() => { snapshotHeartbeat = undefined; });
+        return memory.steps.pulse(ctx);
+      },
     }) : undefined;
   writes?.start();
   const unhost = hostAutoGc({ inventory: () => memory.inventory(ctx), disabled: opts.safeMode === true, ...(opts.signal ? { signal: opts.signal } : {}), log: line => ctx.runner.appendFile(watchLogPath(ctx), `${new Date(ctx.runner.now()).toISOString()}  ${line}\n`) });
@@ -954,6 +964,7 @@ async function watchLoop(ctx: Context, notifier: Notifier, opts: WatchOptions): 
     unhost();
     // A request already running finishes; the pending ones stay for the next watcher.
     await writes?.stop();
+    await snapshotHeartbeat;
     // A stopped watcher lets an automatic GC run finish the item it is deleting; the run itself stops at the next item.
     await autoGcIdle();
     memory.launchHealth.close();

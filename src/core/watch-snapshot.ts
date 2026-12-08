@@ -5,6 +5,11 @@ import { fileVersion } from './file-version.ts';
 
 export const WATCH_STALE_MS = 120_000;
 export const watchSnapshotPath = (config: GlobalConfig): string => path.join(config.stateDir, 'mcp-state-snapshot.json');
+/** Watch callers read snapshots without blocking the heartbeat timer. */
+export async function readWatchSnapshot(config: GlobalConfig): Promise<Record<string, unknown> | undefined> {
+  try { return JSON.parse(await fs.promises.readFile(watchSnapshotPath(config), 'utf8')); }
+  catch { return undefined; }
+}
 export const watchHeartbeatPath = (config: GlobalConfig): string => path.join(config.stateDir, 'watch-heartbeat.json');
 export const WATCH_SAFE_MODE_TEXT = 'Watch działa w trybie awaryjnym po dwóch restartach w ciągu 30 min: status, kolejka i dostarczanie. Automatyczne GC i propozycje GC po integracji są wstrzymane do restartu watch.';
 
