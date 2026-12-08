@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- GATEFIX0296C-P19: P19 setup holds both repository steps open until the MCP reads reply. / P19 wstrzymuje konfigurację obu repozytoriów do czasu odpowiedzi MCP.
+
 - GATEFIX0296C-MCP: FIELD0253-BG and P83 hold their MCP budget clock through preview and confirm. / FIELD0253-BG i P83 wstrzymują zegar budżetu MCP podczas podglądu i potwierdzania.
 
 - GATEFIX0296-P19: The p19-stdio test checks the final status on the first snapshot from a complete status collection; a watch cycle that skipped the collection under load no longer fails it. / Test p19-stdio sprawdza końcowy status na pierwszym snapshocie z pełnego zbierania statusu; cykl watch, który pod obciążeniem pominął ten etap, już go nie wywraca.

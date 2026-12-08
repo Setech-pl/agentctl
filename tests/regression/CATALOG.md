@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| GATEFIX0296C-P19 | P19 setup holds both repository steps open until the MCP reads reply. | `tests/p19-setup.test.ts` (`the watcher runs the checkout`) | 0.27.11 | not proven: Baseline runs reuse the current setup fixture, including its explicit handoff. |
 | GATEFIX0296C-MCP | FIELD0253-BG and P83 hold their MCP budget clock through preview and confirm. | `tests/field0253-codex-background.test.ts` (`^FIELD0253-BACKGROUND:`)<br>`tests/write-contracts.test.ts` | 0.27.11 | not proven: Baseline runs reuse the current test fixtures and cannot reproduce the old wall-clock budget race. |
 | TMUXSNAP0294 | The tmux status bar ran a full task sweep every ten seconds. | `tests/statusline.test.ts` (`^TMUXSNAP0294:`) | 0.27.11 | fails on v0.27.10 (2 failing of 2) |
 | GITCACHE0294 | Every status sweep spawned separate Git processes for report refs, even for final tasks. | `tests/report-ref-cache.test.ts` (`^GITCACHE0294:`) | 0.27.11 | fails on v0.27.10 (1 failing of 1) |
