@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- GATEFIX0296C-PHONE: Live phone waits for mock ntfy readiness, watcher observations and retry delivery. / Test telefonu czeka na gotowość atrapy ntfy, obserwację watch i ponowne dostarczenie.
+
 - GATEFIX0296C-PRODSHAPE: Prodshape aligns the publication cycle budget with its existing 15 s tick SLA. / Prodshape dopasowuje budżet publikacji do dotychczasowego limitu 15 s na cykl.
 
 - GATEFIX0296C-SOAK: Board soak sends each watch burst and waits for each help frame on virtual time. / Test tablicy dostarcza serie zdarzeń i czeka na klatki pomocy w czasie wirtualnym.

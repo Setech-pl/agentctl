@@ -49,6 +49,7 @@ export const QUARANTINE: QuarantineEntry[] = [];
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'GATEFIX0296C-PHONE', fixedIn: '0.27.11', noProof: 'Baseline runs reuse the deterministic phone contract tests. Mock service readiness is verified by the release live check.', symptom: 'Live phone waits for mock ntfy readiness, watcher observations and retry delivery.', scenarios: [s('phone-send.test.ts', 'retries after the backoff|watchTick prints the warning')] },
   { id: 'GATEFIX0296C-PRODSHAPE', fixedIn: '0.27.11', proofAgainst: '7b2ba6e7ba8e9f0ee5459cff7bb651999e3e9f79', symptom: 'Prodshape aligns the publication cycle budget with its existing 15 s tick SLA.', scenarios: [s('gate.test.ts', '^GATEFIX0296C-PRODSHAPE:')] },
   { id: 'GATEFIX0296C-SOAK', fixedIn: '0.27.11', noProof: 'Baseline runs reuse the current clock and event delivery fixture.', symptom: 'Board soak sends each watch burst and waits for each help frame on virtual time.', scenarios: [s('board-soak.test.ts', '^eight-hour Ink soak')] },
   { id: 'GATEFIX0296C-P19', fixedIn: '0.27.11', noProof: 'Baseline runs reuse the current setup fixture, including its explicit handoff.', symptom: 'P19 setup holds both repository steps open until the MCP reads reply.', scenarios: [s('p19-setup.test.ts', 'the watcher runs the checkout')] },

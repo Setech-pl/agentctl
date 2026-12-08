@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| GATEFIX0296C-PHONE | Live phone waits for mock ntfy readiness, watcher observations and retry delivery. | `tests/phone-send.test.ts` (`retries after the backoff\|watchTick prints the warning`) | 0.27.11 | not proven: Baseline runs reuse the deterministic phone contract tests. Mock service readiness is verified by the release live check. |
 | GATEFIX0296C-PRODSHAPE | Prodshape aligns the publication cycle budget with its existing 15 s tick SLA. | `tests/gate.test.ts` (`^GATEFIX0296C-PRODSHAPE:`) | 0.27.11 | fails on 7b2ba6e7ba8e9f0ee5459cff7bb651999e3e9f79 (1 failing of 1) |
 | GATEFIX0296C-SOAK | Board soak sends each watch burst and waits for each help frame on virtual time. | `tests/board-soak.test.ts` (`^eight-hour Ink soak`) | 0.27.11 | not proven: Baseline runs reuse the current clock and event delivery fixture. |
 | GATEFIX0296C-P19 | P19 setup holds both repository steps open until the MCP reads reply. | `tests/p19-setup.test.ts` (`the watcher runs the checkout`) | 0.27.11 | not proven: Baseline runs reuse the current setup fixture, including its explicit handoff. |

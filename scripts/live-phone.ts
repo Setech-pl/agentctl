@@ -1,8 +1,8 @@
 import { spawn, spawnSync } from 'node:child_process';
 import type { ChildProcess } from 'node:child_process';
 import { randomBytes } from 'node:crypto';
+import { once } from 'node:events';
 import fs from 'node:fs';
-import net from 'node:net';
 import path from 'node:path';
 import { withHarness, defaultCacheRoot } from './live-harness.ts';
 import type { Harness } from './live-harness.ts';
@@ -44,11 +44,15 @@ async function until(fn: () => boolean, timeoutMs = 40_000): Promise<boolean> {
 
 const SERVER = `
 const http = require('node:http'); const fs = require('node:fs');
-const [port, log] = process.argv.slice(1);
-http.createServer((req, res) => {
+const [log] = process.argv.slice(1);
+let online = true;
+process.on('message', value => { online = value; process.send(value); });
+const server = http.createServer((req, res) => {
+  if (!online) { req.socket.destroy(); return; }
   let body = ''; req.on('data', (c) => (body += c));
   req.on('end', () => { fs.appendFileSync(log, JSON.stringify({ method: req.method, url: req.url, headers: req.headers, body }) + '\\n'); res.writeHead(200, { 'content-type': 'application/json' }); res.end('{}'); });
-}).listen(Number(port), '127.0.0.1');
+});
+server.listen(0, '127.0.0.1', () => process.send(server.address().port));
 `;
 
 interface Seen {
@@ -59,19 +63,39 @@ interface Seen {
 }
 
 class MockNtfy {
-  private child: ChildProcess | undefined;
-  readonly port: number;
+  private readonly child: ChildProcess;
+  private readonly closed: Promise<unknown>;
+  private readonly ready: Promise<number>;
   readonly log: string;
-  constructor(port: number, log: string) {
-    this.port = port;
+  constructor(log: string) {
     this.log = log;
+    this.child = spawn(process.execPath, ['-e', SERVER, log], { stdio: ['ignore', 'ignore', 'inherit', 'ipc'] });
+    this.closed = new Promise(resolve => this.child.once('close', resolve));
+    this.ready = this.reply().then(port => {
+      if (typeof port !== 'number') throw new Error('mock ntfy did not report its listening port');
+      return port;
+    });
   }
-  start(): void {
-    this.child = spawn(process.execPath, ['-e', SERVER, String(this.port), this.log], { stdio: 'ignore' });
+  private async reply(): Promise<unknown> {
+    const lifetime = new AbortController();
+    try {
+      return await Promise.race([
+        once(this.child, 'message', { signal: lifetime.signal }).then(([message]) => message),
+        this.closed.then(() => { throw new Error('mock ntfy exited before replying'); }),
+      ]);
+    } finally { lifetime.abort(); }
   }
-  stop(): void {
-    this.child?.kill('SIGKILL');
-    this.child = undefined;
+  async url(): Promise<string> {
+    return `http://127.0.0.1:${await this.ready}`;
+  }
+  async setOnline(online: boolean): Promise<void> {
+    const reply = this.reply();
+    this.child.send(online);
+    if (await reply !== online) throw new Error('mock ntfy did not acknowledge the state change');
+  }
+  async stop(): Promise<void> {
+    this.child.kill('SIGTERM');
+    await this.closed;
   }
   seen(): Seen[] {
     try {
@@ -80,17 +104,6 @@ class MockNtfy {
       return [];
     }
   }
-}
-
-function freePort(): Promise<number> {
-  return new Promise((resolve, reject) => {
-    const s = net.createServer();
-    s.listen(0, '127.0.0.1', () => {
-      const port = (s.address() as net.AddressInfo).port;
-      s.close(() => resolve(port));
-    });
-    s.on('error', reject);
-  });
 }
 
 function spec(h: Harness, repo: string, task: string): string {
@@ -117,19 +130,15 @@ const REPORT = '# Raport LP-1\n\nWerdykt: PASS – 12 testów\n\nZmieniłem /Use
 
 async function mockServer(): Promise<void> {
   current = 'mock ntfy';
-  const port = await freePort();
   const topic = `agentctl-${randomBytes(12).toString('hex')}`;
   await withHarness(
-    { name: 'phone', cacheRoot: CACHE, config: `watch:\n  interval: 2\nnotify:\n  ntfy:\n    server: http://127.0.0.1:${port}\n    topic: ${topic}\n    token: tk_live\n    click_url: https://chat.example.com/\n` },
+    { name: 'phone', cacheRoot: CACHE, config: 'watch: {interval: 2}\nreport: {settle_s: 0}\ncapacity: {snapshot: false, codex_refresh: false}\n' },
     async (h) => {
-      const mock = new MockNtfy(port, path.join(h.root, 'ntfy-requests.jsonl'));
-      mock.start();
+      const mock = new MockNtfy(path.join(h.root, 'ntfy-requests.jsonl'));
       try {
-        await sleep(800);
+        fs.appendFileSync(path.join(h.agentctlHome, 'config.yaml'), `notify:\n  ntfy:\n    server: ${await mock.url()}\n    topic: ${topic}\n    token: tk_live\n    click_url: https://chat.example.com/\n`);
         const repo = makeRepo(h);
         check('LP-1 starts on the fake claude', h.agentctl(['new', spec(h, repo, 'LP-1'), '-y']).code === 0);
-        const watch = h.spawnAgentctl(['watch'], path.join(h.root, 'watch.out'));
-        await sleep(3500);
 
         const off = h.agentctl(['away', 'status']);
         check('away starts off and the phone is quiet', /away: off/.test(off.stdout) && /quiet while you are here/.test(off.stdout), off.stdout);
@@ -145,11 +154,19 @@ async function mockServer(): Promise<void> {
         fs.writeFileSync(path.join(h.root, 'cache', 'lp-2', 'LP-2.md'), REPORT.replace(/LP-1/g, 'LP-2'));
         const ev = h.agentctl(['event', '--task', 'LP-2', '--agent', 'claude', '--kind', 'stop'], { input: STOP });
         check('report-ready of the fake agent with away on: exit 0', ev.code === 0, ev.stderr);
-        const got = await until(() => mock.seen().length >= 1, 10_000);
-        check('exactly one request reached the mock ntfy server', got && mock.seen().length === 1, JSON.stringify(mock.seen()));
-        await sleep(7000); // the watcher also sees LP-2 report-ready: a duplicate of the event, so still one request
+        check('exactly one request reached the mock ntfy server', mock.seen().length === 1, JSON.stringify(mock.seen()));
+        // Start watch after the hook delivered, so observing the report exercises deduplication.
+        const watchLog = path.join(h.root, 'watch.out');
+        const watch = h.spawnAgentctl(['watch'], watchLog);
+        const sawReport = (task: string) => until(() => {
+          try {
+            const snap = JSON.parse(fs.readFileSync(path.join(h.root, 'state', 'mcp-state-snapshot.json'), 'utf8'));
+            return !snap.degraded && snap.rows.some((row: { task: string; state: string }) => row.task === task && row.state === 'report-ready');
+          } catch { return false; }
+        });
+        const sawSecond = await sawReport('LP-2');
         const requests = mock.seen();
-        check('the watcher\'s own look at the same report added no second request', requests.length === 1, `${requests.length} requests`);
+        check('the watcher\'s own look at the same report added no second request', sawSecond && requests.length === 1, `${requests.length} requests`);
         const r = requests[0];
         check('POST /<topic>', r?.method === 'POST' && r.url === `/${topic}`, `${r?.method} ${r?.url}`);
         check('Bearer token, Priority, Tags and Click headers', r?.headers.authorization === 'Bearer tk_live' && r.headers.priority === 'default' && r.headers.tags === 'white_check_mark' && r.headers.click === 'https://chat.example.com/', JSON.stringify(r?.headers));
@@ -167,11 +184,10 @@ async function mockServer(): Promise<void> {
         check('LP-3 starts', h.agentctl(['new', spec(h, repo, 'LP-3'), '-y']).code === 0);
         fs.writeFileSync(path.join(h.root, 'cache', 'lp-3', 'LP-3.md'), 'Werdykt: PASS\n<!-- agentctl:report-end -->');
         h.agentctl(['event', '--task', 'LP-3', '--agent', 'claude', '--kind', 'stop'], { input: STOP });
-        await sleep(1500);
-        check('away off: the third report did not go to the phone', mock.seen().length === 1);
+        check('away off: the third report did not go to the phone', await sawReport('LP-3') && mock.seen().length === 1);
 
         // the server goes down: the request is queued; it comes back after the first pause (30 s) through the watcher
-        mock.stop();
+        await mock.setOnline(false);
         check('away on again', h.agentctl(['away', 'on']).code === 0);
         check('LP-4 starts', h.agentctl(['new', spec(h, repo, 'LP-4'), '-y']).code === 0);
         fs.mkdirSync(path.join(h.root, 'cache', 'lp-4'), { recursive: true });
@@ -186,14 +202,14 @@ async function mockServer(): Promise<void> {
         }, 5000);
         check('the request is queued and phone.log has the reason', queued && /first try failed, queued/.test(fs.readFileSync(path.join(h.agentctlHome, 'phone.log'), 'utf8')));
         check('the watcher survived the dead server', watch.exitCode === null);
-        mock.start();
+        await mock.setOnline(true);
         const retried = await until(() => mock.seen().length === 2, 60_000);
         check('after the first pause the watcher delivered the queued request (same text)', retried && mock.seen()[1]?.body === 'LP-4: raport gotowy – Werdykt: FAIL', JSON.stringify(mock.seen()[1]));
         check('phone.log says it was sent after 2 tries', await until(() => /sent after 2 tries/.test(fs.readFileSync(path.join(h.agentctlHome, 'phone.log'), 'utf8')), 5000));
-        const warned = /did not take the notification/.test(fs.readFileSync(path.join(h.root, 'watch.out'), 'utf8'));
-        check('the watcher warned once about the unreachable server', warned);
+        const warnings = fs.readFileSync(watchLog, 'utf8').match(/did not take the notification/g);
+        check('the watcher warned once about the unreachable server', warnings?.length === 1);
       } finally {
-        mock.stop();
+        await mock.stop();
       }
     },
   );
@@ -206,16 +222,13 @@ async function phoneTest(): Promise<void> {
     const configFile = path.join(h.agentctlHome, 'config.yaml');
     const setup = h.agentctl(['doctor']);
     check('doctor sees the phone: public server, long topic, no warning', /phone\s+ntfy\.sh|✓ phone/.test(setup.stdout) && !/! phone/.test(setup.stdout), setup.stdout.split('\n').filter((l) => /phone/.test(l)).join('\n'));
-    const port = await freePort();
-    const mock = new MockNtfy(port, path.join(h.root, 'ntfy-test-requests.jsonl'));
-    mock.start();
+    const mock = new MockNtfy(path.join(h.root, 'ntfy-test-requests.jsonl'));
     try {
-      await sleep(500);
-      fs.appendFileSync(configFile, `    server: http://127.0.0.1:${port}\n`);
+      fs.appendFileSync(configFile, `    server: ${await mock.url()}\n`);
       const r = h.agentctl(['notify-test', '--phone'], { timeoutMs: 30_000 });
       check('ONE request to mock ntfy: HTTP 200', r.code === 0 && /Phone: {2}ntfy {2}ok {2}HTTP 200/.test(r.stdout) && mock.seen().length === 1, r.stdout + r.stderr);
       check('the output does not print the whole topic', !r.stdout.includes(topic));
-    } finally { mock.stop(); }
+    } finally { await mock.stop(); }
     // remove the temporary topic from the test config
     fs.writeFileSync(configFile, fs.readFileSync(configFile, 'utf8').replace(/notify:\n[\s\S]*$/, ''));
     check('the temporary topic is removed from the test config', !fs.readFileSync(configFile, 'utf8').includes(topic));
