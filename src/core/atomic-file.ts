@@ -129,6 +129,26 @@ export async function atomicAppendFileAsync(file: string, content: string): Prom
   await atomicWriteFileAsync(file, old + content);
 }
 
+/** One append syscall per complete record, shared by synchronous and asynchronous writers. */
+const appendFlags = fs.constants.O_APPEND | fs.constants.O_CREAT | fs.constants.O_NOFOLLOW | fs.constants.O_WRONLY;
+export function appendRecord(file: string, record: string): void {
+  const data = Buffer.from(record);
+  const fd = fs.openSync(file, appendFlags, 0o600);
+  try {
+    if (fs.writeSync(fd, data) !== data.length) throw new Error(`Incomplete append to ${file}`);
+    fs.fsyncSync(fd);
+  } finally { fs.closeSync(fd); }
+}
+
+export async function appendRecordAsync(file: string, record: string): Promise<void> {
+  const data = Buffer.from(record);
+  const handle = await fs.promises.open(file, appendFlags, 0o600);
+  try {
+    if ((await handle.write(data)).bytesWritten !== data.length) throw new Error(`Incomplete append to ${file}`);
+    await handle.sync();
+  } finally { await handle.close(); }
+}
+
 /** For the append-only JSONL journal, with its writer lock held. Existing complete lines survive a failed append. */
 export async function appendJournalFile(file: string, content: string): Promise<void> {
   const {O_APPEND, O_CREAT, O_NOFOLLOW, O_RDWR} = fs.constants;

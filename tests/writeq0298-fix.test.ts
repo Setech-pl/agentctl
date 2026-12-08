@@ -4,7 +4,7 @@ import path from 'node:path';
 import { it } from 'node:test';
 import { Context } from '../src/core/context.ts';
 import { mcpRequestResources, readMcpRequests } from '../src/core/mcp-requests.ts';
-import { MCP_TOOLS, type McpDeps } from '../src/core/mcp-tools.ts';
+import { applyMcpRequest, auditPath, MCP_TOOLS, type McpDeps } from '../src/core/mcp-tools.ts';
 import { saveEntry } from '../src/core/queue.ts';
 import { DiskRunner, FakeTmux, makeConfig, seedTask, specText, useScratch } from './helpers.ts';
 
@@ -44,4 +44,28 @@ it('WRITEQ0298B-FIFO: prefix, cohort cancel and replacement reserve all affected
     const resources = mcpRequestResources(request!);
     for (const id of expected) assert.ok(resources.includes(`task:${id}`), JSON.stringify(resources));
   }
+});
+
+it('WRITEQ0298B-AUDIT: sync confirms and at least twenty concurrent applying writers retain every audit line', async t => {
+  const {config, call, deps} = fixture('audit');
+  const file = auditPath(config);
+  const rename = fs.promises.rename;
+  let injected = false;
+  t.mock.method(fs.promises, 'rename', async (from: string, to: string) => {
+    if (to === file && !injected) {
+      injected = true;
+      await call('cancel', {task: 'SYNC', confirm: true});
+    }
+    return rename(from, to);
+  });
+  const denied = (i: number) => applyMcpRequest(deps, {
+    id: 'test', seq: i, tool: 'queue_rm', args: {task: `AUDIT-${i}`}, key: '', label: '', scope: null,
+    requestedAt: new Date().toISOString(), status: 'applying',
+  }).catch(() => undefined);
+  const applying = Array.from({length: 24}, (_, i) => denied(i));
+  if (!injected) await call('cancel', {task: 'SYNC', confirm: true});
+  await Promise.all(applying);
+  const entries = fs.readFileSync(file, 'utf8').trimEnd().split('\n').map(line => JSON.parse(line));
+  assert.equal(entries.filter(e => e.tool === 'cancel').length, injected ? 2 : 1);
+  for (let i = 0; i < 24; i++) assert.equal(entries.filter(e => e.task === `AUDIT-${i}`).length, 2);
 });

@@ -33,7 +33,7 @@ import { dispatchTable } from './dispatch-table.ts';
 import type { AgentName } from './config.ts';
 import { provider, activeProviders, perProvider, PROVIDER_IDS } from './providers/registry.ts';
 import { checkReportPath, readReportText, reportPathWarnings } from './report-path.ts';
-import { atomicAppendFile, atomicAppendFileAsync, atomicWriteFile } from './atomic-file.ts';
+import { appendRecord, appendRecordAsync, atomicWriteFile } from './atomic-file.ts';
 import { missingLinkTargets, checkLinkTargets } from './links.ts';
 import { inspectReport } from './report-state.ts';
 import { findBlocked } from './depends.ts';
@@ -1041,26 +1041,20 @@ function audit(ctx: Context, entry: AuditEntry): void {
   try {
     const file = auditPath(ctx.config);
     fs.mkdirSync(path.dirname(file), { recursive: true });
-    atomicAppendFile(file, `${line}\n`);
+    appendRecord(file, `${line}\n`);
   } catch (e) {
     throw new AgentctlError(`cannot write the audit log ${auditPath(ctx.config)}: ${errorMessage(e)}`, 'Nothing was done: writes by the chat are only allowed while they can be recorded.');
   }
 }
 
-let auditWrites: Promise<void> = Promise.resolve();
-/**
- * WRITEQ0298: the watch applying a request writes the same audit line off the event loop (the append rewrites the log with fsync), one at
- * a time in its process, so its write loop and heartbeat keep running. The confirm in the MCP server keeps the synchronous append.
- */
+/** Watch appends the same JSON record without blocking the heartbeat during fsync. */
 async function auditApplying(ctx: Context, entry: AuditEntry): Promise<void> {
   const line = JSON.stringify({ at: new Date(ctx.runner.now()).toISOString(), ...entry });
   const file = auditPath(ctx.config);
-  const write = auditWrites.then(async () => {
+  try {
     await fs.promises.mkdir(path.dirname(file), { recursive: true });
-    await atomicAppendFileAsync(file, `${line}\n`);
-  });
-  auditWrites = write.catch(() => undefined);
-  try { await write; } catch (e) {
+    await appendRecordAsync(file, `${line}\n`);
+  } catch (e) {
     throw new AgentctlError(`cannot write the audit log ${file}: ${errorMessage(e)}`, 'Nothing was done: writes by the chat are only allowed while they can be recorded.');
   }
 }
