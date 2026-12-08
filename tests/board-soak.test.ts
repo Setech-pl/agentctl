@@ -44,9 +44,10 @@ class Clock implements RefreshClock {
 }
 class Terminal extends EventEmitter {
   columns = 120; rows = 30; isTTY = true;
-  writes = 0; last = ''; onWrite?: () => void;
+  writes = 0; last = ''; frame = '';
   write(chunk: string, ...args: unknown[]): boolean {
-    this.last = String(chunk); this.writes++; this.onWrite?.();
+    this.last = String(chunk); this.writes++;
+    if (this.last.includes('\n')) this.frame = this.last;
     (args.find(a => typeof a === 'function') as (() => void) | undefined)?.();
     return true;
   }
@@ -94,6 +95,7 @@ it('eight-hour Ink soak keeps timers, watchers, listeners, caches and tick work 
   const { ctx, runner } = makeContext(config, { dryRun: true, respond: tmux.respond });
   t.mock.method(runner, 'now', () => clock.now);
   const term = new Terminal(), keys = new Keyboard();
+  const stop = new AbortController();
   let ticks = 0, progressEntries = 0, queries = 0, watchers = 0, fileOps = 0, boardRenders = 0, refreshDuration = 0;
   let overlap = 0, maxOverlap = 0;
   // Count actual fake-provider calls without retaining the RecordingRunner's query history.
@@ -117,12 +119,18 @@ it('eight-hour Ink soak keeps timers, watchers, listeners, caches and tick work 
   }
   const watch = fs.watch.bind(fs);
   const liveWatchers = new Set<fs.FSWatcher>();
-  t.mock.method(fs, 'watch', (...args: Parameters<typeof fs.watch>) => {
-    const w = watch(...args); watchers++; liveWatchers.add(w);
+  const notifyWatchers = (file: string) => {
+    for (const watcher of liveWatchers) watcher.emit('fixture-change', 'change', file);
+  };
+  t.mock.method(fs, 'watch', (target: fs.PathLike, options: fs.WatchOptions, listener: fs.WatchListener<string>) => {
+    const w = watch(target, options); watchers++; liveWatchers.add(w);
+    // Keep an actual watcher for resource accounting. Deliver the fixture's burst
+    // separately so late kernel callbacks cannot cross a virtual-time jump.
+    if (listener) w.on('fixture-change', listener);
     w.once('close', () => { watchers--; liveWatchers.delete(w); });
     return w;
   });
-  const done = runBoardApp(ctx, false, { stdout: term as unknown as NodeJS.WriteStream, stdin: keys as unknown as NodeJS.ReadStream }, undefined, {
+  const done = runBoardApp(ctx, false, { stdout: term as unknown as NodeJS.WriteStream, stdin: keys as unknown as NodeJS.ReadStream, signal: stop.signal }, undefined, {
     clock, now: () => clock.now, rendered: () => { boardRenders++; }, refreshed: (count, duration) => { ticks++; progressEntries = count; refreshDuration += duration; },
   });
   const hooks = [globalThis.setTimeout, globalThis.clearTimeout, globalThis.setInterval, globalThis.clearInterval, Date.now, runner.now, runner.exec, fs.watch] as unknown as { mock: { resetCalls(): void } }[];
@@ -155,11 +163,12 @@ it('eight-hour Ink soak keeps timers, watchers, listeners, caches and tick work 
         fs.rmSync(priorReport, { force: true });
         priorReport = report;
         fs.writeFileSync(report, 'Werdykt: PASS\n<!-- agentctl:report-end -->\n');
-        for (let n = 0; n < 8; n++) fs.writeFileSync(path.join(config.stateDir, records[n]!.window, 'event.json'), '{}');
-        await settleLoad(() => ticks > before);
-        // Flush fs.watch delivery, the trailing debounce and Ink's rendering deadlines.
-        for (let n = 0; n < 5; n++) await turn();
-        clock.advance(50); await turn();
+        for (let n = 0; n < 8; n++) {
+          const file = path.join(records[n]!.window, 'event.json');
+          fs.writeFileSync(path.join(config.stateDir, file), '{}');
+          notifyWatchers(file);
+        }
+        await settleLoad(() => ticks > before && ![...clock.timers.values()].some(timer => timer.at <= clock.now + 500));
         // A watcher may have started a follow-up after the observed snapshot. Wait for
         // scheduler completion/re-arm before jumping time or replacing fixture folders.
         await settleLoad(() => [...clock.timers.values()].some(timer => timer.at > clock.now + 1000));
@@ -170,12 +179,13 @@ it('eight-hour Ink soak keeps timers, watchers, listeners, caches and tick work 
       clock.advance(500); await turn();
       await settleLoad(() => overlap === 0 && [...clock.timers.values()].some(timer => timer.at > clock.now + 1000));
       clock.advance(50); for (let n = 0; n < 5; n++) await turn();
-      const keyAt = clock.now, keyWallAt = performance.now(); let latency = -1, wallLatency = -1;
-      term.onWrite = () => { if (latency < 0 && term.last.includes('Press any other key')) { latency = clock.now - keyAt; wallLatency = performance.now() - keyWallAt; } };
-      keys.write('?'); await turn(); clock.advance(50); await turn();
-      await drain(() => latency >= 0);
-      term.onWrite = undefined;
-      keys.write('x'); await turn(); clock.advance(50); await turn();
+      const keyAt = clock.now, keyWallAt = performance.now();
+      const helpVisible = () => term.frame.includes('Press any other key');
+      keys.write('?');
+      await settleLoad(helpVisible);
+      const latency = clock.now - keyAt, wallLatency = performance.now() - keyWallAt;
+      keys.write('x');
+      await settleLoad(() => !helpVisible());
       const cacheFile = path.join(path.dirname(config.path), 'usage-cache.json');
       const saved = JSON.parse(fs.readFileSync(cacheFile, 'utf8'));
       const sizes = Object.values(saved as Record<string, unknown>).filter(v => typeof v === 'object' && v !== null).map(v => Object.keys(v!).length);
@@ -192,8 +202,8 @@ it('eight-hour Ink soak keeps timers, watchers, listeners, caches and tick work 
       if (process.env.AGENTCTL_SOAK_OUTPUT) fs.writeFileSync(process.env.AGENTCTL_SOAK_OUTPUT, JSON.stringify({ clockStepMs: 30000, records: 230, workingWindows: 8, metrics }, null, 2));
     }
   } finally {
-    // Escape any view even when an assertion interrupts the key probe.
-    keys.write('q'); await turn(); keys.write('q'); clock.advance(100); await turn(); await done;
+    stop.abort();
+    await done;
     for (let n = 0; n < 5; n++) { clock.advance(100); await turn(); }
     if (process.env.AGENTCTL_SOAK_OUTPUT) fs.writeFileSync(process.env.AGENTCTL_SOAK_OUTPUT, JSON.stringify({ clockStepMs: 30000, records: 230, workingWindows: 8, metrics, teardown: { timers: clock.timers.size, watchers, keyboardListeners: keys.listenerCount('readable') } }, null, 2) + '\n');
   }
