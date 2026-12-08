@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- GATEFIX0296-BUDGET: `field0253-gc`, `fix0227-d6` and the phone MCP test inject a held response-budget clock, so the 8 s wall budget never decides them on a loaded host; the journal and receipts do. / `field0253-gc`, `fix0227-d6` i test MCP trybu telefonu wstrzykują wstrzymany zegar budżetu odpowiedzi, więc 8 s budżet czasu rzeczywistego nie rozstrzyga ich na obciążonym hoście; rozstrzygają dziennik i potwierdzenia.
+
 - GATEFIX0296-UPDATE: The `agentctl-update` test fixture's fake git knows which branches origin has, so the UPDATEREF0291 lookup no longer turns `origin/main` into `origin/origin/main`; a new UPDATEREF0291 scenario covers the branch resolution. / Atrapa gita w testach `agentctl-update` zna gałęzie origin, więc wyszukiwanie UPDATEREF0291 nie zamienia już `origin/main` na `origin/origin/main`; nowy scenariusz UPDATEREF0291 sprawdza rozwiązywanie gałęzi.
 
 - GATEFIX0296-PROOF: The SNAPSTARVE0288B regression proof is taken on 51113f8, the last commit before the fix, where it fails; the stale `PASSES` record on v0.27.10 (which had no publication cycle) is replaced. / Dowód regresji SNAPSTARVE0288B jest liczony na 51113f8, ostatnim commicie przed poprawką, gdzie scenariusz się wywraca; nieaktualny wpis `PASSES` na v0.27.10 (bez cyklu publikacji) został zastąpiony.
