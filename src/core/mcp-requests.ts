@@ -31,6 +31,8 @@ export interface McpRequest {
   args: Record<string, unknown>;
   /** The scope identity of the preview; the watcher computes the scope again and refuses a changed one. null: the tool has no preview scope. */
   scope: string | null;
+  /** Canonical resource keys from the confirmed preview, persisted with the request. */
+  resources?: string[] | '*';
   /** The preview's argument key (audit) and its token: a repeated confirm of one token records one request. */
   key: string;
   token?: string;
@@ -234,8 +236,11 @@ export async function applyMcpRequests(ctx: Context, notifier: Notifier, apply: 
  * different resources do not wait for each other (a close is not held behind a long GC plan). `*`: archive moves state of many tasks and
  * waits for, and holds, everything.
  */
-export function mcpRequestResources(request: Pick<McpRequest, 'tool' | 'args' | 'task'>): string[] | '*' {
+export function mcpRequestResources(request: Pick<McpRequest, 'tool' | 'args' | 'task' | 'resources'> & Partial<Pick<McpRequest, 'scope'>>): string[] | '*' {
+  if (request.resources) return request.resources;
   const { tool, args } = request;
+  // Old confirmed previews did not persist their resolved keys. Serialize their replay with all other writes.
+  if (typeof request.scope === 'string' || (tool === 'send' && args.enter_only)) return '*';
   if (tool === 'archive' || tool === 'cohort_archive') return '*';
   const keys = new Set<string>();
   const tasks = [request.task, args.task, ...(Array.isArray(args.tasks) ? args.tasks : [])];

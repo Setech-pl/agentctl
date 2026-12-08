@@ -1,0 +1,47 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import path from 'node:path';
+import { it } from 'node:test';
+import { Context } from '../src/core/context.ts';
+import { mcpRequestResources, readMcpRequests } from '../src/core/mcp-requests.ts';
+import { MCP_TOOLS, type McpDeps } from '../src/core/mcp-tools.ts';
+import { saveEntry } from '../src/core/queue.ts';
+import { DiskRunner, FakeTmux, makeConfig, seedTask, specText, useScratch } from './helpers.ts';
+
+const scratch = useScratch();
+
+function fixture(name: string) {
+  const config = makeConfig(scratch.sub(name), 'mcp: {allow: [queue, queue_rm, cancel]}\n');
+  const runner = new DiskRunner({dryRun: false, respond: new FakeTmux().respond});
+  const ctx = new Context(runner, config, () => {});
+  const deps: McpDeps = {context: out => new Context(runner, config, out), notify: async () => {},
+    budgetClock: {now: () => 0, schedule: () => () => {}}};
+  const call = (tool: string, args: Record<string, unknown>, client = deps) => MCP_TOOLS.find(t => t.name === tool)!.run(client, args as never);
+  fs.mkdirSync(config.stateDir, {recursive: true});
+  fs.writeFileSync(path.join(config.stateDir, 'queue-worker.json'), JSON.stringify({pid: process.pid, at: runner.now()}));
+  return {config, ctx, deps, call};
+}
+
+it('WRITEQ0298B-FIFO: prefix, cohort cancel and replacement reserve all affected task resources', async () => {
+  const {config, ctx, call} = fixture('fifo');
+  seedTask(config, 'ABC-123', {cohort: 'Batch'});
+  const repo = scratch.sub('fifo-repo');
+  const queueSpec = specText({task: 'ABC-456', agent: 'claude'}, repo, 'Prompt.');
+  await saveEntry(ctx, {seq: 1, order: 1, task: 'ABC-456', cohort: 'Batch', priority: 'normal', status: 'queued',
+    queuedAt: new Date(ctx.runner.now()).toISOString(), agent: 'claude', model: 'sonnet', effort: 'high', after: [], spec: queueSpec});
+  for (const [tool, args] of [
+    ['queue_rm', {task: 'abc-4'}],
+    ['cancel', {cohort: 'Batch'}],
+    ['queue', {spec: queueSpec, replace: true}],
+  ] as const) {
+    const preview = await call(tool, args);
+    assert.ok(!preview.isError, preview.text);
+    const accepted = await call(tool, {confirm: true, preview_token: /preview_token: ([a-f0-9-]+)/.exec(preview.text)?.[1]});
+    assert.match(accepted.text, /^Accepted:/);
+  }
+  const [prefix, cohort, replacement] = readMcpRequests(config);
+  for (const [request, expected] of [[prefix, ['ABC-456']], [cohort, ['ABC-123', 'ABC-456']], [replacement, ['ABC-456']]] as const) {
+    const resources = mcpRequestResources(request!);
+    for (const id of expected) assert.ok(resources.includes(`task:${id}`), JSON.stringify(resources));
+  }
+});

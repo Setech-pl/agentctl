@@ -1137,7 +1137,8 @@ async function runAnswer(deps: McpDeps, args: { task: string; option: number; co
 async function deferEnter(deps: McpDeps, args: SendMcpArgs): Promise<ToolResult | undefined> {
   const ctx = deps.context(() => {});
   if (args._apply || !deferMcpWrites(ctx) || !ctx.config.mcp.allow.includes('send_enter')) return undefined;
-  return recordDeferred(deps, 'send', { ...args }, null, `send_enter:${args.task}:${args.token}`, `send:${args.token}`);
+  const {task} = await resolveRunningTask(ctx, args.task);
+  return recordDeferred(deps, 'send', { ...args, task }, null, `send_enter:${args.task}:${args.token}`, `send:${args.token}`, deferredResources('send', args as unknown as Record<string, unknown>, {tasks: [{task}]}));
 }
 
 interface SendMcpArgs { task: string; text?: string; enter_only?: boolean; confirm?: boolean; token?: string; withdraw?: string; _apply?: boolean }
@@ -1380,7 +1381,7 @@ async function runNew(deps: McpDeps, args: NewMcpArgs): Promise<ToolResult> {
   });
 }
 
-async function runQueue(deps: McpDeps, args: { as?: string; replace?: boolean; _confirmation?: QueueConfirmation; _specs?: ResolvedSpec[]; _planned?: AcceptedOrder[]; spec?: string | undefined; agent?: AgentName | undefined; cohort?: string | undefined; confirm?: boolean | undefined }): Promise<ToolResult> {
+async function runQueue(deps: McpDeps, args: { as?: string; replace?: boolean; _confirmation?: QueueConfirmation; _resources?: string[]; _specs?: ResolvedSpec[]; _planned?: AcceptedOrder[]; spec?: string | undefined; agent?: AgentName | undefined; cohort?: string | undefined; confirm?: boolean | undefined }): Promise<ToolResult> {
   let tasks = '?';
   try {
     tasks = splitSpecs(args.spec ?? '', 'mcp').map((s) => String(s.header.task ?? '?')).join(', ');
@@ -1402,6 +1403,9 @@ async function runQueue(deps: McpDeps, args: { as?: string; replace?: boolean; _
       if (!deps.applying) throw new AgentctlError('replace: true requires a running watcher');
       return withStartLock(ctx, async () => {
         const plan = await planQueueAdd(ctx, raws, opts);
+        if (args._resources && plan.items.some(({spec}) => !args._resources!.includes(`task:${spec.task.toUpperCase()}`))) {
+          throw new AgentctlError('changed preview: the queue replacement target scope changed; nothing was done');
+        }
         for (const {spec} of plan.items) {
           const entry = readQueue(ctx.config).find(e => e.task === spec.task);
           if (entry?.status === 'starting') throw new AgentctlError(`${spec.task} is being started; replacement refused`);
@@ -2054,11 +2058,39 @@ function requestTarget(tool: string, args: Record<string, unknown>): { label: st
   return { label: typeof args.older_than === 'string' ? `older than ${args.older_than}` : tool };
 }
 
+type DeferredTarget = {task?: string; cohort?: string; was?: string | null; blocks?: string[]};
+type DeferredTargets = {
+  tasks?: DeferredTarget[]; queue?: DeferredTarget[]; specs?: DeferredTarget[];
+  identity?: DeferredTarget; items?: DeferredTarget[]; change?: {entry: DeferredTarget};
+};
+
+/** Use the canonical targets bound to the preview, including tasks indirectly affected by the write. */
+function deferredResources(tool: string, args: Record<string, unknown>, plan?: DeferredTargets): string[] | '*' {
+  if (tool === 'archive' || tool === 'cohort_archive') return '*';
+  const resources = new Set<string>();
+  const task = (id: string) => resources.add(`task:${id.trim().toUpperCase()}`);
+  const cohort = (id: string) => resources.add(`cohort:${cohortKey(id)}`);
+  if (typeof args.cohort === 'string') cohort(args.cohort);
+  for (const target of [
+    ...plan?.tasks ?? [], ...plan?.queue ?? [], ...plan?.specs ?? [],
+    ...(tool === 'gc' ? plan?.items ?? [] : []), plan?.identity, plan?.change?.entry,
+  ]) {
+    if (target?.task) task(target.task);
+    if (target?.cohort) cohort(target.cohort);
+    if (target?.was) cohort(target.was);
+    for (const id of target?.blocks ?? []) task(id);
+  }
+  if (tool === 'queue' || tool === 'queue_up') resources.add('queue');
+  if (tool === 'gc' || tool === 'gc_preview') resources.add('gc');
+  if (!resources.size) resources.add(`tool:${tool}`);
+  return [...resources];
+}
+
 /** Record a confirmed write for the watcher and answer (audited as requested; the watcher's application is audited as done or error). */
-async function recordDeferred(deps: McpDeps, tool: string, args: Record<string, unknown>, scope: string | null, key: string, token: string | undefined): Promise<ToolResult> {
+async function recordDeferred(deps: McpDeps, tool: string, args: Record<string, unknown>, scope: string | null, key: string, token: string | undefined, resources: string[] | '*' = deferredResources(tool, args)): Promise<ToolResult> {
   const ctx = deps.context(() => {});
   const target = requestTarget(tool, args);
-  const { request, existing } = await recordMcpRequest(ctx, { tool, args, scope, key, ...(token ? { token } : {}), ...target });
+  const { request, existing } = await recordMcpRequest(ctx, { tool, args, scope, key, ...(token ? { token } : {}), ...target, resources });
   audit(ctx, { tool, task: target.label, outcome: 'requested', detail: `${existing ? 'already accepted' : 'accepted for the watcher'}: request ${request.id}` });
   const followUp = tool === 'gc_preview' ? '\nAfter watch prepares the plan, call gc with request_id to obtain its confirmation token or gc_preview with request_id for a read-only view.'
     : tool === 'send' ? '\nThe delivery outcome is in that event.' : '';
@@ -2110,12 +2142,12 @@ export async function applyMcpRequest(deps: McpDeps, request: McpRequest): Promi
     })
     : request.tool === 'archive'
     ? await writeTool(applying, 'archive', {}, async (fresh) => { await applyArchive(fresh, scope as Awaited<ReturnType<typeof archiveClosed>>); return { text: JSON.stringify(scope, null, 2), executed: true, announce: 'archive closed task state' }; })
-    : await guarded(() => run(applying, { ...request.args, confirm: true, _apply: true } as never));
+    : await guarded(() => run(applying, { ...request.args, confirm: true, _apply: true, ...(request.tool === 'queue' && Array.isArray(request.resources) ? {_resources: request.resources} : {}) } as never));
   if (result.isError) throw new AgentctlError(result.text);
   return { text: result.text };
 }
 
-const previews = new WeakMap<McpDeps, Map<string, { key: string; arguments: Record<string, unknown>; /** The arguments as they came in (the spec text, not its canonical form): a token-only confirm executes these. */ raw: Record<string, unknown>; scope: string; at: number; ttlS: number; /** new/queue: what the preview planned; the confirm records it without planning again (P93). */ planned?: AcceptedOrder[] }>>();
+const previews = new WeakMap<McpDeps, Map<string, { key: string; arguments: Record<string, unknown>; /** The arguments as they came in (the spec text, not its canonical form): a token-only confirm executes these. */ raw: Record<string, unknown>; scope: string; resources?: string[] | '*'; at: number; ttlS: number; /** new/queue: what the preview planned; the confirm records it without planning again (P93). */ planned?: AcceptedOrder[] }>>();
 const lastPreviewMutation = new WeakMap<McpDeps, string>();
 const previewSessions = new WeakMap<McpDeps, string>();
 const confirmations = new WeakMap<McpDeps, Map<string, { name: string; key: string; as?: unknown; tasks: string; result: Promise<ToolResult> }>>();
@@ -2449,7 +2481,7 @@ for (const tool of MCP_TOOLS) {
     const accepting = Boolean(confirm) && (tool.name === 'new' || tool.name === 'queue');
     // P93b: a confirm that a watcher can apply records the request and returns; the watcher computes the scope again and compares it.
     if (confirm && DEFERRED_TOOLS.has(tool.name) && (tool.name !== 'queue' || effective.replace) && deferMcpWrites(ctx)) {
-      return recordDeferred(deps, tool.name, effective, preview!.scope, preview!.key, token);
+      return recordDeferred(deps, tool.name, effective, preview!.scope, preview!.key, token, preview!.resources);
     }
     if (!confirm && tool.name === 'gc' && !prepared && deferMcpWrites(ctx)) return requestGcPreview(deps, effective);
     let scope: unknown = prepared;
@@ -2474,7 +2506,7 @@ for (const tool of MCP_TOOLS) {
       if (!result.isError) {
         const token = crypto.randomUUID();
         if (pending.size >= 100) { const evicted = pending.keys().next().value!; pending.delete(evicted); issuedPreviewTokens.set(evicted, { session, state: 'preview capacity eviction' }); }
-        pending.set(token, { key, arguments: arguments_, raw: input, scope: scopeIdentity, at: ctx.runner.now(), ttlS: ctx.config.preview.ttlS, ...(tool.name === 'new' || tool.name === 'queue' ? { planned: (scope as { specs: ResolvedSpec[] }).specs.map(plannedOrder) } : {}) });
+        pending.set(token, { key, arguments: arguments_, raw: input, scope: scopeIdentity, ...(DEFERRED_TOOLS.has(tool.name) ? {resources: deferredResources(tool.name, input, scope as DeferredTargets | undefined)} : {}), at: ctx.runner.now(), ttlS: ctx.config.preview.ttlS, ...(tool.name === 'new' || tool.name === 'queue' ? { planned: (scope as { specs: ResolvedSpec[] }).specs.map(plannedOrder) } : {}) });
         issuedPreviewTokens.set(token, { session, state: 'pending' });
         if (issuedPreviewTokens.size > 10000) issuedPreviewTokens.delete(issuedPreviewTokens.keys().next().value!);
         const tokenFirst = ['send', 'gc', 'close', 'cancel'].includes(tool.name);
