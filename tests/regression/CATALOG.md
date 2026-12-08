@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| WRITEQ0298 | Accepted MCP writes (close, gc) waited for the watch tick, so a slow status collection held them for minutes and the heartbeat stopped. | `tests/writeq0298.test.ts` (`^WRITEQ0298:`) | 0.27.11 | fails on v0.27.10 (1 failing of 1) |
 | HOTSCAN0295 | Watch repeatedly captured idle report-ready panes and reparsed static files. | `tests/hotscan0295.test.ts` (`^HOTSCAN0295: settled panes`) | 0.27.11 | fails on v0.27.10 (1 failing of 1) |
 | TMUXSNAP0294 | The tmux status bar ran a full task sweep every ten seconds. | `tests/statusline.test.ts` (`^TMUXSNAP0294:`) | 0.27.11 | fails on v0.27.10 (2 failing of 2) |
 | GITCACHE0294 | Every status sweep spawned separate Git processes for report refs, even for final tasks. | `tests/report-ref-cache.test.ts` (`^GITCACHE0294:`) | 0.27.11 | fails on v0.27.10 (1 failing of 1) |

@@ -6,6 +6,7 @@ import { errorMessage } from './util.ts';
 import { watchHeartbeatPath } from './watch-snapshot.ts';
 import { recordJournal } from './journal.ts';
 import { appendStartLog, startLogPath } from './boardstart.ts';
+import { atomicWriteFileAsync } from './atomic-file.ts';
 
 export const WATCH_STEP_TIMEOUT_MS = 20_000;
 export const WATCH_STALL_MS = 600_000;
@@ -29,17 +30,33 @@ export class WatchSteps {
   private promotion = 0;
   private last?: {step: string; state: string; since: number; reason?: string};
 
+  private heartbeat(ctx: Context): string {
+    return JSON.stringify({
+      pid: process.pid, ...this.last, at: ctx.runner.now(), running: Object.fromEntries(this.running),
+      skipped: Object.fromEntries([...this.skipped].map(([name, item]) => [name, item.since])),
+      consecutive: Object.fromEntries([...this.skipped].map(([name, item]) => [name, item.count])),
+    });
+  }
+
   flush(ctx: Context): void {
     if (ctx.runner.dryRun || !this.last) return;
     try {
       fs.mkdirSync(ctx.config.stateDir, {recursive: true});
-      fs.writeFileSync(watchHeartbeatPath(ctx.config), JSON.stringify({
-        pid: process.pid, ...this.last, at: ctx.runner.now(), running: Object.fromEntries(this.running),
-        skipped: Object.fromEntries([...this.skipped].map(([name, item]) => [name, item.since])),
-        consecutive: Object.fromEntries([...this.skipped].map(([name, item]) => [name, item.count])),
-      }), {mode: 0o600});
+      fs.writeFileSync(watchHeartbeatPath(ctx.config), this.heartbeat(ctx), {mode: 0o600});
     } catch (error) { ctx.out(`watch heartbeat: ${errorMessage(error)}`); }
   }
+
+  /** WRITEQ0298: the heartbeat between ticks (the write loop's poll), without blocking the event loop: a stalled stage stays in `running`. */
+  async pulse(ctx: Context): Promise<void> {
+    if (ctx.runner.dryRun) return;
+    try {
+      await fs.promises.mkdir(ctx.config.stateDir, {recursive: true});
+      await atomicWriteFileAsync(watchHeartbeatPath(ctx.config), this.heartbeat(ctx));
+    } catch (error) { ctx.out(`watch heartbeat: ${errorMessage(error)}`); }
+  }
+
+  /** When the step now running started; undefined when it is not running. */
+  runningSince(name: string): number | undefined { return this.running.get(name); }
 
   priority(stages: ReadonlyMap<string, unknown>): string | undefined {
     let pick: string | undefined;

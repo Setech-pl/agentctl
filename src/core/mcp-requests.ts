@@ -1,13 +1,14 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { atomicWriteFile } from './atomic-file.ts';
+import { atomicWriteFile, atomicWriteFileAsync } from './atomic-file.ts';
 import type { GlobalConfig } from './config.ts';
 import type { Context } from './context.ts';
 import { tryFileLock, withFileLock } from './file-lock.ts';
 import { recordJournal } from './journal.ts';
 import type { Notifier } from './notify.ts';
 import { watchAlive } from './queue.ts';
+import { withoutResponseBudget } from './response-budget.ts';
 import { errorMessage } from './util.ts';
 import type { GcPlan } from './gc.ts';
 
@@ -75,14 +76,43 @@ export function readMcpRequests(config: Pick<GlobalConfig, 'path'>): McpRequest[
   return out.sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0) || a.requestedAt.localeCompare(b.requestedAt) || a.id.localeCompare(b.id));
 }
 
+/** readMcpRequests without blocking the event loop: the watcher's write loop reads the folder every second. */
+export async function readMcpRequestsAsync(config: Pick<GlobalConfig, 'path'>): Promise<McpRequest[]> {
+  let names: string[];
+  try { names = (await fs.promises.readdir(mcpRequestDir(config))).filter((n) => n.endsWith('.json')); } catch { return []; }
+  const out = await Promise.all(names.map(async (name) => {
+    try {
+      const data = JSON.parse(await fs.promises.readFile(path.join(mcpRequestDir(config), name), 'utf8')) as McpRequest;
+      return typeof data.id === 'string' && typeof data.tool === 'string' && typeof data.requestedAt === 'string' && data.args && typeof data.args === 'object' ? data : undefined;
+    } catch { return undefined; }
+  }));
+  return out.filter((r): r is McpRequest => r !== undefined)
+    .sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0) || a.requestedAt.localeCompare(b.requestedAt) || a.id.localeCompare(b.id));
+}
+
+async function readMcpRequestAsync(config: Pick<GlobalConfig, 'path'>, id: string): Promise<McpRequest | undefined> {
+  try {
+    const request = JSON.parse(await fs.promises.readFile(requestFile(config, id), 'utf8')) as McpRequest;
+    if (request.id === id) return request;
+  } catch { /* unavailable or expired */ }
+  return undefined;
+}
+
 /** The short lock of the request directory: held for one read and one file write, never across git, tmux or a start. */
 function withRequestLock<T>(ctx: Context, action: () => Promise<T>): Promise<T> {
   return withFileLock(path.join(ctx.config.stateDir, 'mcp-requests.lock'), action);
 }
 
+/** The confirm's write (MCP server): synchronous, it answers within the response budget without waiting for the threadpool. */
 function writeRequest(config: Pick<GlobalConfig, 'path'>, request: McpRequest): void {
   fs.mkdirSync(mcpRequestDir(config), { recursive: true });
   atomicWriteFile(requestFile(config, request.id), `${JSON.stringify(request, null, 2)}\n`);
+}
+
+/** The watcher's writes (claim, result): off the event loop, so the write loop and the heartbeat keep running during an fsync. */
+async function writeRequestAsync(config: Pick<GlobalConfig, 'path'>, request: McpRequest): Promise<void> {
+  await fs.promises.mkdir(mcpRequestDir(config), { recursive: true });
+  await atomicWriteFileAsync(requestFile(config, request.id), `${JSON.stringify(request, null, 2)}\n`);
 }
 
 /** A confirm hands its write to the watcher only when one runs (else nothing would apply it) and the run is real. */
@@ -121,7 +151,7 @@ export async function saveGcProposal(ctx: Context, key: string, label: string, p
 
 /** "close NC-1: przyjęte – watch wykona przy najbliższym ticku": what the confirm answers. */
 export function acceptedText(config: Pick<GlobalConfig, 'watch'>, request: McpRequest, existing: boolean): string {
-  return `${existing ? 'already accepted' : 'Accepted'}: ${request.tool} ${request.label} (request ${request.id.slice(0, 8)}). The watcher applies it at its next tick (about ${config.watch.interval} s), not this call: ` +
+  return `${existing ? 'already accepted' : 'Accepted'}: ${request.tool} ${request.label} (request ${request.id.slice(0, 8)}). The watcher applies it within seconds on its own write loop (with no write loop, at its next tick, about ${config.watch.interval} s), not this call: ` +
     'it checks the scope of the preview again, then does it. Follow it with events_since: "MCP WYKONANE" when it is done, "MCP BŁĄD" with the reason (and a notification) when it was refused or failed; then preview again. Calling confirm again with the same preview_token records nothing twice.';
 }
 
@@ -131,54 +161,230 @@ export interface ApplyOptions {
   log?: ((line: string) => Promise<void> | void) | undefined;
 }
 
+type Apply = (request: McpRequest) => Promise<{ text: string; announce?: string }>;
+const applyLock = (ctx: Context): string => path.join(ctx.config.stateDir, 'mcp-apply.lock');
+const nowIso = (ctx: Context): string => new Date(ctx.runner.now()).toISOString();
+
+/** A request left `applying` by a watcher that died may or may not have run: it is never run again, it fails as interrupted. */
+async function recoverInterrupted(ctx: Context, notifier: Notifier, opts: ApplyOptions): Promise<McpRequest[]> {
+  const finished: McpRequest[] = [];
+  for (const stale of (await readMcpRequestsAsync(ctx.config)).filter((r) => r.status === 'applying')) {
+    finished.push(await finish(ctx, notifier, { ...stale, status: 'failed', appliedAt: nowIso(ctx), error: 'interrupted: the watcher stopped while applying it; check status and preview again' }, opts));
+  }
+  return finished;
+}
+
 /**
- * The watcher's half: apply every pending request, oldest first. A request is marked `applying` before it runs, so a watcher that dies
- * in the middle never runs it a second time (it becomes failed, "interrupted", and the chat previews again). Done and failed requests
- * are kept for a week.
+ * pending → applying, durable before the request runs. Only the holder of mcp-apply.lock claims, and a confirm only creates new request
+ * files, so the claim takes no request lock: a confirm never waits for the watcher's fsync.
  */
-export async function applyMcpRequests(ctx: Context, notifier: Notifier, apply: (request: McpRequest) => Promise<{ text: string; announce?: string }>, opts: ApplyOptions = {}): Promise<McpRequest[]> {
+async function claimRequest(ctx: Context, id: string): Promise<McpRequest | undefined> {
+  const fresh = await readMcpRequestAsync(ctx.config, id);
+  if (fresh?.status !== 'pending') return undefined;
+  const applying: McpRequest = { ...fresh, status: 'applying' };
+  await writeRequestAsync(ctx.config, applying);
+  return applying;
+}
+
+async function applyClaimed(ctx: Context, notifier: Notifier, apply: Apply, claimed: McpRequest, opts: ApplyOptions): Promise<McpRequest> {
+  let next: McpRequest;
+  try {
+    const done = await apply(claimed);
+    next = { ...claimed, status: 'done', appliedAt: nowIso(ctx), result: firstLines(done.announce ?? done.text) };
+  } catch (e) {
+    next = { ...claimed, status: 'failed', appliedAt: nowIso(ctx), error: errorMessage(e) };
+  }
+  return finish(ctx, notifier, next, opts);
+}
+
+async function expireRequests(ctx: Context): Promise<void> {
+  for (const old of await readMcpRequestsAsync(ctx.config)) {
+    if ((old.status === 'done' || old.status === 'failed') && ctx.runner.now() - Date.parse(old.appliedAt ?? old.requestedAt) > KEEP_MS) {
+      if (old.tool === 'gc_preview') await fs.promises.rm(gcPreviewPlanFile(ctx.config, old.id), { force: true });
+      await fs.promises.rm(requestFile(ctx.config, old.id), { force: true });
+    }
+  }
+}
+
+/**
+ * The synchronous half (a tick without the write loop, tests, the CLI queue tick): apply every pending request, oldest first. A request is
+ * marked `applying` before it runs, so a watcher that dies in the middle never runs it a second time (it becomes failed, "interrupted", and
+ * the chat previews again). Done and failed requests are kept for a week.
+ */
+export async function applyMcpRequests(ctx: Context, notifier: Notifier, apply: Apply, opts: ApplyOptions = {}): Promise<McpRequest[]> {
   if (ctx.runner.dryRun) return [];
-  // Both watch and its queue step can reach this path while a long plan is still running.
-  const release = tryFileLock(path.join(ctx.config.stateDir, 'mcp-apply.lock'));
+  // Both watch and its queue step can reach this path while a long plan is still running; the write loop holds the lock while it runs.
+  const release = tryFileLock(applyLock(ctx));
   if (!release) return [];
   try {
-    const now = () => new Date(ctx.runner.now()).toISOString();
-    const finished: McpRequest[] = [];
-    for (const stale of readMcpRequests(ctx.config).filter((r) => r.status === 'applying')) {
-      finished.push(await finish(ctx, notifier, { ...stale, status: 'failed', appliedAt: now(), error: 'interrupted: the watcher stopped while applying it; check status and preview again' }, opts));
+    const finished = await recoverInterrupted(ctx, notifier, opts);
+    for (const pending of (await readMcpRequestsAsync(ctx.config)).filter((r) => r.status === 'pending')) {
+      const claimed = await claimRequest(ctx, pending.id);
+      if (claimed) finished.push(await applyClaimed(ctx, notifier, apply, claimed, opts));
     }
-    for (const pending of readMcpRequests(ctx.config).filter((r) => r.status === 'pending')) {
-      const claimed = await withRequestLock(ctx, async () => {
-        const fresh = readMcpRequest(ctx.config, pending.id);
-        if (fresh?.status !== 'pending') return undefined;
-        const applying: McpRequest = { ...fresh, status: 'applying' };
-        writeRequest(ctx.config, applying);
-        return applying;
-      });
-      if (!claimed) continue;
-      let next: McpRequest;
-      try {
-        const done = await apply(claimed);
-        next = { ...claimed, status: 'done', appliedAt: now(), result: firstLines(done.announce ?? done.text) };
-      } catch (e) {
-        next = { ...claimed, status: 'failed', appliedAt: now(), error: errorMessage(e) };
-      }
-      finished.push(await finish(ctx, notifier, next, opts));
-    }
-    for (const old of readMcpRequests(ctx.config)) {
-      if ((old.status === 'done' || old.status === 'failed') && ctx.runner.now() - Date.parse(old.appliedAt ?? old.requestedAt) > KEEP_MS) {
-        if (old.tool === 'gc_preview') fs.rmSync(gcPreviewPlanFile(ctx.config, old.id), { force: true });
-        fs.rmSync(requestFile(ctx.config, old.id), { force: true });
-      }
-    }
+    await expireRequests(ctx);
     return finished;
   } finally {
     release();
   }
 }
 
+/**
+ * WRITEQ0298: what a request must wait for. Requests about one task, one cohort, the queue line or GC run in confirm order; requests about
+ * different resources do not wait for each other (a close is not held behind a long GC plan). `*`: archive moves state of many tasks and
+ * waits for, and holds, everything.
+ */
+export function mcpRequestResources(request: Pick<McpRequest, 'tool' | 'args' | 'task'>): string[] | '*' {
+  const { tool, args } = request;
+  if (tool === 'archive' || tool === 'cohort_archive') return '*';
+  const keys = new Set<string>();
+  const tasks = [request.task, args.task, ...(Array.isArray(args.tasks) ? args.tasks : [])];
+  for (const task of tasks) if (typeof task === 'string' && task) keys.add(`task:${task.toUpperCase()}`);
+  for (const cohort of [args.cohort, ...(Array.isArray(args.cohorts) ? args.cohorts : [])]) if (typeof cohort === 'string' && cohort) keys.add(`cohort:${cohort.toLowerCase()}`);
+  // Adding and reordering change the line itself; queue_rm, queue_retry and unblock change one entry (its task key orders them).
+  if (tool === 'queue' || tool === 'queue_up') keys.add('queue');
+  if (tool === 'gc' || tool === 'gc_preview') keys.add('gc');
+  if (!keys.size) keys.add(`tool:${tool}`);
+  return [...keys];
+}
+
+/** One promise chain per resource; a job starts when the earlier jobs of each of its resources settled. */
+export class ResourceChains {
+  private readonly tails = new Map<string, Promise<void>>();
+  run<T>(resources: string[] | '*', job: () => Promise<T>): Promise<T> {
+    const keys = resources === '*' ? ['*'] : resources;
+    const before = resources === '*' ? [...this.tails.values()] : [...keys.map((k) => this.tails.get(k)), this.tails.get('*')];
+    const result = Promise.allSettled(before).then(job);
+    const tail = result.then(() => undefined, () => undefined);
+    for (const key of keys) this.tails.set(key, tail);
+    void tail.then(() => { for (const key of keys) if (this.tails.get(key) === tail) this.tails.delete(key); });
+    return result;
+  }
+}
+
+export interface McpWriteLoopOptions extends ApplyOptions {
+  /** Fallback when the folder watch misses a change; default 1 s. */
+  pollMs?: number;
+  /** Called at every poll, independent of the watch tick (the heartbeat). */
+  pulse?: () => Promise<void> | void;
+}
+
+/**
+ * WRITEQ0298: the watch process applies accepted MCP writes on its own loop, woken by a watch of the request folder and a 1 s poll. It
+ * never waits for the tick, status collection or a maintenance child. It holds mcp-apply.lock while it runs, so a request is applied
+ * by one process only; on taking the lock it fails requests a dead watcher left `applying` (never applied twice) and applies the
+ * pending ones (nothing accepted is lost by a restart).
+ */
+export class McpWriteLoop {
+  private readonly chains = new ResourceChains();
+  private readonly scheduled = new Set<string>();
+  private readonly final = new Set<string>();
+  private readonly jobs = new Set<Promise<unknown>>();
+  private release: (() => void) | undefined;
+  private watcher: fs.FSWatcher | undefined;
+  private timer: NodeJS.Timeout | undefined;
+  private passing: Promise<void> | undefined;
+  private again = false;
+  private stopped = false;
+  private expiredAt = -Infinity;
+  private pulsing = false;
+  private readonly ctx: Context;
+  private readonly notifier: Notifier;
+  private readonly apply: Apply;
+  private readonly opts: McpWriteLoopOptions;
+
+  constructor(ctx: Context, notifier: Notifier, apply: Apply, opts: McpWriteLoopOptions = {}) {
+    this.ctx = ctx; this.notifier = notifier; this.apply = apply; this.opts = opts;
+  }
+
+  start(): void {
+    if (this.ctx.runner.dryRun) return;
+    try {
+      fs.mkdirSync(mcpRequestDir(this.ctx.config), { recursive: true });
+      this.watcher = fs.watch(mcpRequestDir(this.ctx.config), () => this.kick());
+      this.watcher.on('error', () => undefined);
+    } catch { /* no folder watch here: the poll applies */ }
+    this.timer = setInterval(() => {
+      this.kick();
+      if (this.opts.pulse && !this.pulsing) {
+        this.pulsing = true;
+        void Promise.resolve().then(this.opts.pulse).catch(() => undefined).finally(() => { this.pulsing = false; });
+      }
+    }, this.opts.pollMs ?? 1000);
+    this.kick();
+  }
+
+  /** Look at the folder now (coalesced with a pass already running). */
+  kick(): void {
+    if (this.stopped) return;
+    if (this.passing) { this.again = true; return; }
+    this.passing = this.pass().catch((e: unknown) => this.log(`mcp: ${errorMessage(e)}`)).finally(() => {
+      this.passing = undefined;
+      if (this.again) { this.again = false; this.kick(); }
+    });
+  }
+
+  /** Every request scheduled so far has settled. */
+  async idle(): Promise<void> {
+    while (this.passing || this.jobs.size) await Promise.allSettled([this.passing, ...this.jobs]);
+  }
+
+  /** Stop looking; the requests already running finish (a started close is not abandoned half way), the rest stay pending. */
+  async stop(): Promise<void> {
+    this.stopped = true;
+    this.watcher?.close();
+    if (this.timer) clearInterval(this.timer);
+    await this.idle();
+    this.release?.();
+    this.release = undefined;
+  }
+
+  private async log(line: string): Promise<void> { try { await this.opts.log?.(line); } catch { /* the log is not worth a lost write */ } }
+
+  private async pass(): Promise<void> {
+    if (!this.release) {
+      this.release = tryFileLock(applyLock(this.ctx));
+      if (!this.release) return;
+      await recoverInterrupted(this.ctx, this.notifier, this.opts);
+    }
+    // Done and failed requests never change again: a pass reads only the files that may still be pending.
+    let names: string[];
+    try { names = (await fs.promises.readdir(mcpRequestDir(this.ctx.config))).filter((n) => n.endsWith('.json')); } catch { return; }
+    for (const name of this.final) if (!names.includes(name)) this.final.delete(name);
+    const requests = (await Promise.all(names.filter((n) => !this.final.has(n)).map(async (name) => {
+      try {
+        const request = JSON.parse(await fs.promises.readFile(path.join(mcpRequestDir(this.ctx.config), name), 'utf8')) as McpRequest;
+        if (request.status === 'done' || request.status === 'failed') this.final.add(name);
+        return typeof request.id === 'string' && request.status === 'pending' ? request : undefined;
+      } catch { return undefined; }
+    }))).filter((r): r is McpRequest => r !== undefined).sort((a, b) => (a.seq ?? 0) - (b.seq ?? 0) || a.requestedAt.localeCompare(b.requestedAt) || a.id.localeCompare(b.id));
+    for (const request of requests) {
+      if (this.scheduled.has(request.id) || this.stopped) continue;
+      this.schedule(request);
+    }
+    if (this.ctx.runner.now() - this.expiredAt >= 60 * 60_000) {
+      this.expiredAt = this.ctx.runner.now();
+      await expireRequests(this.ctx);
+    }
+  }
+
+  private schedule(request: McpRequest): void {
+    this.scheduled.add(request.id);
+    // Outside any response budget, like the tick stage it replaces.
+    const job = this.chains.run(mcpRequestResources(request), () => withoutResponseBudget(async () => {
+      if (this.stopped) return;
+      const claimed = await claimRequest(this.ctx, request.id);
+      if (claimed) await applyClaimed(this.ctx, this.notifier, this.apply, claimed, this.opts);
+    })).catch((e: unknown) => this.log(`mcp: ${request.tool} ${request.label}: ${errorMessage(e)}`)).finally(() => {
+      this.scheduled.delete(request.id);
+      this.jobs.delete(job);
+    });
+    this.jobs.add(job);
+  }
+}
+
 async function finish(ctx: Context, notifier: Notifier, request: McpRequest, opts: ApplyOptions): Promise<McpRequest> {
-  writeRequest(ctx.config, request);
+  await writeRequestAsync(ctx.config, request);
   const failed = request.status === 'failed';
   const reason = (request.error ?? '').split('\n').map((l) => l.trim().replace(/^- /, '')).filter(Boolean).slice(0, 2).join(' ');
   const text = failed

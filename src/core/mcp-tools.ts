@@ -33,7 +33,7 @@ import { dispatchTable } from './dispatch-table.ts';
 import type { AgentName } from './config.ts';
 import { provider, activeProviders, perProvider, PROVIDER_IDS } from './providers/registry.ts';
 import { checkReportPath, readReportText, reportPathWarnings } from './report-path.ts';
-import { atomicAppendFile, atomicWriteFile } from './atomic-file.ts';
+import { atomicAppendFile, atomicAppendFileAsync, atomicWriteFile } from './atomic-file.ts';
 import { missingLinkTargets, checkLinkTargets } from './links.ts';
 import { inspectReport } from './report-state.ts';
 import { findBlocked } from './depends.ts';
@@ -1047,6 +1047,24 @@ function audit(ctx: Context, entry: AuditEntry): void {
   }
 }
 
+let auditWrites: Promise<void> = Promise.resolve();
+/**
+ * WRITEQ0298: the watch applying a request writes the same audit line off the event loop (the append rewrites the log with fsync), one at
+ * a time in its process, so its write loop and heartbeat keep running. The confirm in the MCP server keeps the synchronous append.
+ */
+async function auditApplying(ctx: Context, entry: AuditEntry): Promise<void> {
+  const line = JSON.stringify({ at: new Date(ctx.runner.now()).toISOString(), ...entry });
+  const file = auditPath(ctx.config);
+  const write = auditWrites.then(async () => {
+    await fs.promises.mkdir(path.dirname(file), { recursive: true });
+    await atomicAppendFileAsync(file, `${line}\n`);
+  });
+  auditWrites = write.catch(() => undefined);
+  try { await write; } catch (e) {
+    throw new AgentctlError(`cannot write the audit log ${file}: ${errorMessage(e)}`, 'Nothing was done: writes by the chat are only allowed while they can be recorded.');
+  }
+}
+
 const clipText = (s: string, n = 200): string => (s.length <= n ? s : `${s.slice(0, n)}… (${s.length} characters)`);
 
 /**
@@ -1061,17 +1079,18 @@ async function writeTool(
 ): Promise<ToolResult> {
   const lines: string[] = [];
   const ctx = deps.context((l) => lines.push(l));
+  const record = (entry: AuditEntry): Promise<void> | void => deps.applying ? auditApplying(ctx, entry) : audit(ctx, entry);
   if (!ctx.config.mcp.allow.includes(tool)) {
-    audit(ctx, { tool, task: label.task, outcome: 'denied', detail: 'not in mcp.allow' });
+    await record({ tool, task: label.task, outcome: 'denied', detail: 'not in mcp.allow' });
     return fail(
       `Writing is off for "${tool}": it is not in mcp.allow. Nothing was done. ` +
         `The user can allow it in ${ctx.config.path} with: mcp: {allow: [${tool}]} (allowed names: ${[...MCP_WRITE_TOOLS, ...MCP_EXTRA_PERMISSIONS].join(', ')}; groups: ${Object.keys(MCP_ALLOW_GROUPS).join(', ')}).`,
     );
   }
-  audit(ctx, { tool, task: label.task, outcome: 'requested', detail: label.detail });
+  await record({ tool, task: label.task, outcome: 'requested', detail: label.detail });
   try {
     const result = await body(ctx, lines);
-    audit(ctx, { tool, task: label.task, outcome: result.executed ? 'done' : result.failed ? 'failed' : result.error ? 'error' : 'preview', ...(result.detail ? { detail: result.detail } : {}) });
+    await record({ tool, task: label.task, outcome: result.executed ? 'done' : result.failed ? 'failed' : result.error ? 'error' : 'preview', ...(result.detail ? { detail: result.detail } : {}) });
     if (result.executed) {
       lastPreviewMutation.set(deps, tool as McpWriteTool);
       const announce = async () => {
@@ -1083,7 +1102,7 @@ async function writeTool(
     }
     return { ...(result.error ? fail(result.text) : ok(result.text)), ...(result.data !== undefined ? { data: result.data } : {}) };
   } catch (e) {
-    audit(ctx, { tool, task: label.task, outcome: 'error', detail: errorMessage(e).split('\n')[0] });
+    await record({ tool, task: label.task, outcome: 'error', detail: errorMessage(e).split('\n')[0] });
     throw e;
   }
 }

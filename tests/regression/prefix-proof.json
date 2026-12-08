@@ -3153,6 +3153,16 @@
       "tests/worktree0278-error.test.ts"
     ]
   },
+  "WRITEQ0298": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WRITEQ0298: an accepted write is applied within 2 s and the heartbeat advances while status collection is stalled for 30 s",
+      "WRITEQ0298: an accepted write is applied within 2 s and the heartbeat advances while status collection is stalled for 30 s"
+    ]
+  },
   "X1": {
     "rev": "v0.18.2",
     "outcome": "IMPORT-ERROR",
