@@ -214,7 +214,11 @@ main() {
 
   local failed='' touched_watch=0 health_since
   # RETAIN0291: a branch name means the fetched remote branch, never a stale local branch of the same name.
-  if git -C "$repo" rev-parse --verify -q "refs/remotes/origin/$ref" >/dev/null 2>&1; then
+  # UPDATEDRY0296: a dry run only prints the lookup; it runs no git command.
+  if [ "$DRY_RUN" -eq 1 ]; then
+    echo "+ git -C $repo rev-parse --verify -q refs/remotes/origin/$ref"
+    echo "(dry run: if origin has a branch $ref, origin/$ref is deployed instead of $ref)"
+  elif git -C "$repo" rev-parse --verify -q "refs/remotes/origin/$ref" >/dev/null 2>&1; then
     ref="origin/$ref"
     echo "ref resolved to $ref ($(git -C "$repo" rev-parse --short "$ref"))"
   fi

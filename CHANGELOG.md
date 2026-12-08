@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- UPDATEDRY0296: `agentctl-update --dry-run` again runs no command: the RETAIN0291 branch lookup (`git rev-parse refs/remotes/origin/<ref>`) is printed with a note instead of being executed. / `agentctl-update --dry-run` znów nie uruchamia żadnego polecenia: wyszukiwanie gałęzi RETAIN0291 (`git rev-parse refs/remotes/origin/<ref>`) jest tylko wypisywane z adnotacją, a nie wykonywane.
+
 - GATEFIX0296-QUARANTINE: The regression catalog has a reviewed known-failure list (`QUARANTINE`: test, reason, owner, reviewer, added, expiry at most 30 days later). Every gate tier and `npm run regression` print `QUARANTINED` for each entry; only a failure of exactly that test passes, and an expired or incomplete entry fails every tier. No test is quarantined. / Katalog regresji ma przeglądaną listę znanych błędów (`QUARANTINE`: test, powód, właściciel, recenzent, data dodania, wygaśnięcie najwyżej 30 dni później). Każdy poziom bramki i `npm run regression` wypisują `QUARANTINED` dla każdego wpisu; przechodzi tylko błąd dokładnie tego testu, a wpis wygasły lub niekompletny oblewa każdy poziom. Żaden test nie jest w kwarantannie.
 
 - GATEFIX0296-P19: The P19 stdio test holds the setup until every read and a repeated confirm have answered during it, instead of asserting 5 s/2 s wall-clock budgets and a 25 s loop deadline. / Test P19 przez stdio wstrzymuje setup, aż każdy odczyt i powtórne potwierdzenie odpowiedzą w jego trakcie, zamiast sprawdzać budżety 5 s/2 s czasu rzeczywistego i 25 s limit pętli.

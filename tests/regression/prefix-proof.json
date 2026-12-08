@@ -2822,6 +2822,17 @@
       "UPDATE0278-REF: a ref missing on origin after fetch fails early with \"push it first\", before any checkout or npm step"
     ]
   },
+  "UPDATEDRY0296": {
+    "rev": "ca516b09eb8d370c01313d2887e0998eeb10d1df",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "UPDATEDRY0296: the branch lookup of --ref <branch> is printed, not run",
+      "agentctl-update: --dry-run",
+      "UPDATEDRY0296: the branch lookup of --ref <branch> is printed, not run"
+    ]
+  },
   "UPDATEREF0291": {
     "rev": "v0.27.10",
     "outcome": "FAILS",

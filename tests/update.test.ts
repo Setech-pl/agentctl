@@ -161,6 +161,7 @@ describe('agentctl-update: --dry-run', () => {
     const lines = r.stdout.split('\n').filter((l) => l.startsWith('+ '));
     assert.deepEqual(lines, [
       `+ git -C ${r.dir}/repo fetch origin`,
+      `+ git -C ${r.dir}/repo rev-parse --verify -q refs/remotes/origin/origin/main`,
       `+ git -C ${r.dir}/repo worktree add --detach ${r.stable} origin/main`,
       `+ (cd ${r.stable} && npm ci)`,
       `+ (cd ${r.stable} && npm run build)`,
@@ -172,6 +173,15 @@ describe('agentctl-update: --dry-run', () => {
     ]);
     assert.equal(fs.existsSync(r.stable), false);
     assert.match(r.stdout, /^watch restarted: yes \(dry run: would be\)$/m);
+  });
+
+  it('UPDATEDRY0296: the branch lookup of --ref <branch> is printed, not run', () => {
+    const r = runUpdate('dr-ref', ['--dry-run', '--no-watch', '--ref', 'pilot-fixes'], {}, { remoteBranches: ['main', 'pilot-fixes'] });
+    assert.equal(r.code, 0, r.stderr);
+    assert.deepEqual(r.calls, [], 'the mocks were not called');
+    assert.match(r.stdout, new RegExp(`^\\+ git -C ${r.dir}/repo rev-parse --verify -q refs/remotes/origin/pilot-fixes$`, 'm'));
+    assert.match(r.stdout, /^\(dry run: if origin has a branch pilot-fixes, origin\/pilot-fixes is deployed instead of pilot-fixes\)$/m);
+    assert.doesNotMatch(r.stdout, /^ref resolved to/m);
   });
 
   it('an existing stable copy gets a checkout --detach, not a worktree add', () => {
