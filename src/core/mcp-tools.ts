@@ -2757,10 +2757,10 @@ export async function publishMcpSnapshot(ctx: Context, rows?: StatusRow[], at?: 
   if (!signal?.aborted) await writeWatchSnapshot(ctx, snapshot);
 }
 
-export async function buildMcpSnapshot(ctx: Context, rows?: StatusRow[], at?: number, disk?: DiskReport, safeMode?: boolean, statusStats?: StatusCollectStats): Promise<object> {
+export async function buildMcpSnapshot(ctx: Context, rows?: StatusRow[], at?: number, disk?: DiskReport, safeMode?: boolean, statusStats?: StatusCollectStats, records?: readonly TaskRecord[]): Promise<object> {
   const deps: McpDeps = { context: () => ctx, notify: async () => {} };
   const observed = rows ?? await collectStatus(ctx, {archived: true});
-  const live = await liveWindows(ctx, observed);
+  const live = await liveWindows(ctx, observed, undefined, false, records);
   const queue = await runQueueList(deps, {}, {rows: observed, live});
   const capacity = await collectCapacityFull(ctx, {diskBudgetMs: DISK_BUDGET_MS, cachedOnly: true, save: false, rows: observed, live, disk});
   const limits = collectLimits(ctx.config, live, ctx.runner.now(), true, observed);

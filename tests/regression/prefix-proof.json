@@ -1867,6 +1867,18 @@
       "PERF0279: the perf holder is shown with its state, said once after holder_wait_max, freed by its report; exclusive: false shares the host"
     ]
   },
+  "PERF0306": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "PERF0306: an unchanged TASK.md is not opened and parsed again; a rewrite is read on the next call",
+      "PERF0306: watch hands its task inventory to maintenance children, starts no sizes child per tick and reads no unchanged header on warm ticks",
+      "PERF0306: an unchanged TASK.md is not opened and parsed again; a rewrite is read on the next call",
+      "PERF0306: watch hands its task inventory to maintenance children, starts no sizes child per tick and reads no unchanged header on warm ticks"
+    ]
+  },
   "PLANWAIT0279": {
     "rev": "v0.27.8",
     "outcome": "IMPORT-ERROR",

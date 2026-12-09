@@ -3,18 +3,28 @@ import type { AutoGcVolume } from './auto-gc.ts';
 import type { Context } from './context.ts';
 import type { DiskReport } from './disk.ts';
 import type { StatusCollectStats, StatusRow } from './status.ts';
+import type { TaskRecord } from './taskstore.ts';
 import { commandStage } from './command-stage.ts';
 
 export const WATCH_SIZE_TIMEOUT_S = 120;
 
-type Job =
-  | { kind: 'disk' | 'sizes' | 'integration' | 'status' }
+/**
+ * PERF0306: the watcher's own task inventory (incremental by changed folder). A child that gets it does not list and read every
+ * TASK.md again: a fresh process has no parse cache, so each disk, sizes or integration job read all current and archived headers.
+ */
+export interface JobRecords { current: TaskRecord[]; archived?: TaskRecord[] }
+
+type Job = (
+  | { kind: 'disk' | 'sizes' | 'integration' }
+  /** PERF0306: with `snapshot`, the same child also builds the MCP snapshot of these rows (one Node process per sample, not two). */
+  | { kind: 'status'; snapshot?: { disk: DiskReport; safeMode: boolean } }
   | { kind: 'auto-gc'; volumes: AutoGcVolume[]; held: boolean }
   | { kind: 'reports'; windows: string[] }
-  | { kind: 'snapshot'; rows: StatusRow[]; disk?: DiskReport; safeMode?: boolean; statusStats?: StatusCollectStats | undefined };
+  | { kind: 'snapshot'; rows: StatusRow[]; disk?: DiskReport; safeMode?: boolean; statusStats?: StatusCollectStats | undefined }
+) & { records?: JobRecords };
 
 type Result<J extends Job> = J extends {kind: 'disk'} ? DiskReport
-  : J extends {kind: 'status'} ? {rows: StatusRow[]; stats?: StatusCollectStats}
+  : J extends {kind: 'status'} ? {rows: StatusRow[]; stats?: StatusCollectStats; snapshot?: Record<string, unknown>}
   : J extends {kind: 'snapshot'} ? object
   : null;
 

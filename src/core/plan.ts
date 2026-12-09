@@ -22,7 +22,7 @@ import { explicitOnlyModel } from './matrix.ts';
 import { slotHolders } from './limits.ts';
 import { collectStatus } from './status.ts';
 import type { StatusRow } from './status.ts';
-import { listTaskRecords, readTaskRecord } from './taskstore.ts';
+import { listTaskRecords, readTaskRecord, type TaskRecord } from './taskstore.ts';
 import { AgentctlError, Problems } from './util.ts';
 
 export interface PlanOptions {
@@ -58,14 +58,16 @@ export interface PlanOptions {
 const label = (o: Order): string => `${o.agent} ${formatModelEffort(o)}`;
 
 /** Windows currently in the session, each tagged with the agent that agentctl started in it, then the places held by reservations and external sessions. */
-export async function liveWindows(ctx: Context, knownRows?: StatusRow[], ignoreReservation?: string, cachedHosts = false): Promise<LiveWindow[]> {
+export async function liveWindows(ctx: Context, knownRows?: StatusRow[], ignoreReservation?: string, cachedHosts = false, knownRecords?: readonly TaskRecord[]): Promise<LiveWindow[]> {
   const names = knownRows ? [...new Set(knownRows.filter(r => r.window === 'alive').map(r => r.windowName))] : (cachedHosts ? [...await ctx.localTmux.windows(), ...await ctx.hosts.windows(true)] : await ctx.tmux.windows()).filter(w => w.exitCode === undefined).map(w => w.plain);
   if (!knownRows && ctx.hosts.hasTrackedHosts()) {
     for (const record of listTaskRecords(ctx.config)) {
       if (record.host && !record.closed && !record.cancelled && ctx.hosts.connection(record.host).unreachable && !names.includes(record.window)) names.push(record.window);
     }
   }
-  const records = names.flatMap(window => { const record = readTaskRecord(ctx.config, window); return record ? [record] : []; });
+  // PERF0306: a caller that holds the current records (the watch status child) gives them; others read each live header.
+  const given = knownRecords ? new Map(knownRecords.map(record => [record.window, record])) : undefined;
+  const records = names.flatMap(window => { const record = given ? given.get(window) : readTaskRecord(ctx.config, window); return record ? [record] : []; });
   const agentByWindow = new Map(records.filter(r => r.agent !== 'unknown').map(r => [r.window, r.agent as AgentName]));
   const recordByWindow = new Map(records.map(r => [r.window, r]));
   const neverReady = (window: string): boolean => {

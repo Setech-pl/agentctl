@@ -29,6 +29,10 @@ async function main(): Promise<unknown> {
     config: GlobalConfig; job: Parameters<typeof watchMaintenance>[1];
   };
   const ctx = new Context(new RealRunner(true), config, line => process.stderr.write(line + '\n'));
+  // PERF0306: the watcher's inventory when it sent one; a scan of both stores otherwise.
+  const given = job.records;
+  const inventory = async () => given ? {current: given.current, archived: given.archived ?? [], all: [...given.current, ...given.archived ?? []]} : snapshotRecords(config, true);
+  const current = async () => given ? {current: given.current, archived: []} : currentRecords(config, true);
   if (job.kind === 'auto-gc' || job.kind === 'integration') {
     // A queued maintenance job must not keep applying the old policy after a reload.
     const configChanged = () => {
@@ -48,27 +52,29 @@ async function main(): Promise<unknown> {
   const run = async () => {
     switch (job.kind) {
       case 'disk':
-        return collectDisk(ctx, undefined, {records: (await snapshotRecords(config, true)).all, asyncPaths: true});
+        return collectDisk(ctx, undefined, {records: (await inventory()).all, asyncPaths: true});
       case 'sizes':
         config.disk.measurementTimeoutS = Math.min(config.disk.measurementTimeoutS, WATCH_SIZE_TIMEOUT_S);
-        await refreshDiskMeasurements(ctx, (await snapshotRecords(config, true)).all, config.disk.workers);
+        await refreshDiskMeasurements(ctx, (await inventory()).all, config.disk.workers);
         return null;
       case 'integration':
         restoreDiskMeasurements(ctx);
         configureMeasurements(config.disk);
-        await withCommandStage(120_000, stop.signal, async () => watchIntegrationGc(ctx, stop.signal, await snapshotRecords(config, true)));
+        await withCommandStage(120_000, stop.signal, async () => watchIntegrationGc(ctx, stop.signal, await inventory()));
         return null;
       case 'auto-gc':
         await runAutoGc(ctx, job.volumes, job.held, stop.signal, false);
         return null;
       case 'status': {
         // RETAIN0291: archived tasks are history; reading them every tick starved watch with thousands of records.
-        const rows = await collectStatus(ctx, {progress: false, archived: false, verifyWatchLoss: true, watchPanes: true, records: await currentRecords(config, true), watchClosedRows: new WeakMap()});
-        return {rows, stats: statusCollectStats()};
+        const rows = await collectStatus(ctx, {progress: false, archived: false, verifyWatchLoss: true, watchPanes: true, records: await current(), watchClosedRows: new WeakMap()});
+        const stats = statusCollectStats();
+        const snapshot = job.snapshot && !stop.signal.aborted ? await buildMcpSnapshot(ctx, rows, undefined, job.snapshot.disk, job.snapshot.safeMode, stats, given?.current) : undefined;
+        return {rows, stats, ...(snapshot ? {snapshot} : {})};
       }
       case 'reports': {
         const active = new Set(job.windows);
-        for (const record of (await currentRecords(config, true)).current) {
+        for (const record of (await current()).current) {
           if (stop.signal.aborted) break;
           if (active.has(record.window) && !record.closed && !record.cancelled) await syncWatchReport(ctx, record);
         }

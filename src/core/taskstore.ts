@@ -275,8 +275,39 @@ export function renderFollowUp(prompt: string, whenIso: string): string {
   return `\n\n## Follow-up sent ${whenIso}\n\n${prompt.trim()}\n`;
 }
 
+/**
+ * PERF0306: parsed headers by file identity (path + fileVersion: device, inode, size, mtime, ctime). An unchanged TASK.md is never
+ * read or parsed again by any caller of readRecordFile/readRecordFileAsync (watch read the 25 live headers twice per tick). A racily
+ * recent change has no reusable version and is read again. Callers get a copy: they may annotate it.
+ */
+const headerFiles = new Map<string, { version: string; record: TaskRecord }>();
+const HEADER_FILES_MAX = 4096;
+
+function cachedHeader(file: string, st: fs.BigIntStats | undefined): { version?: string; record?: TaskRecord } {
+  const version = st && st.isFile() ? fileVersion(st) : undefined;
+  if (version === undefined) { headerFiles.delete(file); return {}; }
+  const hit = headerFiles.get(file);
+  return hit?.version === version ? { version, record: structuredClone(hit.record) } : { version };
+}
+
+function storeHeader(file: string, version: string | undefined, record: TaskRecord | undefined): TaskRecord | undefined {
+  if (version === undefined || !record) return record;
+  headerFiles.delete(file);
+  headerFiles.set(file, { version, record: structuredClone(record) });
+  if (headerFiles.size > HEADER_FILES_MAX) headerFiles.delete(headerFiles.keys().next().value!);
+  return record;
+}
+
 /** Read only the YAML envelope, never the prompt/follow-up body (which may be megabytes). */
 export function readRecordFile(file: string): TaskRecord | undefined {
+  let st: fs.BigIntStats | undefined;
+  try { st = fs.statSync(file, { bigint: true }); } catch { headerFiles.delete(file); return undefined; }
+  const cached = cachedHeader(file, st);
+  if (cached.record) return cached.record;
+  return storeHeader(file, cached.version, readRecordFileUncached(file));
+}
+
+function readRecordFileUncached(file: string): TaskRecord | undefined {
   let fd: number | undefined;
   try {
     fd = fs.openSync(file, 'r');
@@ -302,7 +333,16 @@ export function readTaskRecord(config: GlobalConfig, window: string): TaskRecord
 }
 
 /** Async header reads keep watch timers responsive when the state volume stalls. */
-export async function readRecordFileAsync(file: string): Promise<TaskRecord | undefined> {
+export async function readRecordFileAsync(file: string, known?: fs.BigIntStats): Promise<TaskRecord | undefined> {
+  // A scan that has just taken the file's (l)stat passes it: no second stat per header.
+  const st = known ?? await fs.promises.stat(file, { bigint: true }).catch(() => undefined);
+  if (!st) { headerFiles.delete(file); return undefined; }
+  const cached = cachedHeader(file, st);
+  if (cached.record) return cached.record;
+  return storeHeader(file, cached.version, await readRecordFileAsyncUncached(file));
+}
+
+async function readRecordFileAsyncUncached(file: string): Promise<TaskRecord | undefined> {
   const fd = await fs.promises.open(file, 'r').catch(() => undefined);
   if (!fd) return;
   try {
@@ -502,6 +542,7 @@ const activeRecordIndexes = new Map<string, Set<TaskRecordIndex>>();
 /** A committed local write is visible before the filesystem watch notification arrives. */
 export function invalidateTaskRecord(file: string): void {
   const directory = path.dirname(file), root = path.dirname(directory);
+  parsedHeaders.delete(file);
   recordScanCache.get(root)?.delete(file);
   for (const index of activeRecordIndexes.get(root) ?? []) index.markChanged(path.basename(directory));
 }
@@ -561,7 +602,7 @@ export async function scanRecordsIn(dir: string, asyncIO: boolean): Promise<Task
       } else {
         let record: TaskRecord | undefined;
         try {
-          record = asyncIO ? await readRecordFileAsync(file) : readRecordFile(file);
+          record = asyncIO ? await readRecordFileAsync(file, st) : readRecordFile(file);
         } catch {
           record = undefined;
         }
@@ -667,7 +708,7 @@ export class TaskRecordIndex {
       const version = stat && fileVersion(stat);
       const files = recordScanCache.get(root);
       const cached = files?.get(file);
-      const record = !stat ? undefined : version !== undefined && cached?.version === version ? cached.record : await readRecordFileAsync(file);
+      const record = !stat ? undefined : version !== undefined && cached?.version === version ? cached.record : await readRecordFileAsync(file, stat);
       if (this.generation !== generation) return;
       if (stat) files?.set(file, {version, record});
       else files?.delete(file);

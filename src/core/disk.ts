@@ -245,6 +245,23 @@ async function persistDiskMeasurements(ctx: Context, records?: TaskRecord[]): Pr
 const refreshing = new Set<string>();
 const refreshed = new Map<string, number>();
 const WORKTREE_REFRESH_MS = 60 * 60_000;
+/**
+ * PERF0306: whether refreshDiskMeasurements would measure anything, from the persisted samples only (no walk, no per-path stat).
+ * Watch asks before it starts a sizes child. A worktree whose identity changed is caught by the periodic child.
+ */
+export function diskMeasurementsDue(ctx: Context, records: readonly TaskRecord[], now = ctx.runner.now()): boolean {
+  restoreDiskMeasurements(ctx);
+  for (const record of records) {
+    if (record.host) continue;
+    for (const {worktree} of record.repos) {
+      const failure = failedMeasurements.get(worktree);
+      if (failure !== undefined && now - failure < WORKTREE_REFRESH_MS) continue;
+      const at = lastMeasurement(worktree)?.at;
+      if (at === undefined || now - at >= WORKTREE_REFRESH_MS) return true;
+    }
+  }
+  return false;
+}
 /** A small batch per tick, oldest first, sharing the existing bounded worker pool. A failed path cannot starve its peers. */
 export async function refreshDiskMeasurements(ctx: Context, records?: TaskRecord[], batchLimit = Math.min(32, ctx.config.disk.workers * 4)): Promise<void> {
   const key = ctx.config.path, now = ctx.runner.now();

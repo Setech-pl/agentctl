@@ -25,7 +25,7 @@ import { reviewTick } from './review.ts';
 import { journalOutputs } from './outputs.ts';
 import { deliverPendingPrompt } from './prompt-delivery.ts';
 import { overloadTick } from './overload.ts';
-import { collectDisk, diskTick, refreshHostHealth, type DiskReport } from './disk.ts';
+import { collectDisk, diskMeasurementsDue, diskTick, DISK_INTERVAL_MS, refreshHostHealth, type DiskReport } from './disk.ts';
 import { autoGcIdle, hostAutoGc } from './auto-gc.ts';
 import { WATCH_STEP_TIMEOUT_MS, WatchStalled, WatchSteps, type WatchStepObserver } from './watch-steps.ts';
 import { RealRunner } from './runner.ts';
@@ -105,11 +105,15 @@ export class WatchMemory {
   statusSweep?: { config: GlobalConfig; rows: StatusRow[] } | undefined;
   statusSample?: Promise<StatusRow[]> | undefined;
   statusStats?: StatusCollectStats | undefined;
+  /** PERF0306: the snapshot built by the status child with its rows. */
+  statusSnapshot?: {rows: StatusRow[]; snapshot: Record<string, unknown>; config: GlobalConfig; at: number} | undefined;
   diskSample?: Promise<DiskReport> | undefined;
   diskReading?: {config: GlobalConfig; report: DiskReport};
   snapshot?: Record<string, unknown>;
   snapshotHeartbeatWrite?: Promise<void>;
   sizeSample?: Promise<void> | undefined;
+  /** PERF0306: when this watcher last started a sizes child. */
+  sizesAt = -Infinity;
   integrationAt = -Infinity;
   /** RETAIN0291: last automatic archive of old closed tasks. */
   archiveAt = -Infinity;
@@ -359,6 +363,10 @@ async function syncWaitingReports(ctx: Context, rows: StatusRow[], records: Read
   return copied;
 }
 
+/** PERF0306: at most one sizes child per minute when measurements are due (a path that never records a result must not spawn one per tick). */
+const SIZES_MIN_INTERVAL_MS = 60_000;
+const placeholderDisk = (now = Date.now()): DiskReport => ({volumes: [], worktreeBytes: null, level: 'unknown', measuredAt: new Date(now).toISOString()});
+
 export interface TickOptions {
   /** This very agentctl as a command line: the click action of a notification runs `attach` with it. */
   self?: SelfArgv | undefined;
@@ -398,8 +406,15 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
   const inventory = () => memory.inventory(ctx);
   const collect = async () => {
     if (isolated) {
-      return memory.statusSample ??= watchMaintenance(ctx, {kind: 'status'}, 90_000, options.signal)
-        .then(sample => { memory.statusStats = sample.stats; return sample.rows; })
+      // PERF0306: the status child also builds the snapshot of its rows; snapshot preparation uses it instead of another child.
+      const config = ctx.config;
+      const disk = memory.diskReading?.config === config ? memory.diskReading.report : placeholderDisk(ctx.runner.now());
+      return memory.statusSample ??= statusInventory().then(({current}) => watchMaintenance(ctx, {kind: 'status', records: {current}, snapshot: {disk, safeMode: options.safeMode === true}}, 90_000, options.signal))
+        .then(sample => {
+          memory.statusStats = sample.stats;
+          memory.statusSnapshot = sample.snapshot ? {rows: sample.rows, snapshot: sample.snapshot, config, at: ctx.runner.now()} : undefined;
+          return sample.rows;
+        })
         .finally(() => { memory.statusSample = undefined; });
     }
     if (memory.closedConfig !== ctx.config) {
@@ -425,14 +440,21 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
     if (memory.diskReading?.config === config && ctx.runner.now() - Date.parse(memory.diskReading.report.freeMeasuredAt ?? '') < 60_000) {
       return memory.diskReading.report;
     }
-    return memory.diskSample ??= watchMaintenance(ctx, {kind: 'disk'}, WATCH_STEP_TIMEOUT_MS - 1000, options.signal)
+    return memory.diskSample ??= inventory().then(({current, archived}) => watchMaintenance(ctx, {kind: 'disk', records: {current, archived}}, WATCH_STEP_TIMEOUT_MS - 1000, options.signal))
       .then(report => {
         if (ctx.config === config) memory.diskReading = {config, report};
         return report;
       }).finally(() => { memory.diskSample = undefined; });
   };
-  const measure = () => memory.sizeSample ??= watchMaintenance(ctx, {kind: 'sizes'}, (WATCH_SIZE_TIMEOUT_S + 10) * 1000, options.signal)
-    .then(() => {}).finally(() => { memory.sizeSample = undefined; });
+  // PERF0306: a sizes child only when a worktree measurement is due (or every DISK_INTERVAL_MS for changed worktree identities),
+  // not a new Node process on every tick that found nothing to measure.
+  const measure = () => memory.sizeSample ??= inventory().then(async ({current, archived}) => {
+    const now = ctx.runner.now();
+    const elapsed = now - memory.sizesAt;
+    if (elapsed < DISK_INTERVAL_MS && (elapsed < SIZES_MIN_INTERVAL_MS || !diskMeasurementsDue(ctx, [...current, ...archived], now))) return;
+    memory.sizesAt = now;
+    await watchMaintenance(ctx, {kind: 'sizes', records: {current, archived}}, (WATCH_SIZE_TIMEOUT_S + 10) * 1000, options.signal);
+  }).finally(() => { memory.sizeSample = undefined; });
   const startLog = async (text: string): Promise<void> => {
     await ctx.runner.appendFile(watchLogPath(ctx), `${new Date(ctx.runner.now()).toISOString()}  ${text}\n`);
     ctx.out(text);
@@ -550,7 +572,7 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
   }, 'status collection');
   if (isolated) stage('report discovery', async signal => {
     const windows = activeRows()?.filter(row => !row.archived && row.report !== 'yes').map(row => row.windowName);
-    if (windows?.length) await watchMaintenance(ctx, {kind: 'reports', windows}, WATCH_STEP_TIMEOUT_MS - 1000, signal);
+    if (windows?.length) await watchMaintenance(ctx, {kind: 'reports', windows, records: {current: (await inventory()).current}}, WATCH_STEP_TIMEOUT_MS - 1000, signal);
   }, 'status collection');
   for (const [name, run] of [
     ['limited recovery', (rows: StatusRow[]) => limitedTick(ctx, rows, notifier)],
@@ -661,12 +683,14 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
       if (publishSignal.aborted) return;
       if (isolated || options.safeMode) {
         const config = ctx.config;
-        const sample = memory.diskReading?.config === config ? memory.diskReading.report
-          : {volumes: [], worktreeBytes: null, level: 'unknown' as const, measuredAt: new Date(ctx.runner.now()).toISOString()};
-        const snapshot = isolated
+        const sample = memory.diskReading?.config === config ? memory.diskReading.report : placeholderDisk(ctx.runner.now());
+        // The snapshot the status child built for exactly these rows during this tick (a sweep kept from an earlier tick is rebuilt).
+        const built = memory.statusSnapshot;
+        const ready = isolated && built?.rows === rows && built.config === config && built.at >= tickAt ? built.snapshot : undefined;
+        const snapshot = ready ?? (isolated
           ? await watchMaintenance(ctx, {kind: 'snapshot', rows, disk: sample, safeMode: options.safeMode === true, statusStats: memory.statusStats}, WATCH_STEP_TIMEOUT_MS, publishSignal)
             .catch(error => { if (!publishSignal.aborted) throw error; })
-          : await buildMcpSnapshot(ctx, rows, undefined, sample, options.safeMode);
+          : await buildMcpSnapshot(ctx, rows, undefined, sample, options.safeMode));
         if (!snapshot || ctx.config !== config || publishSignal.aborted) return;
         if (options.backgroundStarts) prepared = snapshot as Record<string, unknown>;
         else await writeWatchSnapshot(ctx, snapshot);
@@ -693,7 +717,8 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
     const now = ctx.runner.now();
     if (now - memory.integrationAt < 5 * 60_000) return;
     memory.integrationAt = now;
-    await watchMaintenance(ctx, {kind: 'integration'}, 120_000, AbortSignal.any([signal, ...(options.signal ? [options.signal] : [])]));
+    const {current, archived} = await inventory();
+    await watchMaintenance(ctx, {kind: 'integration', records: {current, archived}}, 120_000, AbortSignal.any([signal, ...(options.signal ? [options.signal] : [])]));
   });
   if (isolated) stages.get('integration GC proposals')!.budget = 121_000;
   if (options.safeMode) {
