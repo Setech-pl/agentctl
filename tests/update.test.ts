@@ -7,6 +7,26 @@ import { REPO_ROOT, useScratch } from './helpers.ts';
 
 const scratch = useScratch();
 const SCRIPT = path.join(REPO_ROOT, 'bin', 'agentctl-update');
+const PREVIOUS = '0123456789012345678901234567890123456789';
+const CANDIDATE = 'abcdefabcdefabcdefabcdefabcdefabcdefabcd';
+const TAG_OBJECT = 'fedcbafedcbafedcbafedcbafedcbafedcbafedc';
+const FETCH = 'fetch --prune --tags origin +refs/heads/*:refs/remotes/origin/* +refs/tags/*:refs/agentctl/origin-tags/*';
+
+interface UpdateFixture {
+  localBranches?: string[];
+  remoteBranches?: string[];
+  requiredOnly?: boolean;
+  stableExists?: boolean;
+  dirty?: boolean;
+  windows?: string;
+  doctorRc?: number;
+  healthRc?: number;
+  advancing?: boolean;
+  slowRestart?: boolean;
+  mutateConfig?: boolean;
+  backups?: boolean;
+  script?: string;
+}
 
 interface Run {
   code: number | null;
@@ -20,7 +40,7 @@ interface Run {
  * Run the script with fake git, npm and tmux in front of PATH: they only log their arguments (and fake a few answers),
  * so no real git, npm or tmux is involved. A `worktree add` creates the stable dir with a fake bin/agentctl.ts.
  */
-function runUpdate(name: string, args: string[], env: Record<string, string> = {}, opts: { missingRef?: boolean; requiredOnly?: boolean; stableExists?: boolean; dirty?: boolean; windows?: string; doctorRc?: number; healthRc?: number; mutateConfig?: boolean; script?: string; /** Branches the fake origin has (refs/remotes/origin/<name>); default: main. */ remoteBranches?: string[] } = {}): Run & { dir: string; stable: string } {
+function runUpdate(name: string, args: string[], env: Record<string, string> = {}, opts: UpdateFixture = {}): Run & { dir: string; stable: string } {
   const dir = scratch.sub(name);
   const bin = path.join(dir, 'fakebin');
   const log = path.join(dir, 'calls.log');
@@ -32,6 +52,7 @@ function runUpdate(name: string, args: string[], env: Record<string, string> = {
 echo "agentctl $*" >> "${log}"
 case "$1" in
   doctor) case "$2" in --help) ${opts.requiredOnly ? 'echo "  --required-only  exit non-zero only for required checks"' : ':'}; exit 0 ;; --required-only) echo "WARNING: optional checks failed (project links)"; exit 0 ;; esac; exit ${opts.doctorRc ?? 0} ;;
+  watch) : > "${dir}/watch-launched" ;;
   upgrade-health)
     ${opts.mutateConfig ? `printf 'changed by candidate\n' > "${config}"` : ':'}
     ${opts.healthRc ? 'echo "watch snapshot stale" >&2' : ':'}
@@ -48,14 +69,35 @@ exit 0
     `#!/bin/sh
 echo "git $*" >> ${log}
 case "$*" in
-  *"worktree add"*) mkdir -p "$6/dist/bin" ; cp ${path.join(dir, 'fake-agentctl')} "$6/dist/bin/agentctl.js"; cp ${path.join(dir, 'fake-package.json')} "$6/package.json" ;;
+  *"fetch --prune --tags origin "*) : > "${dir}/pruned" ;;
+  *"worktree add"*.backup.*/tree*) mkdir -p "$6" ;;
+  *"worktree add"*) mkdir -p "$6/dist/bin"; cp "${dir}/fake-agentctl" "$6/dist/bin/agentctl.js"; cp "${dir}/fake-package.json" "$6/package.json"; ln -s "${dir}/fake-core" "$6/dist/src" ;;
   *"status --porcelain"*) ${opts.dirty ? 'echo " M src/cli.ts"' : 'true'} ;;
   *"checkout "*) case "$*" in *"checkout --detach "*) true ;; *) echo "already used by worktree" >&2; exit 128 ;; esac ;;
-  *"rev-parse --verify -q refs/remotes/origin/"*) for a; do r="$a"; done; case " ${(opts.remoteBranches ?? ['main']).join(' ')} " in *" \${r#refs/remotes/origin/} "*) exit 0 ;; *) exit 1 ;; esac ;;
-  *"rev-parse --short"*) echo "0123456" ;;
+  *"show-ref --verify --hash refs/remotes/origin/"*)
+    for a; do r="$a"; done
+    if [ ! -e "${dir}/pruned" ]; then
+      case "$r" in */gone) echo "${PREVIOUS}"; exit 0 ;; *) exit 1 ;; esac
+    fi
+    case " ${(opts.remoteBranches ?? ['main']).join(' ')} " in
+      *" \${r#refs/remotes/origin/} "*) echo "${CANDIDATE}"; exit 0 ;;
+      *) exit 1 ;;
+    esac ;;
+  *"show-ref --verify --hash refs/agentctl/origin-tags/"*)
+    case "$*" in *"/v0.27.2"|*"/v1.2") echo "${TAG_OBJECT}"; exit 0 ;; *) exit 1 ;; esac ;;
+  *"rev-parse --disambiguate=${CANDIDATE}"*) echo "${CANDIDATE}" ;;
+  *"rev-parse --verify --quiet --end-of-options "*) echo "${CANDIDATE}" ;;
   *"log -1"*) echo "abc1234 Some commit title" ;;
-  *"rev-parse --verify --quiet"*) ${opts.missingRef ? 'exit 1' : 'echo 0123456789012345678901234567890123456789'} ;;
-  *"rev-parse HEAD"*) echo "0123456789012345678901234567890123456789" ;;
+  *"rev-parse --verify --quiet "*)
+    for a; do r="$a"; done
+    case "$r" in
+      'origin/main^{commit}'|'v0.27.2^{commit}'|${CANDIDATE}'^{commit}') echo "${CANDIDATE}"; exit 0 ;;
+    esac
+    case " ${(opts.localBranches ?? []).join(' ')} " in
+      *" \${r%\^\{commit\}} "*) echo "${PREVIOUS}"; exit 0 ;;
+    esac
+    exit 1 ;;
+  *"rev-parse HEAD"*) echo "${PREVIOUS}" ;;
 esac
 exit 0
 `,
@@ -65,7 +107,7 @@ exit 0
     path.join(bin, 'tmux'),
     `#!/bin/sh
 case "$1" in
-  has-session) exit 0 ;;
+  has-session) echo "tmux has-session" >> ${log}; exit 0 ;;
   list-windows) case \"$*\" in *\"$(printf '\\t')\"*) ;; *) exit 1 ;; esac; printf '${opts.windows ?? 'watch\\nnc-1\\n'}' ; exit 0 ;;
   *) echo "tmux $*" >> ${log} ;;
 esac
@@ -73,13 +115,33 @@ exit 0
 `,
   );
   write(path.join(dir, 'fake-agentctl'), fakeAgentctl);
+  const fakeCore = path.join(dir, 'fake-core/core');
+  fs.mkdirSync(fakeCore, {recursive: true});
+  fs.copyFileSync(path.join(REPO_ROOT, 'tests/fixtures/update-health.mjs'), path.join(dir, 'update-health.mjs'));
+  for (const mod of ['config', 'context', 'runner', 'version', 'watch-snapshot', 'canary', 'queue']) {
+    fs.symlinkSync('../../update-health.mjs', path.join(fakeCore, mod + '.js'));
+  }
+  fs.writeFileSync(path.join(dir, 'health-options.json'), JSON.stringify(opts));
   fs.writeFileSync(path.join(dir, 'fake-package.json'), '{"version":"0.27.2"}');
   fs.mkdirSync(path.dirname(config), {recursive: true});
   fs.writeFileSync(config, 'original config\n');
   if (opts.stableExists) {
     fs.mkdirSync(path.join(stable, 'dist', 'bin'), { recursive: true });
     write(path.join(stable, 'dist', 'bin', 'agentctl.js'), fakeAgentctl);
+    fs.symlinkSync(path.join(dir, 'fake-core'), path.join(stable, 'dist/src'));
     fs.copyFileSync(path.join(dir, 'fake-package.json'), path.join(stable, 'package.json'));
+  }
+  if (opts.backups) {
+    for (let i = 1; i <= 5; i++) {
+      const root = stable + '.backup.' + String(i).padStart(8, '0');
+      fs.mkdirSync(path.join(root, 'tree'), {recursive: true});
+      fs.writeFileSync(path.join(root, 'stable-path'), stable + '\n');
+      fs.utimesSync(root, i, i);
+    }
+    fs.symlinkSync(path.basename(stable) + '.backup.00000001/tree', stable + '.previous');
+    const foreign = stable + '.backup.foreign1';
+    fs.mkdirSync(path.join(foreign, 'tree'), {recursive: true});
+    fs.writeFileSync(path.join(foreign, 'stable-path'), 'another checkout\n');
   }
   const r = spawnSync('bash', [opts.script ?? SCRIPT, ...args], {
     encoding: 'utf8',
@@ -93,17 +155,42 @@ describe('agentctl-update: paths', () => {
   it('existing stable worktree updates without claiming a branch already occupied elsewhere', () => {
     const r = runUpdate('occupied-worktree', ['--no-watch', '--no-link'], {}, { stableExists: true });
     assert.equal(r.code, 0, r.stderr);
-    assert.ok(r.calls.some((c) => c.endsWith('checkout --detach origin/main')));
+    assert.ok(r.calls.some((c) => c.endsWith('checkout --detach ' + CANDIDATE)));
   });
-  it('UPDATEREF0291: a branch name deploys the fetched origin/<branch>, a tag or the default origin/main stays as given', () => {
-    const branch = runUpdate('remote-branch', ['--no-watch', '--no-link', '--ref', 'pilot-fixes'], {}, { remoteBranches: ['main', 'pilot-fixes'] });
-    assert.equal(branch.code, 0, branch.stderr);
-    assert.match(branch.stdout, /^ref resolved to origin\/pilot-fixes \(0123456\)$/m);
-    assert.ok(branch.calls.some((c) => c.endsWith(`worktree add --detach ${branch.stable} origin/pilot-fixes`)), branch.calls.join('\n'));
-    const tag = runUpdate('remote-tag', ['--no-watch', '--no-link', '--ref', 'v1.2']);
-    assert.equal(tag.code, 0, tag.stderr);
-    assert.ok(tag.calls.some((c) => c.endsWith(`worktree add --detach ${tag.stable} v1.2`)), tag.calls.join('\n'));
+  it('UPDATEREF0291: a divergent local branch deploys the fetched remote SHA', () => {
+    const run = runUpdate('divergent', ['--no-watch', '--no-link', '--ref', 'pilot-fixes'], {},
+      {localBranches: ['pilot-fixes'], remoteBranches: ['pilot-fixes']});
+    assert.equal(run.code, 0, run.stderr);
+    assert.ok(run.calls.includes(`git -C ${run.dir}/repo worktree add --detach ${run.stable} ${CANDIDATE}`));
   });
+
+  it('UPDATEREF0304: resolves remote-only branches and tags and accepts positional refs', () => {
+    const args = ['--no-watch', '--no-link'];
+    for (const [name, ref] of [
+      ['remote-only', ['--ref', 'pilot-fixes']],
+      ['positional-branch', ['pilot-fixes']],
+      ['bare-sha', [CANDIDATE]],
+      ['tag', ['--ref', 'v1.2']],
+    ] as const) {
+      const run = runUpdate(name, [...args, ...ref], {}, {remoteBranches: ['pilot-fixes']});
+      assert.equal(run.code, 0, run.stderr);
+      assert.match(run.stdout, new RegExp(`^ref resolved to ${CANDIDATE}$`, 'm'));
+      assert.ok(run.calls[0]?.endsWith(FETCH));
+      assert.ok(run.calls.includes(`git -C ${run.dir}/repo worktree add --detach ${run.stable} ${CANDIDATE}`));
+    }
+  });
+
+  it('UPDATEREF0304: pruning rejects a deleted branch even with a same-named local branch', () => {
+    const args = ['--no-watch', '--no-link'];
+    const deleted = runUpdate('deleted', [...args, '--ref', 'gone'], {}, {localBranches: ['gone'], stableExists: true});
+    assert.equal(deleted.code, 1, deleted.stdout);
+    assert.match(deleted.stderr, /ref gone not found on origin/);
+    assert.ok(!deleted.calls.some(call => /worktree add|checkout|^npm /.test(call)));
+    const unknownSha = runUpdate('unknown-sha', [...args, 'a'.repeat(40)]);
+    assert.equal(unknownSha.code, 1);
+    assert.equal(fs.existsSync(unknownSha.stable), false);
+  });
+
   it('0173-10: restarts renamed watch and board through role-aware CLI commands', () => {
     const r = runUpdate('renamed-watch', ['--no-link'], {}, { windows: '@7\\tchanged title\\twatch\\n@8\\tother\\tboard\\n' });
     assert.equal(r.code, 0, r.stderr);
@@ -142,7 +229,7 @@ describe('agentctl-update: paths', () => {
 
   it('--ref and --ref=<ref> choose what is installed; --help and unknown flags', () => {
     assert.match(runUpdate('up4', ['--dry-run', '--ref', 'pilot-fixes']).stdout, /^ref:    pilot-fixes$/m);
-    assert.match(runUpdate('up4b', ['--dry-run', '--ref=v1.2']).stdout, /worktree add --detach \S+ v1\.2$/m);
+    assert.match(runUpdate('up4b', ['--dry-run', '--ref=v1.2']).stdout, /worktree add --detach \S+ candidate-sha$/m);
     const help = runUpdate('up4c', ['--help']);
     assert.equal(help.code, 0);
     assert.match(help.stdout, /--ref <ref>/);
@@ -160,15 +247,14 @@ describe('agentctl-update: --dry-run', () => {
     assert.deepEqual(r.calls, [], 'the mocks were not called');
     const lines = r.stdout.split('\n').filter((l) => l.startsWith('+ '));
     assert.deepEqual(lines, [
-      `+ git -C ${r.dir}/repo fetch origin`,
-      `+ git -C ${r.dir}/repo rev-parse --verify -q refs/remotes/origin/origin/main`,
-      `+ git -C ${r.dir}/repo worktree add --detach ${r.stable} origin/main`,
+      `+ git -C ${r.dir}/repo ${FETCH.replaceAll('*', '\\*')}`,
+      `+ git -C ${r.dir}/repo show-ref --verify --hash refs/remotes/origin/main`,
+      `+ git -C ${r.dir}/repo worktree add --detach ${r.stable} candidate-sha`,
       `+ (cd ${r.stable} && npm ci)`,
       `+ (cd ${r.stable} && npm run build)`,
       `+ (cd ${r.stable} && npm link)`,
       `+ ${r.stable}/dist/bin/agentctl.js doctor`,
       `+ ${r.stable}/dist/bin/agentctl.js watch --tmux --restart`,
-      `+ ${r.stable}/dist/bin/agentctl.js upgrade-health --expect candidate-version --since upgrade-start-ms`,
       `+ ${r.stable}/dist/bin/agentctl.js mcp check`,
     ]);
     assert.equal(fs.existsSync(r.stable), false);
@@ -179,17 +265,17 @@ describe('agentctl-update: --dry-run', () => {
     const r = runUpdate('dr-ref', ['--dry-run', '--no-watch', '--ref', 'pilot-fixes'], {}, { remoteBranches: ['main', 'pilot-fixes'] });
     assert.equal(r.code, 0, r.stderr);
     assert.deepEqual(r.calls, [], 'the mocks were not called');
-    assert.match(r.stdout, new RegExp(`^\\+ git -C ${r.dir}/repo rev-parse --verify -q refs/remotes/origin/pilot-fixes$`, 'm'));
-    assert.match(r.stdout, /^\(dry run: if origin has a branch pilot-fixes, origin\/pilot-fixes is deployed instead of pilot-fixes\)$/m);
+    assert.ok(r.stdout.includes(`+ git -C ${r.dir}/repo show-ref --verify --hash refs/remotes/origin/pilot-fixes`));
+    assert.match(r.stdout, /^Would resolve pilot-fixes to a commit SHA after fetching origin\.$/m);
     assert.doesNotMatch(r.stdout, /^ref resolved to/m);
   });
 
   it('an existing stable copy gets a checkout --detach, not a worktree add', () => {
     const r = runUpdate('dr2', ['--dry-run', '--ref', 'abc'], {}, { stableExists: true });
     assert.equal(r.code, 0, r.stderr);
-    assert.match(r.stdout, new RegExp(`^\\+ git -C ${r.stable} checkout --detach abc$`, 'm'));
+    assert.match(r.stdout, new RegExp(`^\\+ git -C ${r.stable} checkout --detach candidate-sha$`, 'm'));
     assert.doesNotMatch(r.stdout, /worktree add/);
-    assert.match(r.stdout, /^previous: abc1234 Some commit title$/m);
+    assert.deepEqual(r.calls, []);
   });
 
   it('--no-watch and --no-link drop their steps; the default starts a missing watcher', () => {
@@ -208,19 +294,24 @@ describe('agentctl-update: a real run against mocked git, npm and tmux', () => {
     const r = runUpdate('rn1', []);
     assert.equal(r.code, 0, r.stderr);
     assert.deepEqual(
-      r.calls.filter((c) => !c.includes(' log -1 ')).map(c => c.replace(/ --since \d+$/, ' --since <ms>')),
+      r.calls.filter((c) => !c.includes(' log -1 ')),
       [
-        `git -C ${r.dir}/repo fetch origin`,
-        `git -C ${r.dir}/repo rev-parse --verify --quiet origin/main^{commit}`,
-        `git -C ${r.dir}/repo rev-parse --verify -q refs/remotes/origin/origin/main`,
-        `git -C ${r.dir}/repo worktree add --detach ${r.stable} origin/main`,
+        `git -C ${r.dir}/repo ${FETCH}`,
+        `git -C ${r.dir}/repo show-ref --verify --hash refs/remotes/origin/main`,
+        `git -C ${r.dir}/repo rev-parse --verify --quiet --end-of-options ${CANDIDATE}^{commit}`,
+        'tmux has-session',
+        `git -C ${r.dir}/repo worktree add --detach ${r.stable} ${CANDIDATE}`,
         `npm ci (cwd ${fs.realpathSync(r.stable)})`,
         `npm run build (cwd ${fs.realpathSync(r.stable)})`,
         `npm link (cwd ${fs.realpathSync(r.stable)})`,
         'agentctl doctor --help',
         'agentctl doctor',
         'agentctl watch --tmux --restart',
-        'agentctl upgrade-health --expect 0.27.2 --since <ms>',
+        'agentctl upgrade-health fixture',
+        'canary status',
+        'canary queue_list',
+        'canary board',
+        'canary admission',
         'agentctl mcp check',
       ],
     );
@@ -237,15 +328,15 @@ describe('agentctl-update: a real run against mocked git, npm and tmux', () => {
   });
 
   it('a clean existing copy: checkout --detach <ref>; --no-watch leaves tmux alone', () => {
-    const r = runUpdate('rn3', ['--no-watch', '--no-link', '--ref', 'pilot-fixes'], {}, { stableExists: true });
+    const r = runUpdate('rn3', ['--no-watch', '--no-link', '--ref', 'pilot-fixes'], {}, { stableExists: true, remoteBranches: ['pilot-fixes'] });
     assert.equal(r.code, 0, r.stderr);
-    assert.ok(r.calls.includes(`git -C ${r.stable} checkout --detach pilot-fixes`));
+    assert.ok(r.calls.includes(`git -C ${r.stable} checkout --detach ${CANDIDATE}`));
     assert.ok(r.calls.some((c) => c.startsWith('npm ci')));
     assert.ok(!r.calls.some((c) => c.startsWith('npm link') || c.startsWith('tmux')));
   });
 
   it('UPDATE0278-REF: a ref missing on origin after fetch fails early with "push it first", before any checkout or npm step', () => {
-    const r = runUpdate('ref0278', ['--ref', 'origin/rel-0.27.8'], {}, { stableExists: true, missingRef: true });
+    const r = runUpdate('ref0278', ['--ref', 'origin/rel-0.27.8'], {}, { stableExists: true });
     assert.equal(r.code, 1);
     assert.match(r.stderr, /ref origin\/rel-0\.27\.8 not found on origin – push it first/);
     assert.ok(!r.calls.some((c) => /checkout|worktree add|^npm /.test(c)), r.calls.join('\n'));
@@ -265,17 +356,53 @@ describe('agentctl-update: a real run against mocked git, npm and tmux', () => {
 });
 
 describe('agentctl-update: release safety', () => {
-  it('a failed post-upgrade check restores the previous SHA and config, restarts both roles, and notifies the owner', () => {
+  it('UPDATEHEALTH0304: a stalled watch restores the previous SHA and config, restarts both roles, and notifies the owner', () => {
     const windows = '@7\twatch\twatch\n@8\tboard\tboard\n';
     const run = runUpdate('auto-rollback', ['--ref', 'v0.27.2', '--no-link'], {}, {stableExists: true, healthRc: 1, mutateConfig: true, windows});
     assert.equal(run.code, 1);
-    assert.match(run.stderr, /watch snapshot stale/);
+    assert.match(run.stderr, /watch stalled or remained unhealthy: no complete snapshot: watch snapshot stale/);
+    assert.equal(fs.readFileSync(path.join(run.dir, 'health-elapsed'), 'utf8'), '179000');
     assert.match(run.stderr, /restored previous stable copy/);
     assert.equal(fs.readFileSync(path.join(run.dir, 'home/.agentctl/config.yaml'), 'utf8'), 'original config\n');
     assert.equal(run.calls.filter(c => c === 'agentctl watch --tmux --restart').length, 2);
     assert.equal(run.calls.filter(c => c === 'agentctl board --tmux --restart').length, 2);
-    assert.ok(run.calls.some(c => c === `git -C ${run.stable} checkout --detach 0123456789012345678901234567890123456789`));
+    assert.ok(run.calls.some(c => c === `git -C ${run.stable} checkout --detach ${PREVIOUS}`));
     assert.ok(run.calls.some(c => c.startsWith('agentctl wall post agentctl --kind info --to owner')));
+  });
+
+  it('UPDATEHEALTH0304: the post-restart window extends only while ticks advance, up to 5 minutes', () => {
+    const slow = runUpdate('slow-watch', ['--no-link'], {}, {advancing: true, slowRestart: true});
+    assert.equal(slow.code, 0, slow.stderr);
+    assert.equal(fs.readFileSync(path.join(slow.dir, 'health-elapsed'), 'utf8'), '210000');
+    assert.ok(slow.calls.indexOf('agentctl upgrade-health fixture') > slow.calls.indexOf('agentctl watch --tmux --restart'));
+    assert.ok(slow.calls.includes('canary admission'));
+    const capped = runUpdate('capped-watch', ['--no-link'], {}, {advancing: true, healthRc: 1});
+    assert.equal(capped.code, 1);
+    assert.equal(fs.readFileSync(path.join(capped.dir, 'health-elapsed'), 'utf8'), '299000');
+  });
+
+  it('UPDATEBACKUP0304: rotates marked backups while preserving the newest three and the relative .previous target', () => {
+    const args = ['--no-link', '--no-watch'];
+    const preview = runUpdate('backup-preview', [...args, '--dry-run'], {}, {backups: true, stableExists: true});
+    assert.equal(preview.code, 0, preview.stderr);
+    assert.deepEqual(preview.calls, []);
+    assert.deepEqual(preview.stdout.split('\n').filter(line => line.startsWith('Would remove backup:')),
+      ['00000001', '00000002', '00000003'].map(suffix => `Would remove backup: ${preview.stable}.backup.${suffix}`));
+    assert.ok(fs.existsSync(preview.stable + '.backup.00000002'));
+    const run = runUpdate('backup-rotate', args, {}, {backups: true});
+    assert.equal(run.code, 0, run.stderr);
+    assert.ok(!fs.existsSync(run.stable + '.backup.00000002'));
+    for (const suffix of ['00000001', '00000003', '00000004', '00000005', 'foreign1']) {
+      assert.ok(fs.existsSync(run.stable + '.backup.' + suffix), suffix);
+    }
+    assert.ok(fs.existsSync(run.stable + '.previous'));
+    const replaced = runUpdate('backup-replace', args, {}, {backups: true, stableExists: true});
+    assert.equal(replaced.code, 0, replaced.stderr);
+    for (const suffix of ['00000001', '00000002', '00000003']) {
+      assert.ok(!fs.existsSync(replaced.stable + '.backup.' + suffix), suffix);
+    }
+    assert.ok(fs.existsSync(replaced.stable + '.previous'));
+    assert.equal(fs.readdirSync(replaced.dir).filter(name => /^stable\.backup\.(?!foreign1)/.test(name)).length, 3);
   });
 
   it('--no-rollback leaves the failed candidate in place and reports its retained backup', () => {

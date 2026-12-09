@@ -2900,6 +2900,17 @@
       "UPDATE0278-REF: a ref missing on origin after fetch fails early with \"push it first\", before any checkout or npm step"
     ]
   },
+  "UPDATEBACKUP0304": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "UPDATEBACKUP0304: rotates marked backups while preserving the newest three and the relative .previous target",
+      "agentctl-update: release safety",
+      "UPDATEBACKUP0304: rotates marked backups while preserving the newest three and the relative .previous target"
+    ]
+  },
   "UPDATEDRY0296": {
     "rev": "ca516b09eb8d370c01313d2887e0998eeb10d1df",
     "outcome": "FAILS",
@@ -2911,6 +2922,19 @@
       "UPDATEDRY0296: the branch lookup of --ref <branch> is printed, not run"
     ]
   },
+  "UPDATEHEALTH0304": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "UPDATEHEALTH0304: a stalled watch restores the previous SHA and config, restarts both roles, and notifies the owner",
+      "UPDATEHEALTH0304: the post-restart window extends only while ticks advance, up to 5 minutes",
+      "agentctl-update: release safety",
+      "UPDATEHEALTH0304: a stalled watch restores the previous SHA and config, restarts both roles, and notifies the owner",
+      "UPDATEHEALTH0304: the post-restart window extends only while ticks advance, up to 5 minutes"
+    ]
+  },
   "UPDATEREF0291": {
     "rev": "v0.27.10",
     "outcome": "FAILS",
@@ -2920,6 +2944,19 @@
       "UPDATEREF0291: a branch name deploys the fetched origin/<branch>, a tag or the default origin/main stays as given",
       "agentctl-update: paths",
       "UPDATEREF0291: a branch name deploys the fetched origin/<branch>, a tag or the default origin/main stays as given"
+    ]
+  },
+  "UPDATEREF0304": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "UPDATEREF0304: resolves remote-only branches and tags and accepts positional refs",
+      "UPDATEREF0304: pruning rejects a deleted branch even with a same-named local branch",
+      "agentctl-update: paths",
+      "UPDATEREF0304: resolves remote-only branches and tags and accepts positional refs",
+      "UPDATEREF0304: pruning rejects a deleted branch even with a same-named local branch"
     ]
   },
   "UPGRADE0272": {
