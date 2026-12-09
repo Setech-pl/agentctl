@@ -2,7 +2,8 @@ import { pidAlive } from './native-state.ts';
 import { stableDir } from './stable-cwd.ts';
 import { watchDeadLine, watchRestartCommand } from './watch-alarm.ts';
 import { quotaWarnings } from './chat-quotas.ts';
-import { WATCH_SAFE_MODE_TEXT, watchPublicationTime, watchSnapshotTime, watchSnapshotWarning, watchStepWarning, readWatchProgress } from './watch-snapshot.ts';
+import { WATCH_SAFE_MODE_TEXT, readWatchProgress } from './watch-snapshot.ts';
+import { watchHealth } from './watch-health.ts';
 import { performance } from 'node:perf_hooks';
 import { cachedRequest } from './response-budget.ts';
 import { socketRunner } from './tmux-socket.ts';
@@ -296,16 +297,15 @@ export async function runDoctor(
   section('MCP registrations/processes');
   if (config) {
     const now = runner.now();
-    const at = watchSnapshotTime(config);
-    const steps = watchStepWarning(config);
-    if (at !== undefined || steps) {
-      const published = watchPublicationTime(config);
-      const warning = published === undefined ? undefined : watchSnapshotWarning(published, now);
-      const age = at === undefined ? '' : warning ?? `Watch snapshot age: ${Math.max(0, Math.floor((now - at) / 1000))} s`;
-      add('watch snapshot', warning || steps ? 'warn' : 'ok', [steps, age].filter(Boolean).join(' '));
+    // WATCHHEALTH0305: one verdict (watchHealth) for doctor, board, MCP, status line and the dead-watch alarm.
+    const health = watchHealth(config, now);
+    const steps = health.stepWarning;
+    if (health.dataAt !== undefined || steps) {
+      const age = health.dataAgeMs === undefined ? '' : health.warning ?? health.dataNote ?? `Watch snapshot age: ${Math.floor(health.dataAgeMs / 1000)} s`;
+      add('watch snapshot', health.warning || health.dataNote || steps ? 'warn' : 'ok', [steps, age].filter(Boolean).join(' '));
     }
     // WATCHDEAD0279: a dead watch is the first line of doctor, with the exact restart command of this instance.
-    const dead = watchDeadLine(config, now);
+    const dead = watchDeadLine(config, now, health);
     if (dead) checks.unshift({ name: 'watch alarm', status: 'warn', detail: dead });
     // WATCHCWD0279: a running watch in a removed directory fails every start that resolves a path ("removed by gc?").
     const progress = readWatchProgress(config);

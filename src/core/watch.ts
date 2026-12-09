@@ -933,6 +933,7 @@ async function watchLoop(ctx: Context, notifier: Notifier, opts: WatchOptions): 
       // process restart) do not tell the owner again.
       const over = incident.filter(name => memory.steps.succeeded(name));
       if (over.length) saveIncident(incident.filter(name => !over.includes(name)));
+      memory.steps.resumed(ctx);
       const blocking = new Set(['status collection', 'accepted MCP writes', 'queue', 'task delivery and reports', 'report deliveries', 'snapshot write']);
       const stalled = memory.steps.stalled(ctx.runner.now()).filter(name => !backgroundStarts || blocking.has(name));
       if (stalled.length && !opts.safeMode) {
