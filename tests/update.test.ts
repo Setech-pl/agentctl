@@ -21,6 +21,8 @@ interface UpdateFixture {
   windows?: string;
   doctorRc?: number;
   healthRc?: number;
+  advancing?: boolean;
+  slowRestart?: boolean;
   mutateConfig?: boolean;
   script?: string;
 }
@@ -49,6 +51,7 @@ function runUpdate(name: string, args: string[], env: Record<string, string> = {
 echo "agentctl $*" >> "${log}"
 case "$1" in
   doctor) case "$2" in --help) ${opts.requiredOnly ? 'echo "  --required-only  exit non-zero only for required checks"' : ':'}; exit 0 ;; --required-only) echo "WARNING: optional checks failed (project links)"; exit 0 ;; esac; exit ${opts.doctorRc ?? 0} ;;
+  watch) : > "${dir}/watch-launched" ;;
   upgrade-health)
     ${opts.mutateConfig ? `printf 'changed by candidate\n' > "${config}"` : ':'}
     ${opts.healthRc ? 'echo "watch snapshot stale" >&2' : ':'}
@@ -67,7 +70,7 @@ echo "git $*" >> ${log}
 case "$*" in
   *"fetch --prune --tags origin "*) : > "${dir}/pruned" ;;
   *"worktree add"*.backup.*/tree*) mkdir -p "$6" ;;
-  *"worktree add"*) mkdir -p "$6/dist/bin"; cp "${dir}/fake-agentctl" "$6/dist/bin/agentctl.js"; cp "${dir}/fake-package.json" "$6/package.json" ;;
+  *"worktree add"*) mkdir -p "$6/dist/bin"; cp "${dir}/fake-agentctl" "$6/dist/bin/agentctl.js"; cp "${dir}/fake-package.json" "$6/package.json"; ln -s "${dir}/fake-core" "$6/dist/src" ;;
   *"status --porcelain"*) ${opts.dirty ? 'echo " M src/cli.ts"' : 'true'} ;;
   *"checkout "*) case "$*" in *"checkout --detach "*) true ;; *) echo "already used by worktree" >&2; exit 128 ;; esac ;;
   *"show-ref --verify --hash refs/remotes/origin/"*)
@@ -111,12 +114,20 @@ exit 0
 `,
   );
   write(path.join(dir, 'fake-agentctl'), fakeAgentctl);
+  const fakeCore = path.join(dir, 'fake-core/core');
+  fs.mkdirSync(fakeCore, {recursive: true});
+  fs.copyFileSync(path.join(REPO_ROOT, 'tests/fixtures/update-health.mjs'), path.join(dir, 'update-health.mjs'));
+  for (const mod of ['config', 'context', 'runner', 'version', 'watch-snapshot', 'canary', 'queue']) {
+    fs.symlinkSync('../../update-health.mjs', path.join(fakeCore, mod + '.js'));
+  }
+  fs.writeFileSync(path.join(dir, 'health-options.json'), JSON.stringify(opts));
   fs.writeFileSync(path.join(dir, 'fake-package.json'), '{"version":"0.27.2"}');
   fs.mkdirSync(path.dirname(config), {recursive: true});
   fs.writeFileSync(config, 'original config\n');
   if (opts.stableExists) {
     fs.mkdirSync(path.join(stable, 'dist', 'bin'), { recursive: true });
     write(path.join(stable, 'dist', 'bin', 'agentctl.js'), fakeAgentctl);
+    fs.symlinkSync(path.join(dir, 'fake-core'), path.join(stable, 'dist/src'));
     fs.copyFileSync(path.join(dir, 'fake-package.json'), path.join(stable, 'package.json'));
   }
   const r = spawnSync('bash', [opts.script ?? SCRIPT, ...args], {
@@ -231,7 +242,6 @@ describe('agentctl-update: --dry-run', () => {
       `+ (cd ${r.stable} && npm link)`,
       `+ ${r.stable}/dist/bin/agentctl.js doctor`,
       `+ ${r.stable}/dist/bin/agentctl.js watch --tmux --restart`,
-      `+ ${r.stable}/dist/bin/agentctl.js upgrade-health --expect candidate-version --since upgrade-start-ms`,
       `+ ${r.stable}/dist/bin/agentctl.js mcp check`,
     ]);
     assert.equal(fs.existsSync(r.stable), false);
@@ -271,7 +281,7 @@ describe('agentctl-update: a real run against mocked git, npm and tmux', () => {
     const r = runUpdate('rn1', []);
     assert.equal(r.code, 0, r.stderr);
     assert.deepEqual(
-      r.calls.filter((c) => !c.includes(' log -1 ')).map(c => c.replace(/ --since \d+$/, ' --since <ms>')),
+      r.calls.filter((c) => !c.includes(' log -1 ')),
       [
         `git -C ${r.dir}/repo ${FETCH}`,
         `git -C ${r.dir}/repo show-ref --verify --hash refs/remotes/origin/main`,
@@ -284,7 +294,11 @@ describe('agentctl-update: a real run against mocked git, npm and tmux', () => {
         'agentctl doctor --help',
         'agentctl doctor',
         'agentctl watch --tmux --restart',
-        'agentctl upgrade-health --expect 0.27.2 --since <ms>',
+        'agentctl upgrade-health fixture',
+        'canary status',
+        'canary queue_list',
+        'canary board',
+        'canary admission',
         'agentctl mcp check',
       ],
     );
@@ -329,17 +343,29 @@ describe('agentctl-update: a real run against mocked git, npm and tmux', () => {
 });
 
 describe('agentctl-update: release safety', () => {
-  it('a failed post-upgrade check restores the previous SHA and config, restarts both roles, and notifies the owner', () => {
+  it('UPDATEHEALTH0304: a stalled watch restores the previous SHA and config, restarts both roles, and notifies the owner', () => {
     const windows = '@7\twatch\twatch\n@8\tboard\tboard\n';
     const run = runUpdate('auto-rollback', ['--ref', 'v0.27.2', '--no-link'], {}, {stableExists: true, healthRc: 1, mutateConfig: true, windows});
     assert.equal(run.code, 1);
-    assert.match(run.stderr, /watch snapshot stale/);
+    assert.match(run.stderr, /watch stalled or remained unhealthy: no complete snapshot: watch snapshot stale/);
+    assert.equal(fs.readFileSync(path.join(run.dir, 'health-elapsed'), 'utf8'), '179000');
     assert.match(run.stderr, /restored previous stable copy/);
     assert.equal(fs.readFileSync(path.join(run.dir, 'home/.agentctl/config.yaml'), 'utf8'), 'original config\n');
     assert.equal(run.calls.filter(c => c === 'agentctl watch --tmux --restart').length, 2);
     assert.equal(run.calls.filter(c => c === 'agentctl board --tmux --restart').length, 2);
-    assert.ok(run.calls.some(c => c === `git -C ${run.stable} checkout --detach 0123456789012345678901234567890123456789`));
+    assert.ok(run.calls.some(c => c === `git -C ${run.stable} checkout --detach ${PREVIOUS}`));
     assert.ok(run.calls.some(c => c.startsWith('agentctl wall post agentctl --kind info --to owner')));
+  });
+
+  it('UPDATEHEALTH0304: the post-restart window extends only while ticks advance, up to 5 minutes', () => {
+    const slow = runUpdate('slow-watch', ['--no-link'], {}, {advancing: true, slowRestart: true});
+    assert.equal(slow.code, 0, slow.stderr);
+    assert.equal(fs.readFileSync(path.join(slow.dir, 'health-elapsed'), 'utf8'), '210000');
+    assert.ok(slow.calls.indexOf('agentctl upgrade-health fixture') > slow.calls.indexOf('agentctl watch --tmux --restart'));
+    assert.ok(slow.calls.includes('canary admission'));
+    const capped = runUpdate('capped-watch', ['--no-link'], {}, {advancing: true, healthRc: 1});
+    assert.equal(capped.code, 1);
+    assert.equal(fs.readFileSync(path.join(capped.dir, 'health-elapsed'), 'utf8'), '299000');
   });
 
   it('--no-rollback leaves the failed candidate in place and reports its retained backup', () => {

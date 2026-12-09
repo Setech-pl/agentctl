@@ -2911,6 +2911,19 @@
       "UPDATEDRY0296: the branch lookup of --ref <branch> is printed, not run"
     ]
   },
+  "UPDATEHEALTH0304": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "UPDATEHEALTH0304: a stalled watch restores the previous SHA and config, restarts both roles, and notifies the owner",
+      "UPDATEHEALTH0304: the post-restart window extends only while ticks advance, up to 5 minutes",
+      "agentctl-update: release safety",
+      "UPDATEHEALTH0304: a stalled watch restores the previous SHA and config, restarts both roles, and notifies the owner",
+      "UPDATEHEALTH0304: the post-restart window extends only while ticks advance, up to 5 minutes"
+    ]
+  },
   "UPDATEREF0291": {
     "rev": "v0.27.10",
     "outcome": "FAILS",
