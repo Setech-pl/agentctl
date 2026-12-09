@@ -2922,6 +2922,19 @@
       "UPDATEREF0291: a branch name deploys the fetched origin/<branch>, a tag or the default origin/main stays as given"
     ]
   },
+  "UPDATEREF0304": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "UPDATEREF0304: resolves remote-only branches and tags and accepts positional refs",
+      "UPDATEREF0304: pruning rejects a deleted branch even with a same-named local branch",
+      "agentctl-update: paths",
+      "UPDATEREF0304: resolves remote-only branches and tags and accepts positional refs",
+      "UPDATEREF0304: pruning rejects a deleted branch even with a same-named local branch"
+    ]
+  },
   "UPGRADE0272": {
     "rev": "v0.27.1",
     "outcome": "FAILS",

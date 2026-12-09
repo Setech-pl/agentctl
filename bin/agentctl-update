@@ -5,7 +5,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: agentctl-update [--ref <ref>] [--dry-run] [--no-watch] [--no-link] [--no-rollback] [--help]
+Usage: agentctl-update [<ref> | --ref <ref>] [--dry-run] [--no-watch] [--no-link] [--no-rollback] [--help]
 
 For an npm installation: npm install -g @setech-pl/agentctl@latest (no tmux restart).
 Clone-only options --ref, --no-watch, --no-link and --no-rollback are rejected in npm mode.
@@ -13,12 +13,12 @@ Clone-only options --ref, --no-watch, --no-link and --no-rollback are rejected i
 Updates the stable copy of agentctl (a detached git worktree of the repo) and makes the global
 `agentctl` and `agentctl-update` commands run from it:
 
-  1. git fetch origin (in the repo)
-  2. no stable copy yet: git worktree add --detach <stable> <ref>
-     stable copy exists: refuse if it has local changes, else git checkout --detach <ref>
+  1. fetch and prune origin, then resolve the requested ref to one commit SHA
+  2. no stable copy yet: git worktree add --detach <stable> <sha>
+     stable copy exists: refuse if it has local changes, else git checkout --detach <sha>
   3. retain the previous worktree, built executable, dependencies and config backup
   4. npm ci, npm run build, npm link, then agentctl doctor
-  5. restart watch and the existing board, and check the candidate for up to three minutes
+  5. restart watch and the existing board, check the candidate for up to three minutes
   6. on failure, restore the stable copy and config, restart the services and post a WALL info
 
 Options:
@@ -59,17 +59,18 @@ run_in() {
 # Directory of this script with symlinks resolved (npm link makes a symlink; macOS has no readlink -f everywhere).
 script_dir() {
   local src="${BASH_SOURCE[0]}" dir
+  case "$src" in */*) ;; *) src="./$src" ;; esac
   while [ -L "$src" ]; do
-    dir="$(cd -P "$(dirname "$src")" && pwd)"
+    dir="$(cd -P -- "${src%/*}" && pwd -P)"
     src="$(readlink "$src")"
     case "$src" in /*) ;; *) src="$dir/$src" ;; esac
   done
-  cd -P "$(dirname "$src")" && pwd
+  cd -P -- "${src%/*}" && pwd -P
 }
 
 commit_of() { git -C "$1" log -1 --format='%h %s' "${2:-HEAD}" 2>/dev/null || echo '(none)'; }
 
-# TypeScript owns the health checks. Retain built artifacts because rebuilding the previous
+# Retain built artifacts because rebuilding the previous
 # commit during recovery could need the same network, package registry or disk space that failed.
 backup_runtime() {
   node -e '
@@ -125,18 +126,37 @@ role_target() {
     END { if (tagged != "") print tagged; else if (fallback != "") print fallback }'
 }
 
+resolve_candidate() {
+  local repo="$1" ref="$2" branch="$3" tag="$4" object='' sha release=''
+  if [[ ! "$ref" =~ ^([[:xdigit:]]{40}|[[:xdigit:]]{64})$ ]]; then
+    if [ -n "$branch" ]; then object="$(git -C "$repo" show-ref --verify --hash "$branch" 2>/dev/null)" || object=''; fi
+    if [ -z "$object" ] && [ -n "$tag" ]; then
+      object="$(git -C "$repo" show-ref --verify --hash "$tag" 2>/dev/null)" || object=''
+      release="${tag#refs/agentctl/origin-tags/}"
+    fi
+  fi
+  if [ -z "$object" ] && [[ "$ref" =~ ^[[:xdigit:]]{4,64}$ ]]; then
+    object="$(git -C "$repo" rev-parse --disambiguate="$ref")" || return 1
+  fi
+  [[ "$object" =~ ^([[:xdigit:]]{40}|[[:xdigit:]]{64})$ ]] || return 1
+  sha="$(git -C "$repo" rev-parse --verify --quiet --end-of-options "$object^{commit}")" || return 1
+  [[ "$sha" =~ ^([[:xdigit:]]{40}|[[:xdigit:]]{64})$ ]] || return 1
+  printf '%s %s\n' "$sha" "$release"
+}
+
 main() {
-  local ref='origin/main' watch=1 link=1 rollback=1 clone_options=0
+  local ref='origin/main' ref_given=0 watch=1 link=1 rollback=1 clone_options=0
   while [ $# -gt 0 ]; do
     case "$1" in
-      --ref) [ $# -ge 2 ] || { echo "agentctl-update: --ref needs a value" >&2; return 2; }; clone_options=1; ref="$2"; shift 2 ;;
-      --ref=*) clone_options=1; ref="${1#--ref=}"; shift ;;
+      --ref) [ $# -ge 2 ] && [[ "$2" != -* ]] || { echo "agentctl-update: --ref needs a value" >&2; return 2; }; set -- "--ref=$2" "${@:3}"; continue ;;
+      --ref=*) [ "$ref_given" -eq 0 ] || { echo 'agentctl-update: supply only one ref (see --help)' >&2; return 2; }; clone_options=1; ref_given=1; ref="${1#--ref=}"; shift ;;
       --dry-run) DRY_RUN=1; shift ;;
       --no-watch) clone_options=1; watch=0; shift ;;
       --no-link) clone_options=1; link=0; shift ;;
       --no-rollback) clone_options=1; rollback=0; shift ;;
       -h|--help) usage; return 0 ;;
-      *) echo "agentctl-update: unknown argument: $1 (see --help)" >&2; return 2 ;;
+      -*) echo "agentctl-update: unknown argument: $1 (see --help)" >&2; return 2 ;;
+      *) set -- "--ref=$1" "${@:2}"; continue ;;
     esac
   done
 
@@ -145,7 +165,8 @@ main() {
   if [ -z "${AGENTCTL_REPO:-}" ] && [ ! -e "$repo/.git" ]; then
     [ "$clone_options" -eq 0 ] || { echo 'agentctl-update: clone options require a clone' >&2; return 2; }
     local package_name
-    package_name="$(node -p 'require(process.argv[1]).name' "$repo/package.json")"
+    package_name='@setech-pl/agentctl'
+    if [ "$DRY_RUN" -eq 0 ]; then package_name="$(node -p 'require(process.argv[1]).name' "$repo/package.json")"; fi
     run npm install -g "$package_name@latest"
     return 0
   fi
@@ -164,14 +185,6 @@ main() {
   local tmux_locale="${LC_ALL:-${LC_CTYPE:-${LANG:-}}}"
   case "$tmux_locale" in *UTF-8*|*utf8*|*utf-8*) ;; *) tmux_locale=en_US.UTF-8 ;; esac
 
-  if [ -e "$stable" ]; then
-    before="$(commit_of "$stable")"
-    if [ -n "$(git -C "$stable" status --porcelain)" ]; then
-      echo "agentctl-update: $stable has local changes; refusing to touch it (commit, stash or discard them first):" >&2
-      git -C "$stable" status --short >&2
-      return 1
-    fi
-  fi
   if [ "$DRY_RUN" -eq 0 ]; then
     update_lock="$stable.updating"
     mkdir -p "$(dirname "$stable")"
@@ -180,19 +193,44 @@ main() {
       return 1
     fi
     trap 'rmdir "$update_lock"' EXIT
+    if [ -e "$stable" ]; then
+      before="$(commit_of "$stable")"
+      local status
+      status="$(git -C "$stable" status --porcelain)"
+      if [ -n "$status" ]; then
+        echo "agentctl-update: $stable has local changes; refusing to touch it (commit, stash or discard them first):" >&2
+        git -C "$stable" status --short >&2
+        return 1
+      fi
+    fi
     if [ -e "$stable.previous" ] && [ ! -L "$stable.previous" ]; then
       echo "agentctl-update: $stable.previous already exists and is not a backup symlink" >&2
       return 1
     fi
   fi
 
-  run git -C "$repo" fetch origin
-  # UPDATE0278-REF: a ref that origin does not have fails here, before any backup, checkout or npm step.
-  if [ "$DRY_RUN" -eq 0 ] && ! git -C "$repo" rev-parse --verify --quiet "$ref^{commit}" >/dev/null 2>&1; then
+  local branch_ref="refs/remotes/origin/$ref" tag_ref="refs/agentctl/origin-tags/$ref"
+  local resolved candidate='candidate-sha' release=''
+  case "$ref" in
+    origin/*) branch_ref="refs/remotes/$ref"; tag_ref='' ;;
+    refs/remotes/origin/*) branch_ref="$ref"; tag_ref='' ;;
+    refs/heads/*) branch_ref="refs/remotes/origin/${ref#refs/heads/}"; tag_ref='' ;;
+    refs/tags/*) branch_ref=''; tag_ref="refs/agentctl/origin-tags/${ref#refs/tags/}" ;;
+  esac
+  # Keep a pruned copy of origin's tags without pruning the user's local tags.
+  run git -C "$repo" fetch --prune --tags origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/agentctl/origin-tags/*'
+  if [ "$DRY_RUN" -eq 1 ]; then
+    [ -z "$branch_ref" ] || show git -C "$repo" show-ref --verify --hash "$branch_ref"
+    [ -z "$tag_ref" ] || show git -C "$repo" show-ref --verify --hash "$tag_ref"
+    printf 'Would resolve %s to a commit SHA after fetching origin.\n' "$ref"
+  elif resolved="$(resolve_candidate "$repo" "$ref" "$branch_ref" "$tag_ref")"; then
+    read -r candidate release <<< "$resolved"
+    printf 'ref resolved to %s\n' "$candidate"
+  else
     echo "agentctl-update: ref $ref not found on origin – push it first (git push origin ${ref#origin/})" >&2
     return 1
   fi
-  if [ "$watch" -eq 1 ] && LC_ALL="$tmux_locale" tmux has-session -t "=$session" 2>/dev/null; then
+  if [ "$DRY_RUN" -eq 0 ] && [ "$watch" -eq 1 ] && LC_ALL="$tmux_locale" tmux has-session -t "=$session" 2>/dev/null; then
     inventory="$(LC_ALL="$tmux_locale" tmux list-windows -t "=$session" -F $'#{window_id}\t#{window_name}\t#{@agentctl-role}' 2>/dev/null || true)"
     watch_target="$(role_target watch)"
     board_target="$(role_target board)"
@@ -209,23 +247,15 @@ main() {
     fi
     if [ -L "$stable.previous" ]; then old="$(readlink "$stable.previous")"; fi
   elif [ "$DRY_RUN" -eq 1 ] && [ -e "$stable" ]; then
+    before='(dry run) current stable checkout'
     echo 'Would retain the current stable worktree, its runtime and config before checkout.'
   fi
 
   local failed='' touched_watch=0 health_since
-  # RETAIN0291: a branch name means the fetched remote branch, never a stale local branch of the same name.
-  # UPDATEDRY0296: a dry run only prints the lookup; it runs no git command.
-  if [ "$DRY_RUN" -eq 1 ]; then
-    echo "+ git -C $repo rev-parse --verify -q refs/remotes/origin/$ref"
-    echo "(dry run: if origin has a branch $ref, origin/$ref is deployed instead of $ref)"
-  elif git -C "$repo" rev-parse --verify -q "refs/remotes/origin/$ref" >/dev/null 2>&1; then
-    ref="origin/$ref"
-    echo "ref resolved to $ref ($(git -C "$repo" rev-parse --short "$ref"))"
-  fi
   if [ -e "$stable" ]; then
-    run git -C "$stable" checkout --detach "$ref" || failed='candidate checkout'
+    run git -C "$stable" checkout --detach "$candidate" || failed='candidate checkout'
   else
-    run git -C "$repo" worktree add --detach "$stable" "$ref" || failed='candidate checkout'
+    run git -C "$repo" worktree add --detach "$stable" "$candidate" || failed='candidate checkout'
   fi
   if [ -z "$failed" ]; then run_in "$stable" npm ci || failed='npm ci'; fi
   if [ -z "$failed" ]; then run_in "$stable" npm run build || failed='build'; fi
@@ -246,8 +276,8 @@ main() {
       health_since='upgrade-start-ms'
       if [ "$DRY_RUN" -eq 0 ]; then
         version="$(node -p 'require(process.argv[1]).version' "$stable/package.json")" || failed='candidate version'
-        health_since="$(node -p 'Date.now()')"
-        if [[ "$ref" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "$version" != "${ref#v}" ]; then failed="version $version does not match $ref"; fi
+        if [[ "$release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "$version" != "${release#v}" ]; then failed="version $version does not match $ref"; fi
+        health_since="$(node -p 'Date.now()')" || failed='watch launch timestamp'
       fi
       if [ -z "$failed" ]; then
         touched_watch=1

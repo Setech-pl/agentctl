@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- UPDATEREF0304: Clone updates prune and fetch origin, print the resolved commit SHA and install that commit. A positional ref is an alias for `--ref`. / Aktualizacja klonu pobiera origin z usuwaniem nieaktualnych referencji, wypisuje SHA i instaluje wskazany commit. Referencję można podać pozycyjnie lub przez `--ref`.
+
 - PRODSHAPE0303: On Linux the watch task index no longer asks Node for a recursive `fs.watch` (emulated there by a synchronous walk of the whole state tree, 17–55 s of a blocked first tick). It watches the state folder and each task folder one level deep; a TASK.md change still marks only its task. macOS and Windows keep the native recursive watch. / Na Linuksie indeks zadań watch nie prosi już Node o rekurencyjne `fs.watch` (emulowane tam synchronicznym przejściem całego drzewa stanu, 17–55 s zablokowanego pierwszego cyklu). Obserwuje folder stanu i każdy folder zadania o jeden poziom; zmiana TASK.md nadal oznacza tylko swoje zadanie. macOS i Windows zachowują natywne rekurencyjne obserwowanie.
 
 - REL02712-LIVE: The live delivery checks (hotfix-0173, nc-workflow, p15-send) follow the SENDENTER0300 contract: watch retries Enter only for the byte-exact paste (7 Enters at most, never a second paste), then needs-attention names `send --enter-only`; a retried Enter must be confirmed by the hook. / Testy live dostarczania sprawdzają kontrakt SENDENTER0300: watch ponawia Enter tylko dla dokładnie tej wklejki (najwyżej 7 Enter, bez drugiego wklejenia), potem needs-attention wskazuje `send --enter-only`; ponowiony Enter musi potwierdzić hook.
