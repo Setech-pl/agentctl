@@ -173,6 +173,9 @@ describe('agentctl usage', () => {
 
   it('the reader cache is written next to the config and not rewritten when nothing grew', async () => {
     const s = twoTasks('cache');
+    // PERF0306-FSYNC: a session log younger than fileVersion's 100 ms racy window has no reusable version and is read (and cached)
+    // again; the test relied on the status fsyncs taking longer than that window. Let the fixture settle first.
+    await new Promise(resolve => setTimeout(resolve, 150));
     await collectUsage(s.ctx);
     const cache = path.join(path.dirname(s.config.path), 'usage-cache.json');
     assert.ok(fs.existsSync(cache));
