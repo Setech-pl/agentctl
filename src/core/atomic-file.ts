@@ -9,7 +9,7 @@ const marker = (file: string) => `${file}.write-error.json`;
 const reserve = (file: string) => path.join(path.dirname(file), '.state-write-reserve');
 
 /** The destination is never opened for writing: a failed/crashed write leaves the old inode intact. */
-function replace(file: string, content: string | Buffer): void {
+function replace(file: string, content: string | Buffer, durable = true): void {
   fs.mkdirSync(path.dirname(file), { recursive: true });
   const tmp = path.join(path.dirname(file), `.${path.basename(file)}.${process.pid}.${randomUUID()}.tmp`);
   let fd: number | undefined;
@@ -18,7 +18,7 @@ function replace(file: string, content: string | Buffer): void {
     try { mode = fs.statSync(file).mode & 0o777; } catch { /* first write */ }
     fd = fs.openSync(tmp, 'wx', mode);
     fs.writeFileSync(fd, content);
-    fs.fsyncSync(fd);
+    if (durable) fs.fsyncSync(fd);
     fs.closeSync(fd); fd = undefined;
     fs.renameSync(tmp, file);
   } finally {
@@ -92,6 +92,15 @@ export function noteStateWriteFailure(file: string, error: unknown): void {
     try { fs.unlinkSync(reserve(target)); } catch { /* no reserve yet */ }
     try { replace(marker(target), JSON.stringify(failure)); } catch { /* caller still receives the original error */ }
   }
+}
+
+/**
+ * PERF0306: an atomic replace without fsync, for best-effort hints that are rebuilt when lost (idle observations). A reader sees the old
+ * or the new content; after a power loss the file may be empty, which its reader treats as no observation. One fsync per live window
+ * and status sample cost 4.2 s of a 5.4 s status collection with 25 windows (and more on an SD card).
+ */
+export function writeHintFile(file: string, content: string): void {
+  replace(file, content, false);
 }
 
 export function atomicWriteFile(file: string, content: string | Buffer): void {

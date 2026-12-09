@@ -8,7 +8,7 @@ import { expectedStartClosure, inLaunchGrace, launchExitText, legacyLaunch, read
 import type { LaunchExit } from './start-failure.ts';
 import { readQueue } from './queue.ts';
 import { provider, matchesProviderCommand, isProviderLauncher } from './providers/registry.ts';
-import { atomicWriteFile, stateWriteFailure } from './atomic-file.ts';
+import { stateWriteFailure, writeHintFile } from './atomic-file.ts';
 import { pollCacheGet, pollCacheSet } from './poll-cache.ts';
 import { fileVersion } from './file-version.ts';
 import { cachedRequest } from './response-budget.ts';
@@ -482,7 +482,7 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
     if (!historical && !opts.cachedOnly && !reportState.exists && (state === 'waiting' || !alive)) reportCandidate = candidates()[0]?.file;
     if (!historical) idleObservations.set(observationKey, observation);
     // STATUS0275-FSYNC: an unchanged observation is not written (and fsynced) again on every collection of every live window.
-    if (release) { try { const text = JSON.stringify(observation); if (text !== storedObservation) atomicWriteFile(observationFile, text); } catch { /* observation persistence is best effort */ } finally { release(); } }
+    if (release) { try { const text = JSON.stringify(observation); if (text !== storedObservation) writeHintFile(observationFile, text); } catch { /* observation persistence is best effort */ } finally { release(); } }
     // SPEED0277-GUARD: a task outside providers_config.<p>.allowed_speeds (codex: [standard]) needs attention and holds that provider's starts on its host.
     const allowedSpeed = alive && !unreachable && !historical && screenRead ? allowedSpeeds(config, record.agent) : undefined;
     const speed = allowedSpeed ? (opts.cachedOnly ? (record.agent === 'codex' ? speedFromScreen(screenText) : undefined) : observeSpeed(config, record, screenText, runner.now())) : undefined;
