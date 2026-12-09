@@ -33,7 +33,8 @@ import { readUsageSnapshot, usageSnapshotPath, USAGE_REFRESH_MS } from '../core/
 import { freshTokens } from '../core/usage-parse.ts';
 import type { Tokens } from '../core/usage-parse.ts';
 import type { ProviderValues } from '../core/providers/registry.ts';
-import { WATCH_STALE_MS, watchSnapshotPath } from '../core/watch-snapshot.ts';
+import { watchSnapshotPath } from '../core/watch-snapshot.ts';
+import { watchHealth } from '../core/watch-health.ts';
 import { cohortKey, errorMessage } from '../core/util.ts';
 
 /*
@@ -94,7 +95,7 @@ export class WatchSnapshotCache {
 }
 
 /** Fresh: no stale marker (watchSnapshotWarning) would be shown for this snapshot. */
-export const snapshotFresh = (data: Pick<WatchBoardData, 'at'> | undefined, now: number): boolean => data !== undefined && now - data.at <= WATCH_STALE_MS;
+export const snapshotFresh = (config: GlobalConfig, data: Pick<WatchBoardData, 'at'> | undefined, now: number): boolean => data !== undefined && watchHealth(config, now).dataFresh;
 
 /** A task record per window, parsed again only when its TASK.md changes. */
 class RecordCache {
@@ -265,7 +266,7 @@ export class BoardSource {
     this.stats.loads++;
     const now = ctx.runner.now();
     const watch = this.snapshots.read(ctx.config);
-    const fresh = snapshotFresh(watch, now);
+    const fresh = snapshotFresh(ctx.config, watch, now);
     // Not fresh: one collection at start, one when the closed section is first listed (history on demand), then only when a user action
     // asks, at most once per COLLECT_MIN_MS. Never on a timer or a file event.
     const deep = req.deepClosed === true;

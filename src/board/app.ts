@@ -3,7 +3,7 @@ import { providerHolds } from '../core/provider-hold.ts';
 import type { RefreshClock } from './refresh-scheduler.ts';
 import { RefreshScheduler } from './refresh-scheduler.ts';
 import { collectDisk, refreshDiskFreeSpace } from '../core/disk.ts';
-import { watchSnapshotTime, watchSnapshotWarning, watchStepWarning } from '../core/watch-snapshot.ts';
+import { watchHealth } from '../core/watch-health.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import React, { useEffect, useRef, useState } from 'react';
@@ -227,9 +227,9 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
     const updateDiagnostics = () => {
       if (diagnosticTimer !== undefined) timers.clear(diagnosticTimer);
       diagnosticTimer = undefined;
-      const now = ctx.runner.now(), at = watchSnapshotTime(ctx.config);
-      const warning = watchStepWarning(ctx.config, now) ?? (at === undefined ? undefined : watchSnapshotWarning(at, now));
-      const label = warning ?? (at === undefined ? '' : `Stan watch sprzed ${Math.max(0, Math.floor((now - at) / 1000))} s`);
+      const now = ctx.runner.now(), health = watchHealth(ctx.config, now), at = health.dataAt;
+      const warning = health.stepWarning ?? health.warning ?? health.dataNote;
+      const label = warning ?? (health.dataAgeMs === undefined ? '' : `Stan watch sprzed ${Math.floor(health.dataAgeMs / 1000)} s`);
       if (label !== diagnostics) {
         diagnostics = label;
         setWatchAge(label ? {text: label, stale: Boolean(warning)} : null);

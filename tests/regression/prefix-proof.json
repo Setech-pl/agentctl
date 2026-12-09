@@ -3200,6 +3200,16 @@
       "tests/watch-snapshot.test.ts"
     ]
   },
+  "WATCHHEALTH0305": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WATCHHEALTH0305-SLEEP: a watch that reported waking from sleep is not a dead watch (alarm, status line)",
+      "WATCHHEALTH0305-SLEEP: a watch that reported waking from sleep is not a dead watch (alarm, status line)"
+    ]
+  },
   "WATCHHOST0279": {
     "rev": "v0.27.8",
     "outcome": "FAILS",

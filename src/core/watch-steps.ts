@@ -7,6 +7,7 @@ import { watchHeartbeatPath } from './watch-snapshot.ts';
 import { recordJournal } from './journal.ts';
 import { appendStartLog, startLogPath } from './boardstart.ts';
 import { atomicWriteFileAsync } from './atomic-file.ts';
+import { SleepMonitor, resumedText } from './watch-clock.ts';
 
 export const WATCH_STEP_TIMEOUT_MS = 20_000;
 export const WATCH_STALL_MS = 600_000;
@@ -14,7 +15,8 @@ export const WATCH_IO_THREADS = '32';
 export class WatchStalled extends Error {}
 export type WatchStepObserver = <T>(name: string, work: () => Promise<T>) => Promise<T>;
 const clock: BudgetClock = {
-  now: Date.now,
+  // WATCHHEALTH0305: a step budget is an interval; a machine that slept does not make it late.
+  now: () => performance.now(),
   schedule(expire, delay) {
     const timer = setTimeout(expire, delay);
     return () => clearTimeout(timer);
@@ -24,7 +26,9 @@ const clock: BudgetClock = {
 /** Skip late steps without starting another copy, or allowing a late snapshot to overwrite a newer one. */
 export class WatchSteps {
   private readonly observe: WatchStepObserver | undefined;
-  constructor(observe?: WatchStepObserver) { this.observe = observe; }
+  /** WATCHHEALTH0305: tells a sleep of the machine from a stall (wall clock against the monotonic one). */
+  readonly sleep: SleepMonitor;
+  constructor(observe?: WatchStepObserver, sleep: SleepMonitor = new SleepMonitor()) { this.observe = observe; this.sleep = sleep; }
   private readonly running = new Map<string, number>();
   private readonly skipped = new Map<string, {since: number; count: number; promoted: number}>();
   private promotion = 0;
@@ -35,6 +39,7 @@ export class WatchSteps {
       pid: process.pid, ...this.last, at: ctx.runner.now(), running: Object.fromEntries(this.running),
       skipped: Object.fromEntries([...this.skipped].map(([name, item]) => [name, item.since])),
       consecutive: Object.fromEntries([...this.skipped].map(([name, item]) => [name, item.count])),
+      ...(this.sleep.resumedAt !== undefined ? {resumedAt: this.sleep.resumedAt, sleptMs: this.sleep.lastGapMs} : {}),
     });
   }
 
@@ -80,7 +85,31 @@ export class WatchSteps {
   /** WATCHSTALL0278: the stage completed at least once in this loop, which ends a stall incident of that stage. */
   succeeded(name: string): boolean { return this.finished.has(name); }
 
+  /**
+   * A sleep is not time the stages worked: their start times move forward by it, so it never counts towards the 10-minute stall.
+   * Returns the sleep detected since the previous call (ms), 0 when there was none.
+   */
+  private slept(): number {
+    const gap = this.sleep.poll();
+    if (gap > 0) {
+      for (const [name, since] of this.running) this.running.set(name, since + gap);
+      for (const state of this.skipped.values()) state.since += gap;
+    }
+    return gap;
+  }
+
+  /** One "resumed after sleep N s" event per sleep (log line and journal). */
+  resumed(ctx: Context): void {
+    this.slept();
+    const gap = this.sleep.takeResume();
+    if (gap <= 0) return;
+    const text = resumedText(gap);
+    ctx.out(text);
+    void recordJournal(ctx, { kind: 'watch-resumed', text }).catch(() => undefined);
+  }
+
   stalled(now: number): string[] {
+    this.slept();
     return [...new Set([
       ...[...this.running].filter(([, since]) => now - since >= WATCH_STALL_MS).map(([name]) => name),
       ...[...this.skipped].filter(([, state]) => now - state.since >= WATCH_STALL_MS).map(([name]) => name),
@@ -90,6 +119,7 @@ export class WatchSteps {
   private readonly missedTicks = new Map<string, number>();
 
   check(ctx: Context, log: string): void {
+    this.resumed(ctx);
     for (const [name, since] of this.running) {
       const ticks = (this.missedTicks.get(name) ?? 0) + 1;
       this.missedTicks.set(name, ticks);
