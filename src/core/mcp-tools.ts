@@ -1198,7 +1198,9 @@ async function runSend(deps: McpDeps, args: SendMcpArgs): Promise<ToolResult> {
     return writeTool(deps, 'send_enter', { task: args.task, detail: `enter_only confirm=${Boolean(args.confirm)}` }, async (ctx) => {
       if (args.confirm && !args.token) return { text: 'enter_only with confirm needs the token from the preview: call enter_only without confirm first, show the user the exact text, then call again with confirm: true and that token. Nothing was pressed.', executed: false, error: true, announce: '', detail: 'refused: no token' };
       const target = await resolveRunningTask(ctx, args.task);
-      const [done] = await submitDrafts(ctx, [{ task: target.task, window: target.window }], args.confirm ? { token: args.token! } : {});
+      // SENDREMOTE0309: the preview reads a remote pane now (as the send preview does), never the cached sample of an earlier pass.
+      const [done] = args.confirm ? await submitDrafts(ctx, [{ task: target.task, window: target.window }], { token: args.token! })
+        : await observeHostWindows(() => submitDrafts(ctx, [{ task: target.task, window: target.window }]));
       if (!done || done.outcome === 'refused') {
         const why = done?.message ?? 'nic nie zatwierdzono';
         return { text: `${target.task}: odmowa, żaden klawisz nie poszedł – ${why}${done?.field ? `\nTekst w polu:\n${done.field.join('\n')}` : ''}`, executed: false, error: true, announce: '', detail: `refused: ${why}` };

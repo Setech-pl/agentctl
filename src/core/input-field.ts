@@ -12,6 +12,12 @@ import type { DeliveryAgent } from './paste-wrapper.ts';
 
 /** Structural border: its column and width must match the composer's top border. */
 const BORDER = /^[─━═╌╍┄┅┈┉]{3,}$/u;
+/**
+ * SENDREMOTE0309: Claude Code scrolls a composer taller than its window (a long message on a narrow pane, e.g. a detached 80x24 remote window):
+ * the top border then reads "─── ↑ 2 more ───…" and the ❯ row is above it; the bottom border may read "─── ↓ 1 more ───…".
+ */
+const CLAUDE_SCROLL_BORDER = /^─{3} ([↑↓]) \d+ more ─{3,}$/u;
+const CLAUDE_SCROLL_ROW = /^↑ \d+ more$/;
 /** Model row of the Codex footer: "GPT-6.1-Sol low · <dir>"; 0.167+ may add a service tier after the effort ("GPT-6.2-Sol medium Fast · <dir>"). */
 const CODEX_MODEL = /^  [\w.-]+ (?:low|medium|high|xhigh|minimal|none)(?: [\w.+-]+){0,2} · .+$/;
 const CODEX_STATUS = /^ *(?:⚠ \d+ warnings? · f2 to view)?$/;
@@ -67,6 +73,17 @@ export function inspectField(screen: string, agent?: DeliveryAgent): FieldCaptur
     if (bottom > top + 1) return areaOf(top + 1, bottom, top);
     return { area: [], readable: false, reason: 'brak dolnej ramki composera (ucięty ekran albo inna szerokość)' };
   }
+  // Claude, scrolled composer: the "↑ N more" top border (kept as the first row of the area, so its identity says it is a window) below the
+  // last marker, rows indented as continuation rows, then a bottom border of the same width (plain or "↓ N more").
+  const scrolled = lines.findLastIndex((line, i) => i > lastMarker && CLAUDE_SCROLL_BORDER.exec(line)?.[1] === '↑');
+  if (scrolled >= 0) {
+    const width = [...lines[scrolled]!].length;
+    const bottom = lines.findIndex((line, i) => i > scrolled + 1 && (BORDER.test(line) || CLAUDE_SCROLL_BORDER.exec(line)?.[1] === '↓') && [...line].length === width);
+    if (bottom > scrolled + 1 && lines.slice(scrolled + 1, bottom).every(line => line === '' || line.startsWith('  '))) return areaOf(scrolled, bottom, scrolled);
+    return { area: [], readable: false, reason: 'brak dolnej ramki przewiniętego composera Claude (ucięty ekran albo inna szerokość)' };
+  }
+  // The real agent decides which shapes apply: a Claude window is never read by Codex rules, nor refused in Codex's name.
+  if (agent === 'claude' || agent === 'glm') return { area: [], readable: false, reason: `nie można jednoznacznie ustalić strukturalnych granic composera Claude${agent === 'glm' ? ' (glm)' : ''}; brak pełnej ramki (górna z ❯ albo „↑ N more”, dolna tej samej szerokości)` };
   // Codex 0.166/0.167 has no box: its two-row model/hints footer is a separate bottom region (recorded fixtures).
   // Pick the LAST complete footer at the bottom, so identical user text higher up stays inside the field.
   for (let model = lines.length - 2; model >= 0; model--) {
@@ -89,7 +106,8 @@ export function inspectField(screen: string, agent?: DeliveryAgent): FieldCaptur
       lines.slice(lastMarker + 1).every(line => line === '' || line.startsWith('  '))) {
     return areaOf(lastMarker, lines.length);
   }
-  return { area: [], readable: false, reason: 'nie można jednoznacznie ustalić strukturalnych granic composera; brak pełnej ramki lub stopki Codexa' };
+  if (agent === 'codex') return { area: [], readable: false, reason: 'nie można jednoznacznie ustalić strukturalnych granic composera Codex; brak pełnej ramki lub stopki Codexa' };
+  return { area: [], readable: false, reason: `nie można jednoznacznie ustalić strukturalnych granic composera ${agent && agent !== 'unknown' ? agent : 'agenta'}; brak pełnej ramki ani stopki` };
 }
 
 /** Compatibility API: an unreadable area is never an owned field. Call inspectField before any Enter to distinguish it from empty. */
@@ -100,6 +118,8 @@ const stripMarker = (line: string) => line.replace(/^\s*[❯›>][ \u00a0]?/, ''
 
 /** The text the area shows, without marker and indentation, as a person would read it. */
 export function fieldText(area: string[]): string {
+  const scroll = CLAUDE_SCROLL_BORDER.exec(area[0] ?? '');
+  if (scroll) return [area[0]!.replace(/^─+ | ─+$/gu, ''), ...area.slice(1).map(line => line.replace(/^ {1,2}/, ''))].join('\n');
   if (/^\s*│ >/.test(area[0] ?? '')) return area.map((line, i) => line.replace(i === 0 ? /^\s*│ > ?/ : /^\s*│ {1,3}/, '').replace(/\s*│$/, '').trimEnd()).join('\n');
   return area.map((line, i) => i === 0 ? stripMarker(line) : line.replace(/^ {1,2}/, '')).join('\n');
 }
@@ -152,13 +172,39 @@ export function pasteImage(area: string[], prompt: string, agent?: DeliveryAgent
     const full = storedForm(prompt, agent).replace(/\s+/g, ' ').trim();
     return visible.length >= 24 && visible.length < full.length && full.endsWith(visible);
   }
-  // Codex scrolls the composer: the visible rows may be any contained window, not its prefix.
-  if (agent === 'codex') {
-    const visible = shown.join(' ').replace(/\s+/g, ' ').trim();
-    const full = storedForm(prompt, agent).replace(/\s+/g, ' ').trim();
-    return visible.length >= 24 && visible.length < full.length && full.includes(visible);
-  }
-  return false;
+  return showsPrompt(area, prompt, agent);
+}
+
+/** Minimum visible text of a scrolled window that may stand for the whole message. */
+const MIN_WINDOW = 24;
+const escapeRe = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * `readsAs` after normalising what a capture cannot show: carriage returns and whitespace at the end of a row or of a line of the text (tmux
+ * and inspectField trim it). Interior whitespace stays byte for byte (a tab is not four spaces, two spaces are not one) and a wrap still
+ * keeps or swallows exactly one space. `window`: the rows may be a contained part of the text (a scrolled composer), at least MIN_WINDOW
+ * characters and not all of it; each row break is then a wrap (mid-word, or one swallowed space) or a line break of the text.
+ */
+export function readsAsNormalised(shown: string[], text: string, agent: DeliveryAgent | undefined, window = false): boolean {
+  const rows = shown.map(row => row.replace(/\r/g, '').trimEnd());
+  const full = storedForm(text, agent).split('\n').map(line => line.trimEnd()).join('\n');
+  if (!rows.some(Boolean) || !full) return false;
+  if (!window) return readsAs(rows, full, undefined, true);
+  while (rows.length && !rows.at(-1)) rows.pop();
+  const visible = rows.join('\n');
+  return visible.length >= MIN_WINDOW && visible.length < full.length && new RegExp(rows.map(escapeRe).join('(?: |\\n)?'), 'u').test(full);
+}
+
+/**
+ * SENDREMOTE0309: does the area show our text and nothing else (never a placeholder)? Exactly as wrapped, after the normalisation above, or,
+ * where the TUI scrolls its composer (Claude "↑ N more", Codex), a contained window of it.
+ */
+export function showsPrompt(area: string[], prompt: string, agent?: DeliveryAgent): boolean {
+  if (!area.length || !prompt) return false;
+  const shown = fieldText(area).split('\n');
+  if (CLAUDE_SCROLL_ROW.test(shown[0]!)) return (agent === 'claude' || agent === 'glm') && readsAsNormalised(shown.slice(1), prompt, agent, true);
+  if (readsAs(shown, prompt, agent, true) || readsAsNormalised(shown, prompt, agent)) return true;
+  return agent === 'codex' && readsAsNormalised(shown, prompt, agent, true);
 }
 
 /** Only the separate, structurally validated footer advertises a queue key; composer text cannot select it. */

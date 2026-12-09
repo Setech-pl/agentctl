@@ -15,7 +15,8 @@ import type { ResolvedSpec } from '../src/core/spec.ts';
 import { acknowledgingRespond, DiskRunner, makeConfig, makeContext, useScratch } from './helpers.ts';
 
 const scratch = useScratch();
-const IDLE = composerFixture('❯ Try "how does <filepath> work?"\n› Ask Codex to do anything');
+// SENDREMOTE0309: a Claude window is read by Claude rules only, so the Claude frame is the last composer on this shared fake screen.
+const IDLE = composerFixture('› Ask Codex to do anything\n❯ Try "how does <filepath> work?"');
 
 type Respond = (cmd: string, args: string[], opts: ExecOptions) => Partial<ExecResult> | undefined;
 

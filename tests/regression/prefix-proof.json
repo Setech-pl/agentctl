@@ -2782,6 +2782,19 @@
       "SENDENTER0300: an Enter that never takes: 7 keys in all with backoff, then one needs-attention naming send --enter-only, one journal line"
     ]
   },
+  "SENDREMOTE0309": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 9,
+    "passed": 0,
+    "failing": [
+      "SENDREMOTE0309: the scrolled Claude composer at 80 columns is a readable field that shows exactly our message",
+      "SENDREMOTE0309: the scrolled Claude composer at 60 columns is a readable field that shows exactly our message",
+      "SENDREMOTE0309: an unreadable Claude composer is refused in Claude's name, never by the Codex footer rules",
+      "SENDREMOTE0309: send of the 611-character follow-up to an idle Claude (local window, 80 columns) records our paste and presses Enter",
+      "SENDREMOTE0309: send --enter-only for the incident record (local window): our exact text stands in the scrolled field, Enter is pressed"
+    ]
+  },
   "SNAP0247": {
     "rev": "v0.23.2",
     "outcome": "FAILS",
