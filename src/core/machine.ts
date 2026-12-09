@@ -5,6 +5,10 @@ import type { GlobalConfig } from './config.ts';
 import type { Context } from './context.ts';
 import { withFileLock } from './file-lock.ts';
 import { recordJournal } from './journal.ts';
+import { fileVersion } from './file-version.ts';
+
+/** PERF0306: the last state read from machine-load.json by file version; an unchanged file is not read and parsed on every tick. */
+let lastLoad: { file: string; version: string; overloaded: boolean } | undefined;
 
 export function collectMachine(config: GlobalConfig, host: Pick<typeof os, 'loadavg' | 'freemem' | 'cpus'> = os) {
   const cpuCount = Math.max(1, host.cpus().length);
@@ -21,7 +25,13 @@ export async function recordMachineLoad(ctx: Context, sample = collectMachine(ct
   const file = path.join(path.dirname(ctx.config.path), 'machine-load.json');
   await withFileLock(`${file}.lock`, async () => {
     let previous: boolean | undefined;
-    try { previous = JSON.parse(fs.readFileSync(file, 'utf8')).overloaded === true; } catch { /* first observation */ }
+    let version: string | undefined;
+    try { version = fileVersion(fs.statSync(file, { bigint: true })); } catch { /* first observation */ }
+    if (version !== undefined && lastLoad?.file === file && lastLoad.version === version) previous = lastLoad.overloaded;
+    else try {
+      previous = JSON.parse(fs.readFileSync(file, 'utf8')).overloaded === true;
+      if (version !== undefined) lastLoad = { file, version, overloaded: previous };
+    } catch { /* first observation */ }
     // An unchanged state is neither an event nor a reason to rewrite the file on every tick.
     if (previous === sample.overloaded) return;
     await ctx.runner.writeFile(file, JSON.stringify({ overloaded: sample.overloaded }));

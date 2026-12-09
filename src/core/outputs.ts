@@ -443,13 +443,14 @@ export async function journalOutputs(ctx: Context, record: TaskRecord, opts: { r
     if (seen.includes(identity)) return;
     const data = opts.parsed ?? await readOutputs(ctx, record);
     // A closed task from before the protocol was never asked for the block: its absence is not a warning (a block it has is still journaled).
-    if (!record.outputsProtocol && !data.outputs && !/^(?:```|~~~)agentctl-outputs\s*$/m.test(readReportText(ctx.config, record, record.report))) { await ctx.runner.writeFile(file, JSON.stringify([...seen, identity])); return; }
+    // PERF0306: the text read above under the same lock; the report is not read again for each check.
+    if (!record.outputsProtocol && !data.outputs && !/^(?:```|~~~)agentctl-outputs\s*$/m.test(text)) { await ctx.runner.writeFile(file, JSON.stringify([...seen, identity])); return; }
     // Journal is also the recovery ledger if a process died before writing outputs-seen.
     if (!readJournal(ctx.config, -1).some(e => e.kind === 'report-outputs' && e.task === record.task && (e.reportAttempt === identity || (!e.reportAttempt && e.reportHash === report.signature)))) {
       // wall_posts: published as task:<ID> before the event, which carries what was posted and what was refused (never a block of the report).
       let wall: TaskPostsResult = { posted: [], findings: [] };
       try {
-        wall = await publishTaskPosts(ctx, record.task, identity, outputWallPosts(readReportText(ctx.config, record, record.report)));
+        wall = await publishTaskPosts(ctx, record.task, identity, outputWallPosts(text));
       } catch (e) { wall.findings.push(`wall_posts: ${e instanceof Error ? e.message : String(e)}`); }
       const wallText = wall.posted.length || wall.findings.length ? `; WALL: ${[...(wall.posted.length ? [`posted ${wall.posted.join(', ')}`] : []), ...(wall.findings.length ? [`${wall.findings.length} not posted: ${wall.findings.join('; ')}`] : [])].join('; ')}` : '';
       await recordJournal(ctx, { kind: 'report-outputs', task: record.task, ...(record.reviewOf ? { reviewOf: record.reviewOf } : {}), reportHash: report.signature, reportAttempt: identity, ...(data.outputs_errors.length ? {outputs_errors: data.outputs_errors} : {}), ...(data.outputs_warnings?.length ? {outputs_warnings: data.outputs_warnings} : {}), decisions: data.outputs?.decisions ?? [], actions: data.outputs?.actions ?? [], ...(wall.posted.length || wall.findings.length ? { wallPosts: wall } : {}), text: `${data.outputs_valid ? `${record.task}: ${countText(data.outputs!.decisions.length, 'decyzja', 'decyzje', 'decyzji')}, ${countText(data.outputs!.actions.length, 'akcja', 'akcje', 'akcji')}` : `${record.task}: outputs warning: ${data.outputs_errors.join('; ')}`}${data.outputs_warnings?.length ? `; outputs warnings: ${data.outputs_warnings.join('; ')}` : ''}${wallText}` });

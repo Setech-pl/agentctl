@@ -7,6 +7,7 @@ import type { ProviderHold, TimedHolds } from './provider-hold.ts';
 import { provider as adapter, activeProviders, PROVIDER_IDS } from './providers/registry.ts';
 import { DEFAULT_PROVIDERS } from './providers/types.ts';
 import fs from 'node:fs';
+import { fileVersion } from './file-version.ts';
 import { randomUUID } from 'node:crypto';
 import YAML from 'yaml';
 import { AGENT_NAMES, loadGlobalConfig } from './config.ts';
@@ -551,8 +552,22 @@ function ceilingLines(config: GlobalConfig): string[] {
     `${provider}: ${Object.entries(chats).map(([chat, q]) => `${chat}=${q.ceiling ?? '∞'} (min. ${q.floor})`).join(', ')}`);
 }
 
+/**
+ * PERF0306: watch observes the limits on every tick. With the same config object and an unchanged notices file (same file version)
+ * a settled observation (nothing pending, nothing changed) is the same again, so the file is not read and parsed again.
+ */
+let settledNotices: { file: string; version: string; config: GlobalConfig } | undefined;
+const noticesVersion = (file: string): string | undefined => {
+  try { return fileVersion(fs.statSync(file, { bigint: true })); } catch { return undefined; }
+};
+
 function observeLimitConfig(before: GlobalConfig, after: GlobalConfig, source: string, additional: string[] = [], now = Date.now()): LimitNotices {
   const file = limitNoticesPath(after.path);
+  if (!additional.length && before === after && settledNotices?.file === file && settledNotices.config === after) {
+    const version = noticesVersion(file);
+    if (version !== undefined && version === settledNotices.version) return { observed: limitRevision(after), pending: [] };
+  }
+  settledNotices = undefined;
   let notices: LimitNotices;
   let initial = false;
   try { notices = JSON.parse(fs.readFileSync(file, 'utf8')); }
@@ -577,6 +592,10 @@ function observeLimitConfig(before: GlobalConfig, after: GlobalConfig, source: s
   if (initial || changes.length) {
     notices.observed = next;
     atomicWriteFile(file, JSON.stringify(notices));
+  }
+  if (!changes.length && !notices.pending.length && !initial && before === after) {
+    const version = noticesVersion(file);
+    if (version !== undefined) settledNotices = { file, version, config: after };
   }
   return notices;
 }
