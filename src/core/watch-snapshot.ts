@@ -65,7 +65,8 @@ export interface WatchHeartbeatFile { skipped: Array<{ step: string; since: numb
 export function readWatchHeartbeatFile(config: GlobalConfig): WatchHeartbeatFile {
   try {
     const heartbeat = JSON.parse(fs.readFileSync(watchHeartbeatPath(config), 'utf8'));
-    const skipped = Object.entries(heartbeat.skipped ?? {}).flatMap(([step, since]) => typeof since === 'number' && Number.isFinite(since) ? [{ step, since }] : []);
+    const skipped = Object.entries(heartbeat.skipped ?? {}).flatMap(([step, since]) =>
+      typeof since === 'number' && Number.isFinite(new Date(since).getTime()) ? [{ step, since }] : []);
     return { skipped, ...(Number.isFinite(heartbeat.resumedAt) ? { resumedAt: heartbeat.resumedAt, sleptMs: Number.isFinite(heartbeat.sleptMs) ? heartbeat.sleptMs : 0 } : {}) };
   } catch { return { skipped: [] }; /* missing, legacy or in the middle of a heartbeat write */ }
 }

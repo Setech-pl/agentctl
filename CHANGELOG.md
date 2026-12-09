@@ -4,6 +4,7 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- WATCHDATE0310: Watch skips out-of-range timestamp entries and still warns about steps with valid timestamps. / Watch pomija wpisy z datami poza zakresem i nadal ostrzega o etapach z prawidłowymi datami.
 
 - PRODSHAPE0303: On Linux the watch task index no longer asks Node for a recursive `fs.watch` (emulated there by a synchronous walk of the whole state tree, 17–55 s of a blocked first tick). It watches the state folder and each task folder one level deep; a TASK.md change still marks only its task. macOS and Windows keep the native recursive watch. / Na Linuksie indeks zadań watch nie prosi już Node o rekurencyjne `fs.watch` (emulowane tam synchronicznym przejściem całego drzewa stanu, 17–55 s zablokowanego pierwszego cyklu). Obserwuje folder stanu i każdy folder zadania o jeden poziom; zmiana TASK.md nadal oznacza tylko swoje zadanie. macOS i Windows zachowują natywne rekurencyjne obserwowanie.
 

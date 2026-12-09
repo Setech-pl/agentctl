@@ -3262,6 +3262,16 @@
       "tests/watch-snapshot.test.ts"
     ]
   },
+  "WATCHDATE0310": {
+    "rev": "v0.27.12",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WATCHDATE0310: out-of-range skipped-step timestamps do not hide a valid warning",
+      "WATCHDATE0310: out-of-range skipped-step timestamps do not hide a valid warning"
+    ]
+  },
   "WATCHDEAD0279": {
     "rev": "v0.27.8",
     "outcome": "IMPORT-ERROR",
