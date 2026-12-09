@@ -27,7 +27,7 @@ test('FIELD0256-DEAD-GC: a clean task dead at launch is a worktree-only safe can
   const { config, ctx } = gcFixture('dead-gc', 1, false);
   const existing = readTaskRecord(config, 'gc-0')!;
   seedTask(config, 'GC-0', {...existing, started: '', closed: false, promptDelivery: 'launching'});
-  const preview = await tool('gc_preview').run({context: () => ctx, notify: async () => {}}, {});
+  const preview = await tool('gc_preview').run({context: () => ctx, notify: async () => {}, budgetClock: {now: () => 0, schedule: () => () => {}}}, {});
   assert.match(preview.text, /dead without commits/);
   const view = JSON.parse(preview.text);
   assert.equal(view.sections.remove.count, 1);
@@ -37,7 +37,8 @@ test('FIELD0256-DEAD-GC: a clean task dead at launch is a worktree-only safe can
 test('FIELD0256-GC-EVENT: deferred cohort GC publishes one summary', async () => {
   const { config, ctx } = gcFixture('gc-event', 2, false, undefined, 'Tidy');
   fakeWatcher(config);
-  const deps = {context: () => ctx, notify: async () => {}};
+  // A held budget clock: the 8 s wall budget never decides the outcome; the journal does.
+  const deps = {context: () => ctx, notify: async () => {}, budgetClock: {now: () => 0, schedule: () => () => {}}};
   const gc = tool('gc');
   const pending = await gc.run(deps, {cohort: 'Tidy'});
   const id = requestId(pending.text);

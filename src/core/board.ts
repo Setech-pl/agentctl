@@ -87,6 +87,21 @@ export function boardRefreshMs(rows: readonly Pick<BoardRow, 'closed' | 'cancell
   return rows.some((r) => !r.closed && !r.cancelled && !r.finished) ? BOARD_REFRESH_MS : BOARD_IDLE_REFRESH_MS;
 }
 
+/** BOARDCPU0292: after this long without a key the board refreshes only every BOARD_UNATTENDED_REFRESH_MS. */
+export const BOARD_UNATTENDED_AFTER_MS = 5 * 60_000;
+export const BOARD_UNATTENDED_REFRESH_MS = 30_000;
+/** BOARDCPU0292: a refresh may use at most a quarter of the time between refreshes. */
+export const BOARD_REFRESH_DUTY = 4;
+
+/**
+ * BOARDCPU0292: the delay before the next board refresh. The row cadence (2 s / 5 s) stretches to four times the last refresh
+ * duration, so a slow refresh can never keep a core busy, and to 30 s when nobody pressed a key for five minutes.
+ */
+export function boardNextRefreshMs(baseMs: number, lastDurationMs: number, sinceKeyMs: number): number {
+  const paced = Math.max(baseMs, Math.ceil(lastDurationMs * BOARD_REFRESH_DUTY));
+  return sinceKeyMs >= BOARD_UNATTENDED_AFTER_MS ? Math.max(paced, BOARD_UNATTENDED_REFRESH_MS) : paced;
+}
+
 /** Trailing debounce for the fs.watch events: the first event fires right away, bursts coalesce to one tick per window. */
 export class TickGate {
   private readonly minMs: number;

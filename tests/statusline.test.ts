@@ -9,6 +9,7 @@ import { RecordingRunner } from '../src/core/runner.ts';
 import type { StatusRow } from '../src/core/status.ts';
 import type { TaskState } from '../src/core/state.ts';
 import { applyStatusLine, statusRightFormat, tmuxLine } from '../src/core/statusline.ts';
+import { WATCH_STALE_MS, watchSnapshotPath } from '../src/core/watch-snapshot.ts';
 import { FakeTmux, makeConfig, makeContext, seedTask, useScratch } from './helpers.ts';
 
 const scratch = useScratch();
@@ -105,17 +106,36 @@ describe('through the CLI', () => {
     return { config, tmux, runner: new RecordingRunner({ dryRun: false, respond: tmux.respond }) };
   }
 
-  it('status --tmux-line prints exactly the line and no progress, mirror or migration noise', async () => {
+  it('TMUXSNAP0294: status --tmux-line uses snapshot rows without querying tmux or migrating state', async () => {
     const { config, runner } = setup('cl1');
+    fs.writeFileSync(watchSnapshotPath(config), JSON.stringify({
+      version: 1, at: runner.now(), rows: [row('waiting'), row('report-ready'), { ...row('working'), hidden: true }],
+    }));
     // a task state file still in the old place: a normal command would announce the migration
     const legacy = path.join(config.cache, 'old-1');
     fs.mkdirSync(legacy, { recursive: true });
     fs.writeFileSync(path.join(legacy, 'TASK.md'), fs.readFileSync(path.join(config.stateDir, 'nc-1', 'TASK.md'), 'utf8').replace('NC-1', 'OLD-1'));
     const r = await cli(config, runner, ['status', '--tmux-line']);
     assert.equal(r.code, 0, r.stderr);
-    assert.match(r.stdout, /^2⚙ 1\?\n$/);
+    assert.equal(r.stdout, '1⏸ 1✓\n');
     assert.ok(fs.existsSync(path.join(legacy, 'TASK.md')), 'nothing was migrated');
-    assert.ok(!runner.queries.some((q) => q.startsWith('git')));
+    assert.deepEqual(runner.queries, []);
+  });
+
+  it('TMUXSNAP0294: status --tmux-line marks old and missing snapshots without collecting status', async () => {
+    const { config, runner } = setup('cl-stale');
+    const file = watchSnapshotPath(config);
+    fs.writeFileSync(file, JSON.stringify({
+      version: 1, at: runner.now() - WATCH_STALE_MS - 1, degraded_at: runner.now(), rows: [row('working')],
+    }));
+    const old = await cli(config, runner, ['status', '--tmux-line']);
+    assert.equal(old.code, 0, old.stderr);
+    assert.equal(old.stdout, 'stale 1⚙\n');
+    fs.unlinkSync(file);
+    const missing = await cli(config, runner, ['status', '--tmux-line']);
+    assert.equal(missing.code, 0, missing.stderr);
+    assert.equal(missing.stdout, 'stale\n');
+    assert.deepEqual(runner.queries, []);
   });
 
   it('it excludes --json and --clip', async () => {

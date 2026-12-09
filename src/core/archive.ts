@@ -37,9 +37,11 @@ export async function archiveClosed(ctx: Context, opts: { olderThanMs?: number |
   const result: ArchiveResult = { moved: [], kept: [] };
   for (const record of listTaskRecords(config)) {
     if (opts.cohort && (!record.cohort || cohortKey(record.cohort) !== cohortKey(opts.cohort))) continue;
-    if (!record.closed || live.has(record.window)) continue;
+    // RETAIN0291: a cancelled task is finished history too.
+    if (!(record.closed || record.cancelled) || live.has(record.window)) continue;
     if (opts.olderThanMs !== undefined) {
-      let closedMs = record.closedAt ? Date.parse(record.closedAt) : Number.NaN;
+      const endedAt = record.closedAt ?? record.cancelledAt;
+      let closedMs = endedAt ? Date.parse(endedAt) : Number.NaN;
       if (Number.isNaN(closedMs)) {
         try {
           closedMs = fs.statSync(taskFile(config, record.window)).mtimeMs;

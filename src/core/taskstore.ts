@@ -1,3 +1,4 @@
+import { pollCacheGet, pollCacheSet } from './poll-cache.ts';
 import type { PerfSpec } from './perf-spec.ts';
 import { chatOwner } from './chat-quotas.ts';
 import { fileVersion } from './file-version.ts';
@@ -527,7 +528,7 @@ async function scanNames<T>(names: readonly string[], scan: (name: string) => Pr
   return results;
 }
 
-async function scanRecordsIn(dir: string, asyncIO: boolean): Promise<TaskRecord[]> {
+export async function scanRecordsIn(dir: string, asyncIO: boolean): Promise<TaskRecord[]> {
   let files = recordScanCache.get(dir);
   if (!files) {
     files = new Map();
@@ -553,7 +554,8 @@ async function scanRecordsIn(dir: string, asyncIO: boolean): Promise<TaskRecord[
     }
     if (st) {
       const version = fileVersion(st);
-      const hit = files.get(file);
+      const key = `task:${file}`;
+      const hit = files.get(file) ?? pollCacheGet<{ version: string; record: TaskRecord }>(key, version);
       if (version !== undefined && hit?.version === version) {
         return hit.record;
       } else {
@@ -564,6 +566,7 @@ async function scanRecordsIn(dir: string, asyncIO: boolean): Promise<TaskRecord[
           record = undefined;
         }
         files.set(file, { version, record });
+        if (record) pollCacheSet(key, version, { version, record });
         return record;
       }
     }
@@ -583,9 +586,22 @@ async function scanRecordsIn(dir: string, asyncIO: boolean): Promise<TaskRecord[
   return records;
 }
 
+/**
+ * PRODSHAPE0303: only macOS (FSEvents) and Windows watch a tree natively. On Linux Node emulates `recursive: true` by walking the whole
+ * tree synchronously with readdirSync and one inotify watch per entry: 17-55 s of a blocked event loop in the first prodshape tick.
+ */
+export const NATIVE_RECURSIVE_WATCH = process.platform === 'darwin' || process.platform === 'win32';
+
 /** A watcher-owned active-task index. Periodic reconciliation covers platforms that drop watch events. */
 export class TaskRecordIndex {
+  /**
+   * Without a native recursive watch the index watches the root (task folders added or removed) and each task folder on its own, one level
+   * deep and never recursively: a TASK.md change still marks only its task, and no tree under a task folder is walked.
+   */
+  private readonly recursiveWatch: boolean;
+  constructor(recursiveWatch = NATIVE_RECURSIVE_WATCH) { this.recursiveWatch = recursiveWatch; }
   private readonly records = new Map<string, TaskRecord>();
+  private readonly folders = new Map<string, fs.FSWatcher>();
   private readonly changed = new Set<string>();
   private root?: string;
   private watcher?: fs.FSWatcher;
@@ -605,8 +621,9 @@ export class TaskRecordIndex {
     if (this.pending) return this.pending;
     if (!this.watcher) {
       try {
-        this.watcher = fs.watch(root, {recursive: true, persistent: false}, (_event, file) => {
+        this.watcher = fs.watch(root, {recursive: this.recursiveWatch, persistent: false}, (_event, file) => {
           if (!file) { this.reconcileAt = 0; return; }
+          // Root-only watch: `file` is a task folder that appeared, vanished or was touched.
           const [window, leaf] = file.split(path.sep);
           if (window && (!leaf || leaf === 'TASK.md')) this.markChanged(window);
         });
@@ -666,7 +683,33 @@ export class TaskRecordIndex {
     // A move can create a new folder before the old header's fs.watch event is delivered.
     for (const window of changes) superseded.delete(window);
     await scanNames([...superseded], refreshRecord);
+    if (!this.recursiveWatch && this.watcher) await this.watchFolders(root, generation, changes);
     return [...this.records.values()];
+  }
+
+  /** PRODSHAPE0303: one non-recursive watch per task folder, added in chunks so a cold start of 1500 tasks never holds the event loop. */
+  // A folder the root watch reported is watched before its TASK.md exists (`new` creates the folder first, the header after it).
+  private async watchFolders(root: string, generation: number, touched: readonly string[]): Promise<void> {
+    for (const [window, watcher] of this.folders) {
+      if (!this.records.has(window) && !fs.existsSync(path.join(root, window))) { watcher.close(); this.folders.delete(window); }
+    }
+    let added = 0;
+    for (const window of new Set([...this.records.keys(), ...touched])) {
+      if (this.generation !== generation) return;
+      if (this.folders.has(window)) continue;
+      // Root files (watch-progress.json, snapshots) are reported too: only folders are task folders.
+      if (!this.records.has(window) && !(await fs.promises.lstat(path.join(root, window)).catch(() => undefined))?.isDirectory()) continue;
+      if (this.generation !== generation || this.folders.has(window)) continue;
+      try {
+        const watcher = fs.watch(path.join(root, window), {persistent: false}, (_event, file) => { if (!file || file === 'TASK.md') this.markChanged(window); });
+        watcher.on('error', () => { watcher.close(); if (this.folders.get(window) === watcher) this.folders.delete(window); this.reconcileAt = 0; });
+        this.folders.set(window, watcher);
+      } catch (error) {
+        // A vanished or non-folder entry needs no watch; anything else falls back to the next full scan.
+        if (!['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '')) this.reconcileAt = 0;
+      }
+      if (++added % 200 === 0) await new Promise(resolve => setImmediate(resolve));
+    }
   }
 
   close(): void {
@@ -677,6 +720,8 @@ export class TaskRecordIndex {
     }
     this.watcher?.close();
     this.watcher = undefined;
+    for (const watcher of this.folders.values()) watcher.close();
+    this.folders.clear();
     this.root = undefined;
     this.pending = undefined;
     this.generation++;
@@ -695,6 +740,11 @@ export class TaskRecordIndex {
 export async function snapshotRecords(config: GlobalConfig, asyncIO = false): Promise<RecordScan> {
   const [current, archived] = await Promise.all([scanRecordsIn(config.stateDir, asyncIO), scanRecordsIn(archiveDir(config), asyncIO)]);
   return { current, archived, all: [...current, ...archived] };
+}
+
+/** RETAIN0291: the live inventory of watch – the state folder only, never the archive folder. */
+export async function currentRecords(config: GlobalConfig, asyncIO = false): Promise<{ current: TaskRecord[]; archived: TaskRecord[] }> {
+  return { current: await scanRecordsIn(config.stateDir, asyncIO), archived: [] };
 }
 
 /** Bounded full-ID lookup for queue authors: current canonical folder, then its archive folder. */

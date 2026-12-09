@@ -1650,13 +1650,14 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
         const endHeartbeat = opts.supervise ? () => {} : watchWorkerHeartbeat();
         try {
           if (opts.supervise) {
-            await superviseWatch(ctx, () => runWatchWorker(deps.selfArgv?.() ?? selfArgv(), interrupt?.signal, stableDir(ctx.config)), interrupt?.signal);
+            await superviseWatch(ctx, safeMode => runWatchWorker(deps.selfArgv?.() ?? selfArgv(), interrupt?.signal, stableDir(ctx.config), safeMode), interrupt?.signal);
             return;
           }
           const note = await loggedRun(startLogPath(ctx.config, 'watch'), 'watch', async () => {
             const notifier = await makeNotifier(ctx);
             const self = deps.selfArgv?.();
             await runWatch(ctx, notifier, { insideTmux: deps.insideTmux, ...(interrupt ? { signal: interrupt.signal } : {}), ...(self ? { self } : {}), configStore: new ConfigStore(deps.loadConfig, ctx.config), remakeNotifier: () => makeNotifier(ctx),
+              safeMode: process.env.AGENTCTL_WATCH_SAFE_MODE === '1',
               ...(ctx.runner instanceof RealRunner ? { pinCwd: REAL_CWD } : pinCwd ? { pinCwd } : {}),
               ...(process.env.AGENTCTL_WATCH_WORKER === '1' || process.env.AGENTCTL_WATCH_SUPERVISED === '1' ? {onStall: () => { throw new WatchRestart(); }} : {}) });
           });

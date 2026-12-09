@@ -4,16 +4,13 @@ import { collectMachine } from './machine.ts';
 import type { GlobalConfig } from './config.ts';
 import { providerCommand } from './providers/registry.ts';
 import type { HostConfig, HostHealth, HostCli, HostRepo } from './hosts.ts';
-import { formatGb } from './hosts.ts';
-import { runOnHost, SSH_COMMAND_TIMEOUT_MS } from './host-ssh.ts';
+import { formatGb, hostCapabilitiesFresh, hostCapabilitiesStale, hostsCachePath, reachabilityAfterPing, readHostsCache } from './hosts.ts';
+import { pingHost, probeTimedOut, runOnHost, SSH_COMMAND_TIMEOUT_MS } from './host-ssh.ts';
 import type { Runner } from './runner.ts';
 
 /*
- * The health probe of `agentctl hosts`: one ssh round trip per host that collects everything (disk, GPU,
- * tmux, provider CLIs, repo clones). The ControlMaster socket makes the connection itself cheap from the
- * second call on. Everything is best effort: a missing nvidia-smi, tmux or a CLI is data, not an error —
- * only the ssh states (unreachable / auth-failed / host-key-*) are failures, and they come from the
- * transport (host-ssh.ts).
+ * A cheap SSH ping checks reachability. A separately timed script samples capabilities
+ * (disk, GPU, tmux, provider CLIs, repo clones) when the cached sample is due.
  *
  * The "logged in" check looks at the CLI's credentials file on the host. It cannot prove the token is
  * valid; it only distinguishes "somebody signed in here" from "nobody did". CLIs without a known
@@ -162,23 +159,47 @@ export function parseHealthOutput(name: string, stdout: string, latencyMs: numbe
 }
 
 export interface ProbeOptions {
+  /** Deadline for the capability script. SSH pings have their own deadline. */
   timeoutMs?: number;
   env?: NodeJS.ProcessEnv;
   doctor?: boolean;
 }
 
-/** One host: connect (or reuse the master), run the health script, classify the outcome. */
+const remoteSamples = new WeakMap<Runner, Map<string, HostHealth>>();
+
 export async function probeHost(runner: Runner, name: string, host: HostConfig, config: Pick<GlobalConfig, 'providersConfig'>, opts: ProbeOptions = {}): Promise<HostHealth> {
+  let samples = remoteSamples.get(runner);
+  if (!samples) remoteSamples.set(runner, samples = new Map());
+  const key = JSON.stringify([hostsCachePath(opts.env), name, host.ssh, host.port, host.identityFile]);
+  const cached = readHostsCache(opts.env, runner.now())?.hosts.find(h => h.name === name);
+  const previous = samples.get(key) ?? cached;
   const started = runner.now();
-  const run = await runOnHost(runner, name, host, healthScript(host, config, opts.doctor), opts.timeoutMs ?? SSH_COMMAND_TIMEOUT_MS, opts.env);
+  const ping = await pingHost(runner, name, host, opts.env);
   const probedAt = new Date(runner.now()).toISOString();
-  const latencyMs = run.state === 'reachable' ? Math.max(0, runner.now() - started) : undefined;
-  if (run.state !== 'reachable') {
-    return { name, state: run.state, probedAt, ...(latencyMs !== undefined ? { latencyMs } : {}), detail: run.stderr.split('\n').map((l) => l.trim()).find((l) => l !== '') ?? (run.timedOut ? 'timed out' : `ssh exit ${run.code}`) };
+  const { state, failures } = reachabilityAfterPing(ping.state, previous?.reachabilityFailures ?? 0,
+    previous?.reachabilityFailures !== undefined ? previous.state : undefined, host.reachabilityFailures);
+  const sample: HostHealth = { name, state, probedAt, reachabilityFailures: failures };
+  let health: HostHealth;
+  if (ping.state !== 'reachable') {
+    const detail = ping.stderr.split('\n').find(line => line.trim())?.trim() || `SSH ping exited ${ping.code}`;
+    health = { ...previous, ...sample, latencyMs: undefined, detail, capabilitiesStale: true };
+  } else {
+    sample.latencyMs = Math.max(0, runner.now() - started);
+    if (!opts.doctor && previous?.capabilitiesAt && !previous.capabilitiesStale && hostCapabilitiesFresh(previous, runner.now())) {
+      health = { ...previous, ...sample, detail: undefined, offlineSince: undefined };
+    } else {
+      const run = await runOnHost(runner, name, host, healthScript(host, config, opts.doctor), opts.timeoutMs ?? SSH_COMMAND_TIMEOUT_MS, opts.env, { readOnly: true });
+      if (run.state === 'reachable' && run.code === 0) {
+        const parsed = parseHealthOutput(name, run.stdout, sample.latencyMs, probedAt, Object.values(host.repos));
+        if (parsed.disk) parsed.disk.workDir = host.workDir;
+        health = { ...sample, ...parsed, capabilitiesAt: new Date(runner.now()).toISOString() };
+      } else {
+        health = { ...previous, ...sample, detail: undefined, offlineSince: undefined, capabilitiesStale: true };
+      }
+    }
   }
-  const parsed = parseHealthOutput(name, run.stdout, latencyMs, probedAt, Object.values(host.repos));
-  if (parsed.disk) parsed.disk = { ...parsed.disk, workDir: host.workDir };
-  return { ...parsed, state: 'reachable', ...(run.code !== 0 ? { detail: `probe exited ${run.code}` } : {}) };
+  if (!opts.doctor) samples.set(key, health);
+  return health;
 }
 
 /** Every configured host, probed in parallel, each under its own timeout. */
@@ -191,7 +212,8 @@ export function renderHostsHealth(health: HostHealth[]): string[] {
   const lines: string[] = [];
   for (const host of health) {
     const latency = host.latencyMs !== undefined ? ` · ${host.latencyMs}ms` : '';
-    lines.push(`${host.name}  ${host.state}${latency}${host.detail ? ` — ${host.detail}` : ''}`);
+    const stale = hostCapabilitiesStale(host, Date.now()) ? ' · capabilities stale' : '';
+    lines.push(`${host.name}  ${host.state}${latency}${stale}${host.detail ? ` — ${host.detail}` : ''}`);
     if (host.state !== 'reachable') continue;
     const parts: string[] = [];
     if (host.load !== undefined) parts.push(`load1 ${host.load} · RAM free ${formatGb(host.memoryFreeKb ?? 0)}`);
@@ -214,6 +236,7 @@ export function hostsViewLines(health: HostHealth[] | undefined, writtenAt: stri
   const lines = [`Cached ${writtenAt ? new Date(writtenAt).toLocaleTimeString() : 'n/d'} — H closes, r refreshes the board.`];
   for (const host of health) {
     const bits: string[] = [host.state];
+    if (hostCapabilitiesStale(host, Date.now())) bits.push('capabilities stale');
     if (host.gpu) bits.push(`${host.gpu.name} ${host.gpu.usedMiB}/${host.gpu.totalMiB} MiB`);
     else if (host.gpu === null) bits.push('GPU n/d');
     if (host.disk) bits.push(`free ${formatGb(host.disk.freeKb)}/${formatGb(host.disk.totalKb)}`);
@@ -229,22 +252,32 @@ export function hostsViewLines(health: HostHealth[] | undefined, writtenAt: stri
 export async function probeLocalHost(runner: Runner, config: GlobalConfig): Promise<HostHealth> {
   const machine = collectMachine(config);
   const availability = config.localHost?.availability;
+  const previous = readHostsCache(process.env, runner.now())?.hosts.find(h => h.name === 'local');
+  const sample: HostHealth = {
+    name: 'local', state: 'reachable', probedAt: new Date(runner.now()).toISOString(), load: machine.loadAverage[0],
+    cpus: machine.cpuCount, memoryFreeKb: os.freemem() / 1024,
+  };
+  if (previous?.capabilitiesAt && !previous.capabilitiesStale && hostCapabilitiesFresh(previous, runner.now())) return { ...previous, ...sample };
   const opts = { readOnly: true, timeoutMs: 3000 };
-  const [clis, processes, gpu] = await Promise.all([
-    Promise.all(activeProviders(config).map(async (id): Promise<HostCli> => {
+  const [providers, processes, gpu] = await Promise.all([
+    Promise.all(activeProviders(config).map(async (id): Promise<{ cli?: HostCli; timedOut: boolean }> => {
       const command = providerCommand(config, id);
       const version = await runner.exec(command, ['--version'], opts);
+      if (probeTimedOut(version.stderr)) return { timedOut: true };
       const login = id === 'codex' && version.code === 0 ? await runner.exec(command, ['login', 'status'], opts)
         : id === 'claude' && version.code === 0 ? await runner.exec(command, ['auth', 'status', '--json'], opts) : undefined;
+      const timedOut = login !== undefined && probeTimedOut(login.stderr);
       const authenticated = login?.code === 0 && (id === 'codex' || /"loggedIn"\s*:\s*true/.test(login.stdout));
-      return { id, command, present: version.code === 0, loggedIn: authenticated ? 'in' : login ? 'out' : 'unknown' };
+      return { timedOut, cli: { id, command, present: version.code === 0, loggedIn: authenticated ? 'in' : login && !timedOut ? 'out' : 'unknown' } };
     })),
     availability?.processes.length ? runner.exec('ps', ['-Aco', 'comm='], opts) : undefined,
     availability?.gpuBusyPct !== undefined ? runner.exec('nvidia-smi', ['--query-gpu=name,memory.total,memory.used,utilization.gpu', '--format=csv,noheader'], opts) : undefined,
   ]);
+  const stale = providers.some(provider => provider.timedOut) || [processes, gpu].some(run => run && probeTimedOut(run.stderr));
+  if (stale && previous) return { ...previous, ...sample, capabilitiesStale: true };
   return {
-    name: 'local', state: 'reachable', probedAt: new Date(runner.now()).toISOString(), load: machine.loadAverage[0],
-    cpus: machine.cpuCount, memoryFreeKb: os.freemem() / 1024, clis,
+    ...sample, clis: providers.flatMap(({ cli }) => cli ? [cli] : []),
+    ...(stale ? { capabilitiesStale: true } : { capabilitiesAt: new Date(runner.now()).toISOString() }),
     ...(processes?.code === 0 ? { processes: processes.stdout.trim().split(/\r?\n/).map(line => line.trim()) } : {}),
     ...(gpu?.code === 0 ? { gpu: parseHealthOutput('local', `==gpu==\n${gpu.stdout}`, undefined, '').gpu } : {}),
   };

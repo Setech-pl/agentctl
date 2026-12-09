@@ -29,6 +29,7 @@ import { readTaskRecord, setHeaderFields, taskFile } from '../src/core/taskstore
 import { resolveSpec, splitSpecs } from '../src/core/spec.ts';
 import { describeQueue, planQueueAdd, commitQueueAdd, queueTick, QueueMemory, readQueue } from '../src/core/queue.ts';
 import { syncRemoteFiles, remoteAttachHint } from '../src/core/host-runtime.ts';
+import { sshSocketPath } from '../src/core/host-ssh.ts';
 import { remoteHookScript } from '../src/core/host-task.ts';
 import { watchTick, WatchMemory } from '../src/core/watch.ts';
 import { loadBoard, ProgressCache, runBoardEffect } from '../src/core/board.ts';
@@ -219,6 +220,9 @@ it('remote unreachable mid-task: backoff, notification, slot retained, recovery 
   const memory = new WatchMemory(), notices: string[] = [], notify = { notify: async (_title: string, text: string) => { notices.push(text); } };
   await watchTick(w.ctx, memory, notify);
   w.offline(true);
+  await w.ctx.hosts.windowsOf('pc');
+  assert.equal(w.ctx.hosts.connection('pc').unreachable, false);
+  await w.runner.sleep(5001);
   await watchTick(w.ctx, memory, notify);
   const row = (await collectStatus(w.ctx, { progress: false }))[0]!;
   assert.equal(row.state, 'host-unreachable'); assert.equal(row.finished, false); assert.equal(row.window, 'alive');
@@ -233,6 +237,28 @@ it('remote unreachable mid-task: backoff, notification, slot retained, recovery 
   assert.ok(recovered.some(e => e.from === 'host-unreachable' && e.to === 'working'));
   assert.equal(w.tmux.windows.length, 1);
   assert.ok(readJournal(w.config).some(e => e.kind === 'host-recovered'));
+});
+
+it('SSHPROBE0299: a write with an unknown outcome is never replayed after mux recovery', async () => {
+  const w = world();
+  const initial = sshSocketPath('pc');
+  let writes = 0, directPings = 0;
+  w.runner.exec = async (command, args) => {
+    assert.equal(command, 'ssh');
+    if (args.includes('ControlPath=none')) {
+      assert.equal(args.at(-1), 'true');
+      directPings++;
+    } else if (args[args.indexOf('-S') + 1] === initial) {
+      if (args.at(-1) !== 'true') writes++;
+      return { code: 1, stdout: '', stderr: 'ETIMEDOUT after 9000ms' };
+    } else if (args.at(-1) !== 'true') writes++;
+    return { code: 0, stdout: '', stderr: '' };
+  };
+  await assert.rejects(w.ctx.hosts.forHost('pc').writeFile('/remote/task.txt', 'once'), /ETIMEDOUT/);
+  assert.equal(writes, 1);
+  assert.equal(directPings, 1);
+  assert.equal(w.ctx.hosts.connection('pc').unreachable, false);
+  assert.notEqual(sshSocketPath('pc'), initial);
 });
 
 it('remote send verifies exact follow-up and answer/interrupt/cancel affect only the remote window', async () => {
@@ -454,6 +480,8 @@ it('HOST-HOLD-OFFLINE: persisted provider quota evidence never hides SSH unreach
   await w.ctx.runner.writeFile(path.join(w.config.stateDir, 'r-1/event.json'), JSON.stringify({outcome: 'limited', text: 'API Error: 429 rate limit exceeded', at: new Date(w.runner.now()).toISOString()}));
   await collectStatus(w.ctx, {progress: false});
   w.offline(true);
+  await w.ctx.hosts.windowsOf('pc');
+  await w.runner.sleep(5001);
   const rows = await collectStatus(w.ctx, {progress: false});
   assert.equal(rows[0]!.state, 'host-unreachable'); assert.equal(rows[0]!.window, 'alive');
   assert.ok((await liveWindows(w.ctx)).some(w => w.host === 'pc' && w.counted !== false));

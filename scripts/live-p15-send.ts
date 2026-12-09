@@ -100,13 +100,16 @@ await scenario('cl-queue-tx', 'claude', claudeSpec({ hook: false, transcript: { 
 
 await scenario('cl-swallow', 'claude', claudeSpec({ swallow: 3 }), async ({ h, log, record, run, sendFile, json }) => {
   const sent = run('send', sendFile(LONG), '-y');
-  check('P15 swallowed Enter: send says "nie dostarczono – tekst w polu wpisywania" and how to go on', /nie dostarczono – tekst w polu wpisywania/.test(sent.stdout) && /send --enter-only T1/.test(sent.stdout) && !/ponowi/.test(sent.stdout));
-  check('P15 swallowed Enter: three Enter presses, ONE paste', log().filter(e => e.paste && e.state === 'busy').length === 1 && log().filter(e => e.enter && e.state === 'busy').length === 3);
+  const busyEnters = () => log().filter(e => e.enter && e.state === 'busy').length;
+  // SENDENTER0300: the note says watch retries Enter only for this exact paste, never pastes again, and names the enter-only way out.
+  check('P15 swallowed Enter: send says "nie dostarczono – tekst w polu wpisywania", that watch retries Enter for this exact paste without a second paste, and how to go on', /nie dostarczono – tekst w polu wpisywania/.test(sent.stdout) && /watch ponowi Enter tylko dla dokładnie tej wklejki/.test(sent.stdout) && /bez ponownego wklejania/.test(sent.stdout) && /send --enter-only T1/.test(sent.stdout));
+  check('P15 swallowed Enter: three Enter presses, ONE paste', log().filter(e => e.paste && e.state === 'busy').length === 1 && busyEnters() === 3);
   check('P15 swallowed Enter: TASK.md and status carry delivery_result not-delivered-in-field', /delivery_result: not-delivered-in-field/.test(record()) && json('deliveryResult') === 'not-delivered-in-field');
   const watcher = h.spawnAgentctl(['watch'], path.join(h.root, 'watch.log'));
   try {
-    check('FIX3 swallowed Enter: watch ends it as needs-attention and presses NO Enter, however long it runs', await until(() => /prompt_delivery: needs-attention/.test(record()), 45000) && (await pause(NO_RETRY_WAIT_MS), log().filter(e => e.enter && e.state === 'busy').length === 3 && log().filter(e => e.paste).length === 2));
-    check('FIX3 swallowed Enter: the text is still marked not delivered with the two ways out', /delivery_result: not-delivered-in-field/.test(record()) && /send --enter-only T1/.test(record().replace(/\s+/g, ' ')) && /presses no Enter by itself/.test(record().replace(/\s+/g, ' ')));
+    check('SENDENTER0300 swallowed Enter: watch presses ONE more Enter for the byte-exact paste after its backoff, never pastes again, and the hook confirms delivery', await until(() => /prompt_delivery: sent/.test(record()), 45000) && /delivery_result: delivered/.test(record()) && /delivery_source: hook/.test(record()) && busyEnters() === 4 && log().filter(e => e.paste).length === 2);
+    await pause(NO_RETRY_WAIT_MS);
+    check('SENDENTER0300 swallowed Enter: after delivery no further Enter or paste, however long watch runs', busyEnters() === 4 && log().filter(e => e.paste).length === 2 && /prompt_delivery: sent/.test(record()) && json('state') !== 'needs-attention');
   } finally { watcher.kill('SIGTERM'); }
 });
 

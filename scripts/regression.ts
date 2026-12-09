@@ -3,7 +3,8 @@ import path from 'node:path';
 import { execFileSync, spawn } from 'node:child_process';
 import { pathToFileURL } from 'node:url';
 import { liveCacheRoot } from './live-cache.ts';
-import { BUGS, NOT_BUGS } from '../tests/regression/catalog.ts';
+import { BUGS, NOT_BUGS, QUARANTINE } from '../tests/regression/catalog.ts';
+import { quarantineLine, quarantineProblems, todayUtc } from './quarantine.ts';
 import type { BugEntry, Scenario } from '../tests/regression/catalog.ts';
 
 /*
@@ -16,7 +17,7 @@ import type { BugEntry, Scenario } from '../tests/regression/catalog.ts';
 export const CATALOG_FILE = 'tests/regression/CATALOG.md';
 export const PROOF_FILE = 'tests/regression/prefix-proof.json';
 /** Release that precedes each fixed-in version: the "before the fix" side of the proof. */
-export const PREVIOUS_RELEASE: Record<string, string> = { '0.27.10': 'v0.27.9', '0.27.9': 'v0.27.8', '0.27.8': 'v0.27.7', '0.27.7': 'v0.27.6', '0.27.6': 'v0.27.5', '0.27.5': 'v0.27.4', '0.27.4': 'v0.27.3', '0.27.3': 'v0.27.2', '0.26.5': 'v0.26.4', '0.26.4': 'v0.26.3', '0.26.3': 'v0.26.2', '0.27.2': 'v0.27.1', '0.27.1': 'v0.27.0', '0.27.0': 'v0.26.0', '0.26.2': 'v0.26.1', '0.26.1': 'v0.26.0', '0.26.0': 'v0.25.3', '0.25.3': 'v0.25.2', '0.25.2': 'v0.25.1', '0.25.1': 'v0.25.0', '0.25.0': 'v0.24.0', '0.24.0': 'v0.23.3', '0.23.3': 'v0.23.2', '0.23.2': 'v0.23.1', '0.23.1': 'v0.23.0', '0.23.0': 'v0.22.4', '0.22.8': 'v0.22.7', '0.22.7': 'v0.22.6', '0.22.6': 'v0.22.5', '0.22.5': 'v0.22.4', '0.22.4': 'v0.22.3', '0.22.3': 'v0.22.2', '0.22.2': 'v0.22.0', '0.22.0': 'v0.21.0', '0.21.0': 'v0.20.2', '0.20.2': 'v0.20.1', '0.20.1': 'v0.20.0', '0.19.6': 'v0.19.4', '0.19.5': 'v0.19.4', '0.19.4': 'v0.19.3', '0.19.3': 'v0.19.2', '0.19.2': 'v0.19.1', '0.19.1': 'v0.19.0', '0.19.0': 'v0.18.2', '0.18.3': 'v0.18.2', '0.18.2': 'v0.17.3' };
+export const PREVIOUS_RELEASE: Record<string, string> = { '0.27.12': 'v0.27.10', '0.27.11': 'v0.27.10', '0.27.10': 'v0.27.9', '0.27.9': 'v0.27.8', '0.27.8': 'v0.27.7', '0.27.7': 'v0.27.6', '0.27.6': 'v0.27.5', '0.27.5': 'v0.27.4', '0.27.4': 'v0.27.3', '0.27.3': 'v0.27.2', '0.26.5': 'v0.26.4', '0.26.4': 'v0.26.3', '0.26.3': 'v0.26.2', '0.27.2': 'v0.27.1', '0.27.1': 'v0.27.0', '0.27.0': 'v0.26.0', '0.26.2': 'v0.26.1', '0.26.1': 'v0.26.0', '0.26.0': 'v0.25.3', '0.25.3': 'v0.25.2', '0.25.2': 'v0.25.1', '0.25.1': 'v0.25.0', '0.25.0': 'v0.24.0', '0.24.0': 'v0.23.3', '0.23.3': 'v0.23.2', '0.23.2': 'v0.23.1', '0.23.1': 'v0.23.0', '0.23.0': 'v0.22.4', '0.22.8': 'v0.22.7', '0.22.7': 'v0.22.6', '0.22.6': 'v0.22.5', '0.22.5': 'v0.22.4', '0.22.4': 'v0.22.3', '0.22.3': 'v0.22.2', '0.22.2': 'v0.22.0', '0.22.0': 'v0.21.0', '0.21.0': 'v0.20.2', '0.20.2': 'v0.20.1', '0.20.1': 'v0.20.0', '0.19.6': 'v0.19.4', '0.19.5': 'v0.19.4', '0.19.4': 'v0.19.3', '0.19.3': 'v0.19.2', '0.19.2': 'v0.19.1', '0.19.1': 'v0.19.0', '0.19.0': 'v0.18.2', '0.18.3': 'v0.18.2', '0.18.2': 'v0.17.3' };
 
 export interface ProofRecord { rev: string; outcome: 'FAILS' | 'IMPORT-ERROR' | 'PASSES' | 'NO-TESTS'; failed: number; passed: number; failing: string[] }
 export type Proof = Record<string, ProofRecord>;
@@ -93,6 +94,7 @@ export function renderCatalog(proof: Proof = readProof()): string {
     return `| ${bug.id} | ${cell(bug.symptom)} | ${scenario} | ${bug.fixedIn} | ${cell(status)} |`;
   });
   const excluded = Object.entries(NOT_BUGS).map(([id, why]) => `- ${id}: ${why}`);
+  const quarantined = QUARANTINE.map(e => `| ${e.id} | \`${e.file}\` › ${cell(e.test)} | ${cell(e.reason)} | ${cell(e.owner)} | ${cell(e.reviewer)} | ${e.added} | ${e.expires} |`);
   return [
     '# Regression catalog',
     '',
@@ -107,6 +109,15 @@ export function renderCatalog(proof: Proof = readProof()): string {
     '| Bug | Symptom | Scenario | Fixed in | Pre-fix proof |',
     '| --- | --- | --- | --- | --- |',
     ...rows,
+    '',
+    '## Quarantine',
+    '',
+    'Reviewed known failures (`QUARANTINE` in `tests/regression/catalog.ts`, checked by `scripts/quarantine.ts`). Every gate tier prints',
+    '`QUARANTINED` for each active entry and for each quarantined failure; a failure of exactly that test (same file, exact title) does not',
+    'fail the build, every other failure still does. An entry needs a reason, an owner, a reviewer who is not the owner and an expiry at most',
+    '30 days after it was added; an expired or incomplete entry fails every tier and `npm run regression`. A catalogued scenario cannot be quarantined.',
+    '',
+    ...(quarantined.length ? ['| Entry | Test | Reason | Owner | Reviewer | Added | Expires |', '| --- | --- | --- | --- | --- | --- | --- |', ...quarantined] : ['No test is quarantined.']),
     '',
     '## Not catalogued',
     '',
@@ -153,10 +164,15 @@ export async function main(args = process.argv.slice(2)): Promise<void> {
     const idArg = args.indexOf('--ids') >= 0 ? args[args.indexOf('--ids') + 1] : undefined;
     return against(rev, idArg?.split(','), args.includes('--record'));
   }
+  // GATEFIX0296: every tier runs this step, so an expired or incomplete quarantine entry fails all of them.
+  const today = todayUtc();
+  for (const entry of QUARANTINE) console.log(`regression: ${quarantineLine(entry, entry.expires < today ? 'EXPIRED' : 'active')}`);
+  const quarantine = quarantineProblems(QUARANTINE, today);
+  for (const problem of quarantine) console.log(`regression: FAIL quarantine ${problem}`);
   const env = testEnv();
   const scenarios = groupScenarios(BUGS);
   const results = await pool(scenarios, 2, sc => run(root, sc, env));
-  let failed = 0;
+  let failed = quarantine.length;
   for (const r of results) {
     const bad = r.code !== 0 || r.fail > 0 || r.pass === 0;
     if (bad) { failed++; console.log(r.text); }

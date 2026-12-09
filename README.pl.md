@@ -49,7 +49,7 @@ npm run build
 agentctl doctor
 ~~~
 
-`agentctl-update` przyjmuje tag, gałąź lub SHA i kończy się od razu, gdy ref nie istnieje na origin. `./bin/agentctl-dev-update v0.27.10` przebudowuje kopię deweloperską z własnym katalogiem domowym (`--status`, `--rollback`, `--no-restart`, `--skip-ci`). Aktualizacja ze starszego wydania: [informacje o wydaniu 0.27.8](docs/release-notes/0.27.8.md#upgrade-notes-configuration).
+`agentctl-update` przyjmuje tag, gałąź lub SHA i kończy się od razu, gdy ref nie istnieje na origin. `./bin/agentctl-dev-update v0.27.12` przebudowuje kopię deweloperską z własnym katalogiem domowym (`--status`, `--rollback`, `--no-restart`, `--skip-ci`). [Bezpieczeństwo wydania i rollback](docs/pl/release-safety.md) · [Wydanie 0.27.12](docs/release-notes/0.27.12.pl.md) · [aktualizacja z 0.27.8 i starszych](docs/release-notes/0.27.8.md#upgrade-notes-configuration).
 
 ## Granice
 

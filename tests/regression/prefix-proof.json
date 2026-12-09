@@ -193,6 +193,28 @@
       "BASE-DEFAULT: missing bases name the local default without network or substitution"
     ]
   },
+  "BOARDCPU0292": {
+    "rev": "v0.27.10",
+    "outcome": "IMPORT-ERROR",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "tests/boardcpu0292.test.ts",
+      "tests/boardcpu0292.test.ts"
+    ]
+  },
+  "BOARDSNAP0297": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "BOARDSNAP0297: an event storm with a fresh watch snapshot reloads at the paced cadence, never collects and never spawns Git",
+      "BOARDSNAP0297: a stale watch snapshot shows the stale marker and never starts a collection loop",
+      "BOARDSNAP0297: an event storm with a fresh watch snapshot reloads at the paced cadence, never collects and never spawns Git",
+      "BOARDSNAP0297: a stale watch snapshot shows the stale marker and never starts a collection loop"
+    ]
+  },
   "CLAUDEHOOK0266": {
     "rev": "v0.26.3",
     "outcome": "FAILS",
@@ -224,6 +246,30 @@
     "failing": [
       "tests/consult.test.ts",
       "tests/consult.test.ts"
+    ]
+  },
+  "CONSULTBODY0287": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "CONSULTBODY0287: freezes the owner brief ahead of external file references for every round and synthesis",
+      "CONSULTBODY0287: counts the UTF-8 brief and references against the same snapshot limit",
+      "CONSULT deterministic Delphi orchestration (no inference/network)",
+      "CONSULTBODY0287: freezes the owner brief ahead of external file references for every round and synthesis",
+      "CONSULTBODY0287: counts the UTF-8 brief and references against the same snapshot limit"
+    ]
+  },
+  "CONSULTPIN0287": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "CONSULTPIN0287: keeps explicit panel and synthesis orders through matrix enforcement",
+      "CONSULT deterministic Delphi orchestration (no inference/network)",
+      "CONSULTPIN0287: keeps explicit panel and synthesis orders through matrix enforcement"
     ]
   },
   "D1": {
@@ -875,6 +921,26 @@
       "G1b: codex fixture 4 marks limited and holds starts without usage data"
     ]
   },
+  "GATEFIX0296C-CANARY": {
+    "rev": "712d35897f75b707cd3dab1e41f543df8bf30d58",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "GATEFIX0296C-CANARY: watch publishes current fixture tasks using fake panes and omits archives",
+      "GATEFIX0296C-CANARY: watch publishes current fixture tasks using fake panes and omits archives"
+    ]
+  },
+  "GATEFIX0296C-PRODSHAPE": {
+    "rev": "7b2ba6e7ba8e9f0ee5459cff7bb651999e3e9f79",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "GATEFIX0296C-PRODSHAPE: publication can use the full 15 s canary tick SLA",
+      "GATEFIX0296C-PRODSHAPE: publication can use the full 15 s canary tick SLA"
+    ]
+  },
   "GCINSTANCE0279": {
     "rev": "v0.27.8",
     "outcome": "IMPORT-ERROR",
@@ -883,6 +949,16 @@
     "failing": [
       "tests/field0279-gc.test.ts",
       "tests/field0279-gc.test.ts"
+    ]
+  },
+  "GITCACHE0294": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "GITCACHE0294: status batches open report refs and skips final tasks",
+      "GITCACHE0294: status batches open report refs and skips final tasks"
     ]
   },
   "H1": {
@@ -1191,6 +1267,16 @@
     "failing": [
       "HOTFIX0264-F6: expires a reused PID by recorded age and empty or zero owners after 30 seconds",
       "HOTFIX0264-F6: expires a reused PID by recorded age and empty or zero owners after 30 seconds"
+    ]
+  },
+  "HOTSCAN0295": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "HOTSCAN0295: settled panes skip capture and changed panes and reports appear in the next sweep",
+      "HOTSCAN0295: settled panes skip capture and changed panes and reports appear in the next sweep"
     ]
   },
   "L1": {
@@ -1813,6 +1899,16 @@
       "PREAMBLE0277-CODEX: the Standard-speed gate opens every Codex prompt",
       "PREAMBLE0277-CODEX: a Codex task prompt starts with the gate, before the Model header",
       "PREAMBLE0277-CODEX: Claude gets no preamble; prompt_preamble switches it off or sets one per provider"
+    ]
+  },
+  "PRODSHAPE0303": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "PRODSHAPE0303: without a native recursive watch the task index never asks for a recursive watch and still sees TASK.md written by another process",
+      "PRODSHAPE0303: without a native recursive watch the task index never asks for a recursive watch and still sees TASK.md written by another process"
     ]
   },
   "QUEUEHOLD0279": {
@@ -2550,6 +2646,16 @@
       "REMOTESTART0279: a remote start that fails before TASK.md removes the checkout it created"
     ]
   },
+  "RETAIN0291": {
+    "rev": "v0.27.10",
+    "outcome": "IMPORT-ERROR",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "tests/retain0291.test.ts",
+      "tests/retain0291.test.ts"
+    ]
+  },
   "REVIEW0256-DOWNGRADE": {
     "rev": "v0.27.1",
     "outcome": "FAILS",
@@ -2663,6 +2769,19 @@
       "ROWSEL0252: a report-ready warning row, including its clipped cells and padding, is one 256-color bar"
     ]
   },
+  "SENDENTER0300": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 5,
+    "passed": 0,
+    "failing": [
+      "SENDENTER0300: busy Claude swallows four Enters during redraws: watch retries the exact paste, Claude queues it, the hook confirms; one paste, no key on foreign or torn frames",
+      "SENDENTER0300: Codex starts a turn under the paste and swallows three Tabs: watch queues it with Tab (↳), the notify confirms; one paste",
+      "SENDENTER0300: slow machine, idle Claude: the Enter is taken after the call gave up; the record stops saying \"in the field\", no further key, the late hook confirms",
+      "SENDENTER0300: slow machine, busy Claude takes the message late with no queue sign; the hook only after delivery_confirm_s: queued-in-agent, never the prod \"nie dostarczono … no acknowledgement\"",
+      "SENDENTER0300: an Enter that never takes: 7 keys in all with backoff, then one needs-attention naming send --enter-only, one journal line"
+    ]
+  },
   "SNAP0247": {
     "rev": "v0.23.2",
     "outcome": "FAILS",
@@ -2674,6 +2793,16 @@
       "SNAP0247: a stuck statfs falls back to df and keeps worktree sizes independent",
       "SNAP0247: a hung disk notification times out while watch publishes and continues ticking",
       "SNAP0247: stale MCP status uses durable state and fresh disk with dated capacity, and doctor warns"
+    ]
+  },
+  "SNAPSTARVE0288B": {
+    "rev": "51113f8feaf1d3b504dff44af7337d315e28d3aa",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "SNAPSTARVE0288B: a stale complete snapshot does not starve the sweep behind the interval budget",
+      "SNAPSTARVE0288B: a stale complete snapshot does not starve the sweep behind the interval budget"
     ]
   },
   "SPEED0277-GUARD": {
@@ -2702,6 +2831,19 @@
       "SPEED0278-FOOTER: preamble, agent text and codex/… branch names on screen give no speed reading"
     ]
   },
+  "SSHPROBE0299": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 4,
+    "passed": 0,
+    "failing": [
+      "SSHPROBE0299: slow remote auth marks cached capabilities stale while the host stays reachable",
+      "SSHPROBE0299: dead mux rotates once, outages take two pings and recovery takes one",
+      "SSHPROBE0299: local auth timeout leaves login unknown without a cached sample",
+      "SSHPROBE0299: slow remote auth marks cached capabilities stale while the host stays reachable",
+      "SSHPROBE0299: dead mux rotates once, outages take two pings and recovery takes one"
+    ]
+  },
   "STATUS0275-FSYNC": {
     "rev": "v0.27.4",
     "outcome": "FAILS",
@@ -2721,6 +2863,19 @@
     "failing": [
       "tests/watch-snapshot.test.ts",
       "tests/watch-snapshot.test.ts"
+    ]
+  },
+  "TMUXSNAP0294": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "TMUXSNAP0294: status --tmux-line uses snapshot rows without querying tmux or migrating state",
+      "TMUXSNAP0294: status --tmux-line marks old and missing snapshots without collecting status",
+      "through the CLI",
+      "TMUXSNAP0294: status --tmux-line uses snapshot rows without querying tmux or migrating state",
+      "TMUXSNAP0294: status --tmux-line marks old and missing snapshots without collecting status"
     ]
   },
   "UPDATE0278-LINKS": {
@@ -2743,6 +2898,28 @@
       "UPDATE0278-REF: a ref missing on origin after fetch fails early with \"push it first\", before any checkout or npm step",
       "agentctl-update: a real run against mocked git, npm and tmux",
       "UPDATE0278-REF: a ref missing on origin after fetch fails early with \"push it first\", before any checkout or npm step"
+    ]
+  },
+  "UPDATEDRY0296": {
+    "rev": "ca516b09eb8d370c01313d2887e0998eeb10d1df",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "UPDATEDRY0296: the branch lookup of --ref <branch> is printed, not run",
+      "agentctl-update: --dry-run",
+      "UPDATEDRY0296: the branch lookup of --ref <branch> is printed, not run"
+    ]
+  },
+  "UPDATEREF0291": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "UPDATEREF0291: a branch name deploys the fetched origin/<branch>, a tag or the default origin/main stays as given",
+      "agentctl-update: paths",
+      "UPDATEREF0291: a branch name deploys the fetched origin/<branch>, a tag or the default origin/main stays as given"
     ]
   },
   "UPGRADE0272": {
@@ -3046,6 +3223,19 @@
       "WATCHSTALL0278: a stall that outlives the supervisor restart tells the owner once; a new incident after recovery tells again"
     ]
   },
+  "WATCHSTALL0286": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "WATCHSTALL0286: publish on budget with 2500 tasks and blocked Git and du",
+      "WATCHSTALL0286: the third worker starts in safe mode after two slow stall restarts",
+      "WATCHSTALL0286: low-disk kicks reuse the persisted plan cooldown across watcher starts",
+      "WATCHSTALL0286: publish on budget with 2500 tasks and blocked Git and du",
+      "WATCHSTALL0286: the third worker starts in safe mode after two slow stall restarts"
+    ]
+  },
   "WORKTREE0278-ERROR": {
     "rev": "v0.27.7",
     "outcome": "IMPORT-ERROR",
@@ -3054,6 +3244,56 @@
     "failing": [
       "tests/worktree0278-error.test.ts",
       "tests/worktree0278-error.test.ts"
+    ]
+  },
+  "WRITEQ0298": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WRITEQ0298: an accepted write is applied within 2 s and the heartbeat advances while status collection is stalled for 30 s",
+      "WRITEQ0298: an accepted write is applied within 2 s and the heartbeat advances while status collection is stalled for 30 s"
+    ]
+  },
+  "WRITEQ0298B-AUDIT": {
+    "rev": "3111ae8",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WRITEQ0298B-AUDIT: sync confirms and at least twenty concurrent applying writers retain every audit line",
+      "WRITEQ0298B-AUDIT: sync confirms and at least twenty concurrent applying writers retain every audit line"
+    ]
+  },
+  "WRITEQ0298B-FIFO": {
+    "rev": "3111ae8",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WRITEQ0298B-FIFO: prefix, cohort cancel and replacement reserve all affected task resources",
+      "WRITEQ0298B-FIFO: prefix, cohort cancel and replacement reserve all affected task resources"
+    ]
+  },
+  "WRITEQ0298B-PULSE": {
+    "rev": "3111ae8",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WRITEQ0298: an accepted write applies and no heartbeat interval exceeds 2 s during a 30 s collection stall",
+      "WRITEQ0298: an accepted write applies and no heartbeat interval exceeds 2 s during a 30 s collection stall"
+    ]
+  },
+  "WRITEQ0298B-REPLAY": {
+    "rev": "3111ae8",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WRITEQ0298B-REPLAY: SIGKILL after claim or after apply leaves exactly one final event",
+      "WRITEQ0298B-REPLAY: SIGKILL after claim or after apply leaves exactly one final event"
     ]
   },
   "X1": {

@@ -5,16 +5,21 @@ import { recordJournal } from './journal.ts';
 import { WATCH_IO_THREADS, WATCH_STALL_MS } from './watch-steps.ts';
 import { OWNER_IDENTITY, postMessage } from './wall.ts';
 import { wallNoteChanged } from './wall-dedupe.ts';
+import { WATCH_SAFE_MODE_TEXT } from './watch-snapshot.ts';
 
 const MAX_RESTARTS = 5;
 const RESTART_WINDOW_MS = 600_000;
+const STALL_WINDOW_MS = 30 * 60_000;
 
-export async function superviseWatch(ctx: Context, worker: () => Promise<string>, signal?: AbortSignal): Promise<void> {
+export async function superviseWatch(ctx: Context, worker: (safeMode: boolean) => Promise<string>, signal?: AbortSignal): Promise<void> {
   const log = startLogPath(ctx.config, 'watch');
   const restarts: number[] = [];
+  const stalls: number[] = [];
+  let safeMode = false;
+  let safeStalledAt: number | undefined;
   let reason: string | undefined;
   while (!signal?.aborted) {
-    const running = worker();
+    const running = worker(safeMode);
     if (reason !== undefined) {
       restarts.push(ctx.runner.now());
       const text = `Watch uruchomiony ponownie (${restarts.length}/${MAX_RESTARTS} w ciągu 10 min): ${reason}`;
@@ -24,12 +29,29 @@ export async function superviseWatch(ctx: Context, worker: () => Promise<string>
     }
     reason = await running;
     if (signal?.aborted) return;
+    const now = ctx.runner.now();
+    if (reason === 'exit 75' || reason === 'event loop unresponsive for 10 minutes') {
+      while (stalls.length && stalls[0]! <= now - STALL_WINDOW_MS) stalls.shift();
+      stalls.push(now);
+      if (safeMode && safeStalledAt !== undefined && now - safeStalledAt < STALL_WINDOW_MS) {
+        // A safe worker can still suffer a real event-loop hang. Do not retry it indefinitely.
+        const text = `Watch stopped after a stall in safe mode: ${reason}. Run agentctl watch --tmux --restart.`;
+        appendStartLog(log, text, now);
+        throw new Error(text);
+      }
+      if (safeMode) safeStalledAt = now;
+      if (!safeMode && stalls.length >= 2) {
+        safeMode = true;
+        appendStartLog(log, WATCH_SAFE_MODE_TEXT, now);
+        ctx.out(WATCH_SAFE_MODE_TEXT);
+        void recordJournal(ctx, {kind: 'watch-resumed', text: WATCH_SAFE_MODE_TEXT}).catch(() => undefined);
+      }
+    }
     if (reason === 'event loop unresponsive for 10 minutes') {
       const text = 'Watch: pętla zdarzeń nie odpowiadała przez 10 minut. Proces nadrzędny zatrzymał i wznawia watch.';
       await recordJournal(ctx, {kind: 'watch-stage-restarted', owner: 'owner', text}).catch(() => undefined);
       if (wallNoteChanged(ctx, 'watch-supervisor-restart', reason)) await postMessage(ctx, OWNER_IDENTITY, {kind: 'info', channel: 'agentctl', to: 'owner', subject: 'Watch wznowiony', body: text}).catch(() => undefined);
     }
-    const now = ctx.runner.now();
     while (restarts.length && restarts[0]! <= now - RESTART_WINDOW_MS) restarts.shift();
     if (restarts.length >= MAX_RESTARTS) {
       const text = `Watch stopped after ${MAX_RESTARTS} restarts in 10 minutes: ${reason}. Run agentctl watch --tmux --restart.`;
@@ -43,12 +65,12 @@ export async function superviseWatch(ctx: Context, worker: () => Promise<string>
 }
 
 /** The parent can terminate a worker whose event loop is blocked and reap its command groups. */
-export function runWatchWorker(argv: string[], signal?: AbortSignal, cwd?: string): Promise<string> {
+export function runWatchWorker(argv: string[], signal?: AbortSignal, cwd?: string, safeMode = false): Promise<string> {
   const [executable, ...args] = argv;
   if (!executable) throw new Error('Watch worker command is missing');
   return new Promise(resolve => {
     const child = spawn(executable, [...args, 'watch'], {
-      env: { UV_THREADPOOL_SIZE: WATCH_IO_THREADS, ...process.env, AGENTCTL_WATCH_WORKER: '1' },
+      env: { UV_THREADPOOL_SIZE: WATCH_IO_THREADS, ...process.env, AGENTCTL_WATCH_WORKER: '1', AGENTCTL_WATCH_SAFE_MODE: safeMode ? '1' : '0' },
       stdio: ['inherit', 'inherit', 'inherit', 'ipc'],
       ...(cwd ? { cwd } : {}),
     });

@@ -4,6 +4,7 @@ import { describe, it } from 'node:test';
 import { applySnapshot, boardColumns, handleKey, headerCells, initialBoardState, loadBoard, loadLogLines, ProgressCache, promptText, rowCells, runBoardEffect, usageBar, usagePanel } from '../src/core/board.ts';
 import type { BoardRow } from '../src/core/board.ts';
 import { Context } from '../src/core/context.ts';
+import { writeWatchSnapshot } from '../src/core/mcp-tools.ts';
 import { statusTmuxLine, tmuxLine } from '../src/core/statusline.ts';
 import { planState } from '../src/core/usage.ts';
 import { makeConfig } from './helpers.ts';
@@ -118,11 +119,14 @@ describe('tmux status line', () => {
     fs.writeFileSync(file, fs.readFileSync(file, 'utf8').replaceAll('1793700000', String(future)).replaceAll('1794300000', String(future + 86_400 * 3)));
     const runner = new DiskRunner({ dryRun: false, startTime: NOW, respond: new FakeTmux().respond });
     const ctx = new Context(runner, w.config, () => {});
+    await writeWatchSnapshot(ctx, { version: 1, at: NOW, rows: [] });
     assert.equal(await statusTmuxLine(ctx), 'X 12%');
     const r = await runCli(w.config, runner, ['status', '--tmux-line']);
     assert.equal(r.stdout.trim(), 'X 12%');
     const off = makeWorld(scratch, 'line-off', '  status_line: false\n');
-    assert.equal(await statusTmuxLine(new Context(runner, off.config, () => {})), '');
+    const offCtx = new Context(runner, off.config, () => {});
+    await writeWatchSnapshot(offCtx, { version: 1, at: NOW, rows: [] });
+    assert.equal(await statusTmuxLine(offCtx), '');
   });
 });
 

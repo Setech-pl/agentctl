@@ -106,14 +106,30 @@ async function planIntegrationGc(ctx: Context, scope: IntegrationGcScope, previe
   const candidates: GcItem[] = [];
   if (base && await ancestor(ctx, scope.repo, scope.head, base)) {
     const registered = await registrations(ctx, scope.repo);
+    const registeredPaths = new Set(registered);
     const selected = new Set(preview?.items.map(item => item.target));
     const seen = new Set<string>();
+    const canonical = new Map<string, string>();
+    const locate = (file: string): string => {
+      const current = canonical.get(file);
+      if (current !== undefined) return current;
+      const resolved = location(file);
+      canonical.set(file, resolved);
+      return resolved;
+    };
+    const owners = new Map<string, Set<typeof all[number]>>();
+    for (const record of all) for (const repo of record.repos) {
+      const worktree = locate(repo.worktree);
+      const existing = owners.get(worktree) ?? new Set<typeof record>();
+      existing.add(record);
+      owners.set(worktree, existing);
+    }
     for (const record of all) {
       if (!finished(record) || record.pin || record.reviewMode || record.owner !== scope.owner) continue;
       for (const repo of record.repos) {
-        const wt = location(repo.worktree);
-        if (location(repo.path) !== scope.repo || wt === scope.repo || wt === registered[0] || !registered.includes(wt) || seen.has(wt) || preview && !selected.has(wt)) continue;
-        if (all.some(other => other !== record && (!finished(other) || other.pin || !other.reviewMode && other.owner !== scope.owner) && other.repos.some(entry => location(entry.worktree) === wt))) continue;
+        const wt = locate(repo.worktree);
+        if (locate(repo.path) !== scope.repo || wt === scope.repo || wt === registered[0] || !registeredPaths.has(wt) || seen.has(wt) || preview && !selected.has(wt)) continue;
+        if ([...owners.get(wt)!].some(other => other !== record && (!finished(other) || other.pin || !other.reviewMode && other.owner !== scope.owner))) continue;
         if (linkUsers(wt, refs).length) continue;
         const head = await cleanIntegratedHead(ctx, repo.worktree, scope.head);
         if (!head) continue;
@@ -122,7 +138,7 @@ async function planIntegrationGc(ctx: Context, scope: IntegrationGcScope, previe
       }
     }
     if (candidates.length) {
-      const roots = new Set([...registered, ...all.flatMap(record => record.repos.map(repo => location(repo.worktree)))].filter(root => fs.existsSync(root)));
+      const roots = new Set([...registered, ...owners.keys()].filter(root => fs.existsSync(root)));
       const safe = await protectLinkedWorktrees(roots, candidates);
       candidates.splice(0, candidates.length, ...safe);
     }

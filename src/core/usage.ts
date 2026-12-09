@@ -1,7 +1,7 @@
+import { pollJson } from './poll-cache.ts';
 import type { ProviderValues } from './providers/registry.ts';
 import { provider as adapter, activeProviders, perProvider, PROVIDER_IDS } from './providers/registry.ts';
 import { DEFAULT_PROVIDERS } from './providers/types.ts';
-import fs from 'node:fs';
 import { recordSamples } from './usage-samples.ts';
 import path from 'node:path';
 import type { AgentName, GlobalConfig } from './config.ts';
@@ -126,7 +126,7 @@ export const sessionsFile = (config: Pick<GlobalConfig, 'stateDir'>, window: str
 export function readTaskSessions(config: Pick<GlobalConfig, 'stateDir'>, window: string): TaskSessions {
   const out: TaskSessions = perProvider(DEFAULT_PROVIDERS, () => []);
   try {
-    const data: unknown = JSON.parse(fs.readFileSync(sessionsFile(config, window), 'utf8'));
+    const data: unknown = pollJson(sessionsFile(config, window));
     if (!isObject(data)) return out;
     if (Array.isArray(data.kimi)) out.kimi = [];
     for (const id of PROVIDER_IDS) {

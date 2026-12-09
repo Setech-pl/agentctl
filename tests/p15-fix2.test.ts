@@ -28,7 +28,7 @@ import type { ExecOptions, ExecResult } from '../src/core/runner.ts';
  * The panes are scripted: they show what Claude Code 2.1.311 / codex-cli 0.166.0 showed in the recordings under tests/fixtures.
  *
  * P15-FIX3 changed the contract in two places, and the tests that pinned the old contract say so where they changed: (1) watch never presses Enter
- * again (the "4th Enter" controls and E10 now expect no key and needs-attention with the way out); (2) the screen (queue sign, echo of Codex) only
+ * again (SENDENTER0300 brought back a bounded watch retry for the byte-for-byte unchanged field: the E1 control and E10 expect it); (2) the screen (queue sign, echo of Codex) only
  * classifies, so the controls that expected "delivered / sent" from the screen expect "confirming, queued-in-agent" and a hook for "delivered";
  * `send --enter-only` is a preview with the exact text and a token, then a confirm (`enterOnly` below).
  */
@@ -133,14 +133,20 @@ describe('E1 / R1: watch presses Enter again only while the whole field is exact
     await deliverPendingPrompt(f.ctx, 't1');
     assert.equal(f.seen.enters, 3, 'no Enter into the edited field');
   });
-  it('E1 control (P15-FIX3: was "the unchanged field still gets the 4th Enter"): even the unchanged field gets no Enter from watch; it is reported with the way out', async () => {
+  it('E1 control (SENDENTER0300, as before P15-FIX3: "the unchanged field still gets the 4th Enter"): watch presses Enter again for the unchanged field, never pastes again', async () => {
     const { f } = await swallowed('e1-control', text, ['FIRST LINE', 'ORIGINAL BODY']);
     await retryPause(f);
-    assert.equal(await deliverPendingPrompt(f.ctx, 't1'), 'needs-attention');
-    assert.equal(f.seen.enters, 3); assert.equal(f.seen.pastes, 1);
-    assert.match(f.record().promptError!, /^nie dostarczono – tekst w polu wpisywania/); assert.match(f.record().promptError!, /send --enter-only T1/);
+    assert.equal(await deliverPendingPrompt(f.ctx, 't1'), 'confirming');
+    assert.equal(f.seen.enters, 4); assert.equal(f.seen.pastes, 1);
+    assert.equal(f.record().deliveryResult, 'not-delivered-in-field');
+    assert.match(deliveryNote(f.record())!, /ponowi Enter/); assert.match(deliveryNote(f.record())!, /send --enter-only T1/);
   });
 });
+
+/** Watch passes, 45 s apart, until the delivery gives up (needs-attention) or 12 passes went by. */
+async function untilAttention(f: Fixture) {
+  for (let i = 0; i < 12; i++) { await f.runner.sleep(45_000); if (await deliverPendingPrompt(f.ctx, 't1') === 'needs-attention') return; }
+}
 
 describe('E2 / R2: send --enter-only needs the origin and the whole field', () => {
   const stuck = async (name: string, pending: string, field: string[]) => {
@@ -378,14 +384,17 @@ describe('E9 / R9: the message about an open Codex question names the question',
 });
 
 describe('E10 / R10: after the last Enter there is no promise of another one', () => {
-  it('E10 (P15-FIX3: there is only the one call that pastes) the note names the manual step, never says watch will press Enter, and no Enter follows', async () => {
+  it('E10 (SENDENTER0300: watch retries are bounded) after the last Enter the note names the manual step, never says watch will press Enter, and no Enter follows', async () => {
     const { f } = await swallowed('e10', 'FIRST LINE\nORIGINAL BODY', ['FIRST LINE', 'ORIGINAL BODY']);
-    for (let i = 0; i < 3; i++) { await retryPause(f); await deliverPendingPrompt(f.ctx, 't1'); }
-    assert.equal(await deliverPendingPrompt(f.ctx, 't1'), 'needs-attention');
+    await untilAttention(f);
+    assert.equal(f.record().promptDelivery, 'needs-attention');
     const note = deliveryNote(f.record())!;
     assert.match(note, /nie dostarczono – tekst w polu wpisywania/);
     assert.doesNotMatch(note, /ponowi/); assert.match(note, /nie naciśnie już Enter sam/);
     assert.match(note, /send --enter-only T1/);
-    assert.equal(f.seen.enters, 3);
+    assert.equal(f.seen.enters, 7); assert.equal(f.seen.pastes, 1);
+    await f.runner.sleep(120_000);
+    assert.equal(await deliverPendingPrompt(f.ctx, 't1'), 'needs-attention');
+    assert.equal(f.seen.enters, 7);
   });
 });

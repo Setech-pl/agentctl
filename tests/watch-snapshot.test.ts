@@ -82,10 +82,10 @@ it('REL0272-INDEX-ROOT-WRITES: snapshot and progress writes do not recheck uncha
   assert.ok((await index.current(config, 2)).some(task => task.task === 'NEW-INDEXED'));
 });
 
-it('REL0272-COLD-SNAPSHOT: an initial scan failure does not publish a rowless replacement', () => {
+it('REL0272-COLD-SNAPSHOT: an initial scan failure does not publish a rowless replacement', async () => {
   const config = makeConfig(scratch.sub('cold-degraded'));
   const ctx = new Context(new DiskRunner({dryRun: false}), config, () => {});
-  publishDegradedMcpSnapshot(ctx, undefined, 'status collection');
+  await publishDegradedMcpSnapshot(ctx, undefined, 'status collection');
   assert.equal(fs.existsSync(snapshotFile(ctx)), false);
 });
 
@@ -161,7 +161,7 @@ it('REL0272-TICK-ROWS: degraded publication retains last good rows and their act
   await publishMcpSnapshot(ctx);
   const good = JSON.parse(fs.readFileSync(snapshotFile(ctx), 'utf8'));
   await runner.sleep(13_000);
-  publishDegradedMcpSnapshot(ctx, good.capacity.disk, 'status collection');
+  await publishDegradedMcpSnapshot(ctx, good.capacity.disk, 'status collection');
   const degraded = JSON.parse(fs.readFileSync(snapshotFile(ctx), 'utf8'));
   assert.deepEqual(degraded.rows, good.rows);
   assert.equal(degraded.at, good.at);

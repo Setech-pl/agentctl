@@ -27,6 +27,7 @@ export interface DiskVolume { host?: string; workDir?: string; samplePath?: stri
 export interface DiskReport { nodeModulesStore?: NodeModulesStore; freeMeasuredAt?: string; worktreeAgeSeconds?: number; gcPolicyNote?: string; reclaimableBytes?: number | null; gcHint?: boolean; measurementError?: string; /** The sizes below are the last ones measured (or none yet): a measurement is still running in the background. */ measuring?: boolean; worktreeCount?: number; largestWorktrees?: { path: string; bytes: number }[]; pathsTotal?: number; pathsOffset?: number; pathsNextOffset?: number | null; volumes: DiskVolume[]; worktreeBytes: number | null; measuredAt: string; level: DiskLevel }
 export const DISK_INTERVAL_MS = 5 * 60_000;
 const restored = new Map<string, string>();
+const failedMeasurements = new Map<string, number>();
 export function diskLevel(bytes: number | null, warnGb: number, criticalGb: number): DiskLevel {
   return bytes === null ? 'unknown' : bytes < criticalGb * 1024 ** 3 ? 'critical' : bytes < warnGb * 1024 ** 3 ? 'warn' : 'ok';
 }
@@ -197,7 +198,13 @@ export function restoreDiskMeasurements(ctx: Context): void {
     try {
       const stored = JSON.parse(fs.readFileSync(sizeFile, 'utf8'));
       // Old aggregate timestamps cannot establish the ages of individual paths.
-      if (stored.version === 2) restoreMeasurements(stored.entries, ctx.runner.now());
+      if (stored.version === 2) {
+        const now = ctx.runner.now();
+        restoreMeasurements(stored.entries, now);
+        for (const [target, at] of Object.entries(stored.failed ?? {})) {
+          if (typeof at === 'number' && at <= now && now - at < WORKTREE_REFRESH_MS) failedMeasurements.set(target, at);
+        }
+      }
     } catch { /* first reading, torn or incompatible cache */ }
   }
 }
@@ -231,14 +238,15 @@ async function persistDiskMeasurements(ctx: Context, records?: TaskRecord[]): Pr
   const repos = new Map((records ?? [...listTaskRecords(ctx.config), ...listArchivedRecords(ctx.config)])
     .filter(r => !r.host).flatMap(r => r.repos.map(repo => [repo.worktree, repo.path] as const)));
   const entries = [...repos].flatMap(([wt, repo]) => { const m = lastMeasurement(wt); return m ? [{...m, repo}] : []; });
-  await ctx.runner.writeFile(path.join(path.dirname(ctx.config.path), 'disk-sizes.json'), JSON.stringify({ version: 2, entries }));
+  const now = ctx.runner.now();
+  const failed = Object.fromEntries([...failedMeasurements].filter(([target, at]) => repos.has(target) && now - at < WORKTREE_REFRESH_MS));
+  await ctx.runner.writeFile(path.join(path.dirname(ctx.config.path), 'disk-sizes.json'), JSON.stringify({ version: 2, entries, failed }));
 }
 const refreshing = new Set<string>();
 const refreshed = new Map<string, number>();
 const WORKTREE_REFRESH_MS = 60 * 60_000;
-const failedMeasurements = new Map<string, number>();
 /** A small batch per tick, oldest first, sharing the existing bounded worker pool. A failed path cannot starve its peers. */
-export async function refreshDiskMeasurements(ctx: Context, records?: TaskRecord[]): Promise<void> {
+export async function refreshDiskMeasurements(ctx: Context, records?: TaskRecord[], batchLimit = Math.min(32, ctx.config.disk.workers * 4)): Promise<void> {
   const key = ctx.config.path, now = ctx.runner.now();
   if (ctx.runner.dryRun || refreshing.has(key) || now - (refreshed.get(key) ?? -Infinity) < 5000) return;
   refreshed.set(key, now);
@@ -251,7 +259,7 @@ export async function refreshDiskMeasurements(ctx: Context, records?: TaskRecord
     if (failure !== undefined && now - failure < WORKTREE_REFRESH_MS) continue;
     try { if (now - at >= WORKTREE_REFRESH_MS || !cachedMeasurement(wt)) batch.push(wt); }
     catch { batch.push(wt); }
-    if (batch.length >= Math.min(32, ctx.config.disk.workers * 4)) break;
+    if (batch.length >= batchLimit) break;
   }
   if (!batch.length) return;
   configureMeasurements(ctx.config.disk);
@@ -270,25 +278,29 @@ export async function refreshDiskMeasurements(ctx: Context, records?: TaskRecord
         failedMeasurements.set(target, now);
       }
     }
-    if (results.some(result => result.status === 'fulfilled')) await persistDiskMeasurements(ctx, records);
+    await persistDiskMeasurements(ctx, records);
   } finally { refreshing.delete(key); }
 }
 const sampled = new Map<string, number>();
-export async function diskTick(ctx: Context, notifier: Notifier, log?: (line: string) => Promise<void>, records?: TaskRecord[], collect = () => collectDisk(ctx, undefined, {records}), signal?: AbortSignal): Promise<void> {
+export async function diskTick(ctx: Context, notifier: Notifier, log?: (line: string) => Promise<void>, records?: TaskRecord[], collect = () => collectDisk(ctx, undefined, {records}), signal?: AbortSignal, measure = () => refreshDiskMeasurements(ctx, records)): Promise<void> {
   const background = (label: string, work: Promise<void>) => {
     void work.catch(error => log?.(`${label}: ${error instanceof Error ? error.message : String(error)}`)).catch(() => undefined);
   };
-  background('worktree measurement', refreshDiskMeasurements(ctx, records));
+  background('worktree measurement', measure());
   const file = path.join(path.dirname(ctx.config.path), 'disk-state.json');
   // L1: a disk hold met by a CLI or MCP process is run here, under the watcher's stop signal.
   if (!ctx.runner.dryRun) await takeAutoGcKick(ctx, signal, log).catch(error => log?.(`auto_gc: ${errorMessage(error)}`));
   if (ctx.runner.dryRun || ctx.runner.now() - (sampled.get(file) ?? -Infinity) < DISK_INTERVAL_MS) return;
-  sampled.set(file, ctx.runner.now());
   await withFileLock(`${file}.lock`, async () => {
     const report = await collect();
+    if (signal?.aborted) return;
+    sampled.set(file, ctx.runner.now());
+    const policy = ctx.config.disk.autoGc;
+    const threshold = Math.min(policy.triggerFreeGb, policy.targetFreeGb) * 1024 ** 3;
     kickAutoGc(ctx, report.volumes.flatMap(volume =>
-      !volume.host && volume.device && volume.samplePath && volume.availableBytes !== null
-        ? [{ device: volume.device, path: volume.mount ?? volume.samplePath }] : []),
+      !volume.host && volume.device && volume.samplePath && volume.availableBytes !== null && volume.availableBytes < threshold
+        ? [{ device: volume.device, path: volume.mount ?? volume.samplePath, availableBytes: volume.availableBytes,
+          sampledAt: Date.parse(report.freeMeasuredAt ?? '') }] : []),
     { watcher: true, ...(log ? { log } : {}), ...(signal ? { signal } : {}) });
     let previous: Record<string, DiskLevel> = {};
     try { previous = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* first reading */ }

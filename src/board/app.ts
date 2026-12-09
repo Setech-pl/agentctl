@@ -20,7 +20,7 @@ import {
   groupTitle,
   pulledTitle,
   bulkCloseLines,
-  boardRefreshMs,
+  boardRefreshMs, boardNextRefreshMs, BOARD_UNATTENDED_AFTER_MS,
   clearNotice,
   handleKey,
   helpLines,
@@ -28,7 +28,6 @@ import {
   initialBoardState,
   KEY_HINTS,
   awayLabel,
-  loadBoard,
   managerLine,
   loadLogLines,
   PREVIEW_LINES,
@@ -40,7 +39,6 @@ import {
   resumeTitle,
   rowCells,
   runBoardEffect,
-  TickGate,
   usagePanel,
   loadViewLines,
   loadLimitsPanel,
@@ -48,7 +46,6 @@ import {
   VIEW_TITLES,
   showNotice,
   visibleItems,
-  WATCH_TICK_MIN_MS,
   withBusy,
   withLoadError,
   withSize,
@@ -68,6 +65,7 @@ import { packageVersion } from '../core/version.ts';
 import { wallBadgeDue, wallUnread, wallView } from '../core/board-wall.ts';
 import { loadWallBoard, markRead, ownerThreadLines } from '../core/wall.ts';
 import { selectionColorDepth, selectionStyle, selectionText } from './selection.ts';
+import { BoardSource } from './snapshot-source.ts';
 
 /*
  * The Ink front of `agentctl board`: draws a BoardState and forwards keys to handleKey. No JSX: the project runs on Node's
@@ -176,6 +174,8 @@ export interface BoardRuntime {
   now(): number;
   refreshed?(progressEntries: number, durationMs: number): void;
   rendered?(): void;
+  /** BOARDSNAP0297: the data source (tests count its loads, collections and Git detail loads). */
+  source?: BoardSource;
 }
 
 export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArgv | undefined; runtime?: BoardRuntime | undefined }): React.ReactElement {
@@ -193,17 +193,24 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
     setState(current.current);
   };
   const cache = useRef(new ProgressCache());
+  const source = useRef(props.runtime?.source ?? new BoardSource());
+  /** A board action finished: the next load may collect once when the watch snapshot is not fresh (BOARDSNAP0297). */
+  const manualRefresh = useRef(false);
+  const [archivedHidden, setArchivedHidden] = useState(0);
   const actionRunning = useRef(false);
   const viewRunning = useRef(false);
   const pendingView = useRef<Extract<BoardEffect, { type: 'view' }> | null>(null);
   const mounted = useRef(true);
-  const refreshNow = useRef<() => void>(() => {});
+  const refreshNow = useRef<(manual?: boolean) => void>(() => {});
   const timers = props.runtime?.clock ?? {
     set: (callback: () => void, delay: number) => setTimeout(callback, delay),
     clear: (timer: unknown) => clearTimeout(timer as NodeJS.Timeout),
   };
   const noticeTimer = useRef<unknown>(undefined);
   const wallReadAt = useRef<number | null>(null);
+  /** BOARDCPU0292: when a key was last pressed and how long the last refresh took. */
+  const lastKeyAt = useRef(Date.now());
+  const lastRefreshMs = useRef(0);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; pendingView.current = null; if (noticeTimer.current !== undefined) timers.clear(noticeTimer.current); };
@@ -240,40 +247,48 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
     updateDiagnostics();
     const configStore = new ConfigStore(() => loadGlobalConfig(path.dirname(ctx.config.path), ctx.runner.now()), ctx.config);
     const scheduler = new RefreshScheduler(async () => {
-      const started = props.runtime ? performance.now() : 0;
+      const started = performance.now();
       const config = configStore.refresh(ctx.runner.now()).config;
       if (ctx.config !== config) {
         const warningChanged = ctx.config.reloadWarning !== config.reloadWarning;
         ctx.setConfig(config);
         if (warningChanged && !stopped) update(s => ({...s}));
       }
-      // Closed/cancelled rows are detailed only while their section is listed (the `a` key).
-      const snap = await loadBoard(ctx, current.current.selected, cache.current, PREVIEW_LINES, { deepClosed: current.current.showHidden });
+      // BOARDSNAP0297: rows from the watch snapshot; Git, tokens, plans and archive history on demand. Closed/cancelled rows are
+      // detailed only while their section is listed (the `a` key).
+      const manual = manualRefresh.current;
+      manualRefresh.current = false;
+      const loaded = await source.current.load(ctx, cache.current, { selected: current.current.selected, previewLines: PREVIEW_LINES, deepClosed: current.current.showHidden, manual });
+      const snap = loaded.snap;
       lastBoardRefresh = ctx.runner.now();
+      lastRefreshMs.current = performance.now() - started;
       if (!stopped) {
         const limitPending = pendingLimitRequests(ctx.config, ctx.runner.now()).length;
         update((s) => ({ ...applySnapshot(s, snap), limitPending }));
+        setArchivedHidden(loaded.archivedHidden);
         if (current.current.mode.kind === 'view' && current.current.mode.what === 'limits') runEffect({ type: 'view', what: 'limits' });
-        props.runtime?.refreshed?.(cache.current.size, performance.now() - started);
+        props.runtime?.refreshed?.(cache.current.size + source.current.size, performance.now() - started);
       }
       // New WALL messages show while the view is open; the header's unread count is read in the background from the start, at most every
       // WALL_BADGE_REFRESH_MS (the index is incremental: a stat per channel, the new tail only). A background read never shows an error.
       const now = props.runtime?.now() ?? Date.now();
       if (!stopped && current.current.mode.kind === 'wall') loadWall();
       else if (!stopped && wallBadgeDue(wallReadAt.current, now)) { wallReadAt.current = now; loadWall(true); }
-    }, () => boardRefreshMs(current.current.rows), (e) => {
+    }, () => boardNextRefreshMs(boardRefreshMs(current.current.rows), props.runtime ? 0 : lastRefreshMs.current, props.runtime ? 0 : Date.now() - lastKeyAt.current), (e) => {
       if (!stopped) update((s) => withLoadError(s, errorMessage(e).split('\n')[0] as string));
     }, props.runtime?.clock);
-    refreshNow.current = () => scheduler.request();
+    refreshNow.current = (manual = false) => {
+      if (manual) { manualRefresh.current = true; source.current.invalidate(current.current.selected); }
+      scheduler.request();
+    };
     scheduler.start();
-    // An agent's own event (agentctl event writes <state_dir>/<task>/event.json) shows at once, not at the next refresh;
-    // a storm of events (one per agent hook) is coalesced to at most one extra tick per WATCH_TICK_MIN_MS.
-    const gate = new TickGate(WATCH_TICK_MIN_MS, () => scheduler.request(), props.runtime?.clock, props.runtime?.now);
+    // BOARDSNAP0297: an agent's event (<state_dir>/<task>/event.json) or a new watch snapshot only marks the board dirty; the next paced
+    // tick (2 s / 5 s, stretched by BOARDCPU0292's duty cycle and idle floor) shows it. A storm of events never adds reloads.
     let watcher: fs.FSWatcher | undefined;
     try {
       watcher = fs.watch(ctx.config.stateDir, { recursive: true }, (_type, name) => {
         if (diagnosticTimer === undefined && (name === 'mcp-state-snapshot.json' || name === 'watch-heartbeat.json')) updateDiagnostics();
-        if (name && /event\.json$/.test(name)) gate.ping(props.runtime?.now() ?? Date.now());
+        if (name && (/event\.json$/.test(name) || name === 'mcp-state-snapshot.json')) scheduler.markDirty();
       });
       watcher.on('error', () => watcher?.close());
     } catch {
@@ -284,7 +299,6 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
       scheduler.stop();
       if (diagnosticTimer !== undefined) timers.clear(diagnosticTimer);
       refreshNow.current = () => {};
-      gate.stop();
       watcher?.close();
     };
   }, []);
@@ -362,7 +376,7 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
       update((s) => withBusy(showNotice(s, notice), null));
       if (noticeTimer.current !== undefined) timers.clear(noticeTimer.current);
       noticeTimer.current = timers.set(() => { noticeTimer.current = undefined; update(clearNotice); }, NOTICE_MS);
-      refreshNow.current();
+      refreshNow.current(true);
     })().catch((error: unknown) => {
       if (mounted.current) update((s) => withBusy(showNotice(s, { level: 'error', text: errorMessage(error) }), null));
     }).finally(() => { actionRunning.current = false; });
@@ -370,7 +384,7 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
 
   const layout = boardLayout(state.width, ctx.config.board.listWidth);
   const active = state.rows.filter((r) => !r.closed && !r.finished && !r.hidden).length;
-  const hiddenCount = state.showHidden ? 0 : state.rows.filter((r) => r.hidden).length;
+  const hiddenCount = state.showHidden ? 0 : state.rows.filter((r) => r.hidden).length + archivedHidden;
   const panel = usagePanel(state.plans, ctx.config.usage, Date.now(), providerHolds(ctx.config, Date.now()), ctx.config);
   const mline = managerLine(state, ctx.config.manager.autostart || ctx.config.manager.project !== null);
   const limitBanner = state.limitPending ? h(Text, { color: 'yellow', bold: true, wrap: 'truncate-end' }, `Zmiany limitów do decyzji: ${state.limitPending} (L)`) : null;
@@ -382,6 +396,10 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
   const rowsForBody = Math.max(3, state.height - 5 - panel.length - (mline ? 1 : 0) - (state.disk ? 1 : 0) - (watchAge ? 1 : 0) - (limitBanner ? 1 : 0) - configBannerHeight);
   const previewRoom = Math.max(1, rowsForBody - (state.preview?.model ? 3 : 1));
   useInput((input, key) => {
+    // BOARDCPU0292: a key after an unattended stretch refreshes at once and restores the normal cadence.
+    const idleBefore = !props.runtime && Date.now() - lastKeyAt.current >= BOARD_UNATTENDED_AFTER_MS;
+    lastKeyAt.current = Date.now();
+    if (idleBefore) refreshNow.current();
     const result = handleKey(current.current, input, key, previewRoom);
     if (actionRunning.current && result.effects.some(e => !['quit', 'refresh', 'view', 'log', 'wall-load', 'wall-message', 'wall-read'].includes(e.type))) return;
     update(() => result.state);

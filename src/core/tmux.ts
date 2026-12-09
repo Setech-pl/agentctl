@@ -100,6 +100,20 @@ export class Tmux {
     });
   }
 
+  /** Sample only active panes: capture by window targets the active pane too. */
+  async paneMarkers(): Promise<Map<string, { pane: string; marker: string; activity: number }>> {
+    const format = '#{session_name}\t#{window_id}\t#{pane_active}\t#{pane_id}\t#{window_activity}\t#{start_time}\t#{pid}\t#{pane_pid}\t#{history_size}\t#{history_bytes}\t#{cursor_x}\t#{cursor_y}\t#{alternate_on}\t#{pane_in_mode}\t#{pane_width}\t#{pane_height}';
+    const result = await this.runner.exec('tmux', ['list-panes', '-a', '-F', format], { readOnly: true, timeoutMs: 1500 });
+    const markers = new Map<string, { pane: string; marker: string; activity: number }>();
+    if (result.code !== 0) return markers;
+    for (const line of result.stdout.split('\n')) {
+      const [session, window, active, pane, activity, ...fields] = line.split('\t');
+      if (session !== this.session || !/^@\d+$/.test(window ?? '') || active !== '1' || !/^%\d+$/.test(pane ?? '') || !/^\d+$/.test(activity ?? '') || fields.length !== 11 || !fields.every(field => /^\d+$/.test(field))) continue;
+      markers.set(window!, { pane: pane!, activity: Number(activity), marker: [pane, activity, ...fields].join(':') });
+    }
+    return markers;
+  }
+
   /** The windows of the agentctl session (empty when the session does not exist). */
   async windows(): Promise<WindowInfo[]> {
     const r = await this.runner.exec('tmux', ['list-windows', '-t', `=${this.session}`, '-F', '#{window_id}\t#{window_name}\t#{@agentctl-role}\t#{pane_dead}\t#{pane_dead_status}'], {
@@ -233,8 +247,8 @@ export class Tmux {
    * Visible screen (or the last `lines` lines of scrollback + screen) of the window. The dim text of the input field (a suggestion, or
    * "Press up to edit queued messages") is taken out of `stdout` and returned as `dimInput`: it is not a draft, but it is a sign.
    */
-  async capture(window: string, lines?: number, infos?: WindowInfo[], hintId?: string, join?: boolean): Promise<Capture> {
-    const args = ['capture-pane', '-p', ...(join ? ['-J'] : []), '-t', await this.targetFor(window, infos, hintId)];
+  async capture(window: string, lines?: number, infos?: WindowInfo[], hintId?: string, join?: boolean, pane?: string): Promise<Capture> {
+    const args = ['capture-pane', '-p', ...(join ? ['-J'] : []), '-t', pane ?? await this.targetFor(window, infos, hintId)];
     if (lines !== undefined) args.push('-S', `-${lines}`);
     const plain = await this.runner.exec('tmux', args, { readOnly: true });
     if (plain.code !== 0 || !screenMetadata(plain.stdout).draft_input) return plain;

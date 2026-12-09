@@ -6,7 +6,7 @@ import type { Context } from './context.ts';
 import { instanceName } from './instance.ts';
 import { recordJournal } from './journal.ts';
 import { notifyPhone } from './phone-send.ts';
-import { watchSnapshotTime } from './watch-snapshot.ts';
+import { watchPublicationTime } from './watch-snapshot.ts';
 
 /**
  * WATCHDEAD0279 (prod 03.12: the dev watch was dead for more than 30 minutes and nobody noticed): per instance, a watch snapshot older
@@ -24,7 +24,7 @@ export function watchRestartCommand(config: Pick<GlobalConfig, 'path'>, home = o
 }
 
 /** The alarm line, or undefined while the watch publishes (or has never published: a fresh instance is not an incident). */
-export function watchDeadLine(config: GlobalConfig, now: number, at = watchSnapshotTime(config)): string | undefined {
+export function watchDeadLine(config: GlobalConfig, now: number, at = watchPublicationTime(config)): string | undefined {
   if (at === undefined) return undefined;
   const limit = (config.watch.staleAlarmS ?? DEFAULT_STALE_ALARM_S) * 1000;
   if (now - at <= limit) return undefined;
@@ -33,7 +33,7 @@ export function watchDeadLine(config: GlobalConfig, now: number, at = watchSnaps
 
 /** The alarm line; the first caller that sees a new incident sends the notification (desktop + ntfy) and journals it. */
 export async function watchDeadAlarm(ctx: Context, notify?: (text: string) => Promise<void>): Promise<string | undefined> {
-  const at = watchSnapshotTime(ctx.config);
+  const at = watchPublicationTime(ctx.config);
   const line = watchDeadLine(ctx.config, ctx.runner.now(), at);
   if (!line || ctx.runner.dryRun) return line;
   const file = watchDeadIncidentPath(ctx.config);

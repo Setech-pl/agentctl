@@ -10,7 +10,8 @@ import { maintainWall, OWNER_IDENTITY, postMessage } from './wall.ts';
 import { perfHolderTick } from './perf-holder.ts';
 import { watchIntegrationGc } from './integration-gc.ts';
 import { autoClosePulled } from './pulled-auto-close.ts';
-import { applyAcceptedWrites } from './queue.ts';
+import { acceptedWriteApplier, applyAcceptedWrites } from './queue.ts';
+import { McpWriteLoop } from './mcp-requests.ts';
 import { ConsultHeld, consultTick, noteConsultHeld } from './consult.ts';
 import { applyInstanceLabel } from './instance.ts';
 import { beginTitle } from './title.ts';
@@ -24,10 +25,13 @@ import { reviewTick } from './review.ts';
 import { journalOutputs } from './outputs.ts';
 import { deliverPendingPrompt } from './prompt-delivery.ts';
 import { overloadTick } from './overload.ts';
-import { collectDisk, diskTick, refreshHostHealth } from './disk.ts';
+import { collectDisk, diskTick, refreshHostHealth, type DiskReport } from './disk.ts';
 import { autoGcIdle, hostAutoGc } from './auto-gc.ts';
-import { WatchStalled, WatchSteps, type WatchStepObserver } from './watch-steps.ts';
-import { watchSnapshotPath, watchProgressPath, watchStallIncidentPath } from './watch-snapshot.ts';
+import { WATCH_STEP_TIMEOUT_MS, WatchStalled, WatchSteps, type WatchStepObserver } from './watch-steps.ts';
+import { RealRunner } from './runner.ts';
+import { WATCH_SIZE_TIMEOUT_S, watchMaintenance } from './watch-maintenance.ts';
+import { withCommandStage } from './command-stage.ts';
+import { readWatchSnapshot, watchSnapshotPath, watchProgressPath, watchStallIncidentPath } from './watch-snapshot.ts';
 import { atomicWriteFile, readStateWriteFailure, stateWriteFailure } from './atomic-file.ts';
 import { taskLock, withFileLock } from './file-lock.ts';
 import { fenceLegacyLimits } from './config-compat.ts';
@@ -56,7 +60,7 @@ import { secretRedactor } from './secret-redaction.ts';
 import { randomUUID } from 'node:crypto';
 import { readVerdict } from './verdict.ts';
 import { collectStatus } from './status.ts';
-import type { StatusRow } from './status.ts';
+import type { StatusCollectStats, StatusRow } from './status.ts';
 import type { TaskState } from './state.ts';
 import { decorateName } from './icons.ts';
 import { CollisionMemory, collisionTick } from './collisions.ts';
@@ -65,7 +69,7 @@ import { announceBlocked, QueueMemory, queueTick } from './queue.ts';
 import { usageTick } from './usage-limits.ts';
 import { refreshUsageSnapshot } from './usage-snapshot.ts';
 import { archiveDir, findRecordAnywhere, readTaskRecord, setHeaderField, TaskRecordIndex, taskFile, type RecordScan, type TaskRecord } from './taskstore.ts';
-import { hasConfiguredCandidate, syncReport } from './report-detect.ts';
+import { syncWatchReport } from './report-detect.ts';
 import { recordEvent } from './history.ts';
 import { errorMessage, formatDuration } from './util.ts';
 import { ensureWindow } from './windows.ts';
@@ -99,6 +103,16 @@ export class WatchMemory {
   readonly steps: WatchSteps;
   constructor(observe?: WatchStepObserver) { this.steps = new WatchSteps(observe); }
   statusSweep?: { config: GlobalConfig; rows: StatusRow[] } | undefined;
+  statusSample?: Promise<StatusRow[]> | undefined;
+  statusStats?: StatusCollectStats | undefined;
+  diskSample?: Promise<DiskReport> | undefined;
+  diskReading?: {config: GlobalConfig; report: DiskReport};
+  snapshot?: Record<string, unknown>;
+  snapshotHeartbeatWrite?: Promise<void>;
+  sizeSample?: Promise<void> | undefined;
+  integrationAt = -Infinity;
+  /** RETAIN0291: last automatic archive of old closed tasks. */
+  archiveAt = -Infinity;
   lastTickAt?: number;
   /** Windows that got a state icon from this watcher (plain name -> tmux window ID, if known): they get their plain names back. */
   readonly decorated = new Map<string, string>();
@@ -207,24 +221,35 @@ interface TransitionCheckpoint {
 class TransitionJournal {
   private file: string | undefined;
   private checkpoint: TransitionCheckpoint | undefined;
+  private update = Promise.resolve();
 
-  capture(ctx: Context, rows: StatusRow[]): void {
+  private serialize(action: () => Promise<void>): Promise<void> {
+    const update = this.update.then(action);
+    this.update = update.catch(() => undefined);
+    return update;
+  }
+
+  capture(ctx: Context, rows: StatusRow[]): Promise<void> {
+    return this.serialize(() => this.captureRows(ctx, rows));
+  }
+
+  private async captureRows(ctx: Context, rows: StatusRow[]): Promise<void> {
     if (ctx.runner.dryRun) return;
     const file = path.join(ctx.config.stateDir, 'watch-transitions.json');
     if (this.file !== file) {
       this.file = file;
       this.checkpoint = undefined;
-      try { this.checkpoint = JSON.parse(fs.readFileSync(file, 'utf8')); }
+      try { this.checkpoint = JSON.parse(await fs.promises.readFile(file, 'utf8')); }
       catch {
         try {
-          const old = JSON.parse(fs.readFileSync(watchSnapshotPath(ctx.config), 'utf8'));
+          const old = JSON.parse(await fs.promises.readFile(watchSnapshotPath(ctx.config), 'utf8'));
           if (old.version === 1 && Array.isArray(old.rows)) this.checkpoint = { states: this.states(old.rows), pending: [] };
         } catch { /* First watch. Record the baseline without emitting events. */ }
       }
     }
     const states = this.states(rows);
     const previous = this.checkpoint;
-    if (previous && JSON.stringify(previous.states) === JSON.stringify(states) && fs.existsSync(file)) return;
+    if (previous && JSON.stringify(previous.states) === JSON.stringify(states) && await fs.promises.access(file).then(() => true, () => false)) return;
     const entries: PendingTransition[] = [];
     if (previous) for (const row of rows) {
       if (row.closed || row.cancelled) continue;
@@ -251,23 +276,24 @@ class TransitionJournal {
       });
     }
     const safe = entries.length ? secretRedactor([ctx.config, process.env, entries], new Set(Object.keys(states)))(entries) : entries;
-    this.save({ states, pending: [...(previous?.pending ?? []), ...safe] });
+    await this.save(ctx, file, { states, pending: [...(previous?.pending ?? []), ...safe] });
   }
 
-  async flush(ctx: Context): Promise<void> {
-    const file = this.file, pending = this.checkpoint?.pending.slice(0, 100);
-    if (!pending?.length || !await recordJournalChanges(ctx, pending) || this.file !== file || !this.checkpoint) return;
-    const delivered = new Set(pending.map(entry => entry.changeId));
-    this.save({ ...this.checkpoint, pending: this.checkpoint.pending.filter(entry => !delivered.has(entry.changeId)) });
+  flush(ctx: Context): Promise<void> {
+    return this.serialize(async () => {
+      const file = this.file, checkpoint = this.checkpoint, pending = checkpoint?.pending.slice(0, 100);
+      if (!file || !checkpoint || !pending?.length || !await recordJournalChanges(ctx, pending)) return;
+      const delivered = new Set(pending.map(entry => entry.changeId));
+      await this.save(ctx, file, { ...checkpoint, pending: checkpoint.pending.filter(entry => !delivered.has(entry.changeId)) });
+    });
   }
 
   private states(rows: StatusRow[]): Record<string, TaskState> {
     return Object.fromEntries(rows.filter(row => !row.closed && !row.cancelled).map(row => [row.task, row.state]));
   }
 
-  private save(checkpoint: TransitionCheckpoint): void {
-    fs.mkdirSync(path.dirname(this.file!), { recursive: true });
-    atomicWriteFile(this.file!, JSON.stringify(checkpoint));
+  private async save(ctx: Context, file: string, checkpoint: TransitionCheckpoint): Promise<void> {
+    await ctx.runner.writeFile(file, JSON.stringify(checkpoint));
     this.checkpoint = checkpoint;
   }
 }
@@ -322,18 +348,13 @@ export async function restoreWindowNames(ctx: Context, memory: WatchMemory): Pro
 }
 
 /** Discover configured candidates for open tasks without overriding their screen/event state. */
-async function syncWaitingReports(ctx: Context, rows: StatusRow[], records: ReadonlyMap<string, TaskRecord>): Promise<boolean> {
+async function syncWaitingReports(ctx: Context, rows: StatusRow[], records: ReadonlyMap<string, TaskRecord>, signal?: AbortSignal): Promise<boolean> {
   let copied = false;
   for (const row of rows) {
+    if (signal?.aborted) break;
     if (row.report === 'yes' || row.closed || row.cancelled || row.archived) continue;
     const record = records.get(row.windowName);
-    if (!record || record.host) continue;
-    // Rows without a known candidate are synced only when a configured pattern already matches (no per-row discovery walk).
-    if (!record.reportCandidate && !row.reportCandidate && !hasConfiguredCandidate(record)) continue;
-    const candidateBefore = record.reportCandidate;
-    const copy = { ...record };
-    const r = await syncReport(ctx, copy).catch(() => undefined);
-    if (r && (r.action === 'copied' || r.action === 'updated' || copy.reportCandidate !== candidateBefore)) copied = true;
+    if (record && await syncWatchReport(ctx, record, row.reportCandidate)) copied = true;
   }
   return copied;
 }
@@ -345,6 +366,9 @@ export interface TickOptions {
   signal?: AbortSignal | undefined;
   stepClock?: BudgetClock;
   backgroundStarts?: boolean;
+  safeMode?: boolean;
+  /** WRITEQ0298: the watch process applies accepted MCP writes on its own loop (McpWriteLoop); the tick does not. */
+  writeLoop?: boolean;
 }
 
 /**
@@ -352,7 +376,8 @@ export interface TickOptions {
  * announced a moment ago (see `agentctl event`) is logged but not notified again.
  */
 export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Notifier, options: TickOptions = {}): Promise<WatchEvent[]> {
-  const stages = new Map<string, { run: (signal: AbortSignal) => Promise<unknown>; needs: string[] }>();
+  const isolated = options.backgroundStarts && ctx.runner instanceof RealRunner;
+  const stages = new Map<string, { run: (signal: AbortSignal) => Promise<unknown>; needs: string[]; budget?: number }>();
   const executions = new Map<string, Promise<void>>();
   const stage = (name: string, run: (signal: AbortSignal) => Promise<unknown>, ...needs: string[]) => { stages.set(name, {run, needs}); };
   const execute = (name: string): Promise<void> => {
@@ -362,7 +387,7 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
     if (!item || options.signal?.aborted) return Promise.resolve();
     const running = (async () => {
       for (const dependency of item.needs) await execute(dependency);
-      await withoutResponseBudget(() => memory.steps.run(ctx, watchLogPath(ctx), name, item.run, options.stepClock));
+      await withoutResponseBudget(() => memory.steps.run(ctx, watchLogPath(ctx), name, item.run, options.stepClock, item.budget));
     })();
     executions.set(name, running);
     return running;
@@ -372,35 +397,64 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
   const activeRows = () => allRows()?.filter(r => !r.closed && !r.cancelled);
   const inventory = () => memory.inventory(ctx);
   const collect = async () => {
+    if (isolated) {
+      return memory.statusSample ??= watchMaintenance(ctx, {kind: 'status'}, 90_000, options.signal)
+        .then(sample => { memory.statusStats = sample.stats; return sample.rows; })
+        .finally(() => { memory.statusSample = undefined; });
+    }
     if (memory.closedConfig !== ctx.config) {
       memory.closedConfig = ctx.config;
       memory.closedRows = new WeakMap();
     }
-    return collectStatus(ctx, {progress: false, archived: true, verifyWatchLoss: true, records: await statusInventory(), watchClosedRows: memory.closedRows});
+    return collectStatus(ctx, {progress: false, archived: false, verifyWatchLoss: true, records: {current: (await statusInventory()).current, archived: []}, watchClosedRows: memory.closedRows});
   };
   // Start both stores together. The recovery stage joins the same in-flight current-store scan.
-  const inventoryReady = inventory();
-  void inventoryReady.catch(() => undefined);
+  const inventoryReady = isolated ? undefined : inventory();
+  void inventoryReady?.catch(() => undefined);
   // The synchronous path applies accepted writes first; its status must read the post-write index.
   let initialInventory = options.backgroundStarts === true;
   const statusInventory = async () => {
     if (!initialInventory) return inventory();
     initialInventory = false;
-    return inventoryReady;
+    return inventoryReady ?? inventory();
   };
   let diskSample: ReturnType<typeof collectDisk> | undefined;
-  const disk = async () => (diskSample ??= (async () => collectDisk(ctx, undefined, {records: (await inventory()).all, asyncPaths: options.backgroundStarts === true}))());
+  const disk = async () => {
+    if (!isolated) return diskSample ??= (async () => collectDisk(ctx, undefined, {records: (await inventory()).all, asyncPaths: options.backgroundStarts === true}))();
+    const config = ctx.config;
+    if (memory.diskReading?.config === config && ctx.runner.now() - Date.parse(memory.diskReading.report.freeMeasuredAt ?? '') < 60_000) {
+      return memory.diskReading.report;
+    }
+    return memory.diskSample ??= watchMaintenance(ctx, {kind: 'disk'}, WATCH_STEP_TIMEOUT_MS - 1000, options.signal)
+      .then(report => {
+        if (ctx.config === config) memory.diskReading = {config, report};
+        return report;
+      }).finally(() => { memory.diskSample = undefined; });
+  };
+  const measure = () => memory.sizeSample ??= watchMaintenance(ctx, {kind: 'sizes'}, (WATCH_SIZE_TIMEOUT_S + 10) * 1000, options.signal)
+    .then(() => {}).finally(() => { memory.sizeSample = undefined; });
   const startLog = async (text: string): Promise<void> => {
     await ctx.runner.appendFile(watchLogPath(ctx), `${new Date(ctx.runner.now()).toISOString()}  ${text}\n`);
     ctx.out(text);
   };
   stage('state write recovery', signal => recoverTaskWrites(ctx, memory, signal));
-  stage('accepted MCP writes', () => applyAcceptedWrites(ctx, notifier, { ...options, log: startLog }));
+  if (!options.writeLoop) stage('accepted MCP writes', () => applyAcceptedWrites(ctx, notifier, { ...options, log: startLog }));
   stage('launch health', signal => checkLaunchHealth(ctx, memory.launchHealth, notifier, options.self, signal));
   // Admission observes slots and named dependencies. Full status and report processing are optional for it.
-  void reconcileHostYield(ctx).catch(error => startLog(`host yield: ${error instanceof Error ? error.message : String(error)}`));
-  stage('queue', () => queueTick(ctx, memory.queue, notifier, { self: options.self, signal: options.signal, log: startLog, acceptedWrites: false }), 'accepted MCP writes');
+  stage('host yield', () => reconcileHostYield(ctx));
+  stage('queue', () => queueTick(ctx, memory.queue, notifier, { self: options.self, signal: options.signal, log: startLog, acceptedWrites: false }),
+    ...options.writeLoop ? [] : ['accepted MCP writes']);
   stage('WALL maintenance', () => maintainWall(ctx));
+  // RETAIN0291: closed tasks older than watch.archive_after_h leave the state folder once an hour, so every tick reads only live work.
+  stage('retention', async () => {
+    const hours = ctx.config.watch.archiveAfterH ?? 24;
+    const now = ctx.runner.now();
+    if (hours <= 0 || now - memory.archiveAt < 60 * 60_000) return;
+    memory.archiveAt = now;
+    const {archiveClosed} = await import('./archive.ts');
+    const result = await archiveClosed(ctx, {olderThanMs: hours * 3_600_000});
+    if (result.moved.length) await ctx.runner.appendFile(watchLogPath(ctx), `${new Date(now).toISOString()}  retention: archived ${result.moved.length} task(s) closed more than ${hours} h ago\n`);
+  });
   stage('limit requests', () => maintainLimitRequests(ctx));
   const tickAt = ctx.runner.now();
   if (memory.lastTickAt === undefined) {
@@ -423,7 +477,7 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
     if (memory.statusSweep?.config === config) {
       observed = memory.statusSweep.rows;
       memory.rows = observed;
-      memory.transitionJournal.capture(ctx, observed);
+      await memory.transitionJournal.capture(ctx, observed);
       memory.statusSweep = undefined;
       return;
     }
@@ -431,14 +485,14 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
     // discarding it and repeatedly starting the same work. WatchSteps keeps one sweep in flight.
     const rows = await collect();
     if (ctx.config !== config || options.signal?.aborted) throw new Error('watch configuration or run changed during status collection');
-    memory.transitionJournal.capture(ctx, rows);
+    await memory.transitionJournal.capture(ctx, rows);
     if (signal.aborted) memory.statusSweep = { config, rows };
     else memory.rows = observed = rows;
   });
   stage('task delivery and reports', async signal => {
-    if (!observed) throw Error('status collection incomplete');
-    let allRows = observed;
-    if (await autoClosePulled(ctx, allRows)) allRows = await collect();
+    if (!observed && !isolated) return;
+    let allRows = observed ?? [];
+    if (observed && await autoClosePulled(ctx, allRows)) allRows = await collect();
     const inventory = await memory.launchHealth.records.current(ctx.config, ctx.runner.now());
     const records = new Map(inventory.map(record => [record.window, record]));
     let changed = false;
@@ -476,8 +530,9 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
         await drainPromptQueue(ctx, record.window, byWindow.get(record.window));
       }
     }
+    if (!observed) return;
     // A waiting agent may have written its report somewhere else than the spec says: record a candidate without changing the execution state.
-    if (!signal.aborted && await syncWaitingReports(ctx, allRows, records)) allRows = await collect();
+    if (!isolated && !signal.aborted && await syncWaitingReports(ctx, allRows, records, signal)) allRows = await collect();
     const ready = new Set(allRows.filter(row => row.state === 'report-ready').map(row => row.task));
     const byTask = new Map(allRows.map(row => [row.task, row]));
     for (const record of current) {
@@ -489,9 +544,13 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
       if (row.outputs_pending !== true && !signal.aborted) memory.journaledReports.set(record, signature);
     }
     if (!signal.aborted) {
-      memory.transitionJournal.capture(ctx, allRows);
+      await memory.transitionJournal.capture(ctx, allRows);
       memory.rows = processed = allRows;
     }
+  }, 'status collection');
+  if (isolated) stage('report discovery', async signal => {
+    const windows = activeRows()?.filter(row => !row.archived && row.report !== 'yes').map(row => row.windowName);
+    if (windows?.length) await watchMaintenance(ctx, {kind: 'reports', windows}, WATCH_STEP_TIMEOUT_MS - 1000, signal);
   }, 'status collection');
   for (const [name, run] of [
     ['limited recovery', (rows: StatusRow[]) => limitedTick(ctx, rows, notifier)],
@@ -514,11 +573,18 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
   }));
   stage('blocked queue', () => processed ? announceBlocked(ctx, notifier, processed, {self: options.self, log: startLog}) : Promise.resolve(), 'task delivery and reports');
   stage('cohorts', async () => { if (processed) await cohortTick(ctx, notifier, processed, startLog, (await inventory()).current); }, 'task delivery and reports');
-  stage('collisions', () => collisionTick(ctx, memory.collisions, notifier, startLog));
+  stage('collisions', signal => withCommandStage(WATCH_STEP_TIMEOUT_MS, signal, () => collisionTick(ctx, memory.collisions, notifier, startLog)));
   // WATCHHOST0279: host sampling depends on no other stage (status collection, task inventory, disk), so a slow local stage never stops it.
   stage('host sampling', () => refreshHostHealth(ctx));
   stage('machine load', () => recordMachineLoad(ctx));
-  stage('disk alerts', async signal => diskTick(ctx, notifier, startLog, (await inventory()).all, disk, signal));
+  stage('disk alerts', async signal => {
+    if (isolated) {
+      const report = disk();
+      void report.catch(() => undefined);
+      return diskTick(ctx, notifier, startLog, undefined, () => report, signal, measure);
+    }
+    await diskTick(ctx, notifier, startLog, (await inventory()).all, disk, signal);
+  });
   stage('report deliveries', () => applyReportDeliveries(ctx));
   stage('MCP notices', () => mcpWriteNotice(ctx, async text => { await notifier.notify('agentctl', text); }));
   stage('usage', async () => {
@@ -568,21 +634,52 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
       await recordJournal(ctx, {kind: 'watch-resumed', text: `WATCH WZNOWIONY po przerwie ${formatDuration(gap)}; ${changes.join('; ') || 'bez zmian stanu zadań'}`});
     }
   }, 'task delivery and reports');
+  let publishSnapshot: (() => Promise<void>) | undefined;
+  const snapshotCycle = new AbortController();
   if (!ctx.runner.dryRun) {
-    const {publishMcpSnapshot, publishDegradedMcpSnapshot} = await import('./mcp-tools.ts');
+    const {buildMcpSnapshot, publishMcpSnapshot, publishDegradedMcpSnapshot, degradedMcpSnapshot, writeWatchSnapshot} = await import('./mcp-tools.ts');
     const snapshot = watchSnapshotPath(ctx.config);
     const snapshotFailed = stateWriteFailure(snapshot)?.reason.startsWith('ENOSPC:');
     let published = false;
+    let prepared: Record<string, unknown> | undefined;
+    publishSnapshot = async () => {
+      if (options.signal?.aborted) return;
+      await memory.snapshotHeartbeatWrite;
+      const previous = memory.snapshot ?? await readWatchSnapshot(ctx.config);
+      const next = prepared ?? degradedMcpSnapshot(previous, ctx.runner.now(), allRows() ? 'snapshot preparation' : 'status collection',
+        memory.diskReading?.report, {rows: allRows(), safeMode: options.safeMode});
+      if (!next) return;
+      await ctx.runner.writeFile(snapshot, JSON.stringify(next));
+      memory.snapshot = next;
+      published = Boolean(prepared);
+      if (published && snapshotFailed) memory.recoveredWrites.add('snapshot watch');
+    };
     stage('snapshot preparation', async signal => {
       const rows = allRows();
-      if (!rows) throw Error('status collection incomplete');
-      await publishMcpSnapshot(ctx, rows, undefined, signal, await disk());
-      published = !signal.aborted;
-    }, 'task delivery and reports');
+      if (!rows) return;
+      const publishSignal = AbortSignal.any([signal, snapshotCycle.signal]);
+      if (publishSignal.aborted) return;
+      if (isolated || options.safeMode) {
+        const config = ctx.config;
+        const sample = memory.diskReading?.config === config ? memory.diskReading.report
+          : {volumes: [], worktreeBytes: null, level: 'unknown' as const, measuredAt: new Date(ctx.runner.now()).toISOString()};
+        const snapshot = isolated
+          ? await watchMaintenance(ctx, {kind: 'snapshot', rows, disk: sample, safeMode: options.safeMode === true, statusStats: memory.statusStats}, WATCH_STEP_TIMEOUT_MS, publishSignal)
+            .catch(error => { if (!publishSignal.aborted) throw error; })
+          : await buildMcpSnapshot(ctx, rows, undefined, sample, options.safeMode);
+        if (!snapshot || ctx.config !== config || publishSignal.aborted) return;
+        if (options.backgroundStarts) prepared = snapshot as Record<string, unknown>;
+        else await writeWatchSnapshot(ctx, snapshot);
+      } else if (options.backgroundStarts) {
+        const snapshot = await buildMcpSnapshot(ctx, rows, undefined, await disk());
+        if (!publishSignal.aborted) prepared = snapshot as Record<string, unknown>;
+      } else await publishMcpSnapshot(ctx, rows, undefined, publishSignal, await disk());
+      if (!options.backgroundStarts) published = !publishSignal.aborted;
+    }, options.backgroundStarts ? 'status collection' : 'task delivery and reports');
     stage('degraded snapshot', async signal => {
       if (published || stateWriteFailure(snapshot)) return;
       // Recovery can publish without redoing a slow disk inventory. A prior complete snapshot retains its age and rows.
-      if (!signal.aborted) publishDegradedMcpSnapshot(ctx, undefined, allRows() ? 'snapshot preparation' : 'status collection');
+      if (!signal.aborted) await publishDegradedMcpSnapshot(ctx, undefined, allRows() ? 'snapshot preparation' : 'status collection');
     }, 'snapshot preparation');
     stage('state write recovery event', async () => {
       if (published && snapshotFailed) memory.recoveredWrites.add('snapshot watch');
@@ -591,23 +688,61 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
       memory.recoveredWrites.clear();
     }, 'snapshot preparation', 'state write recovery');
   }
-  stage('integration GC proposals', async () => watchIntegrationGc(ctx, options.signal, await inventory()));
+  stage('integration GC proposals', async signal => {
+    if (!isolated) return watchIntegrationGc(ctx, signal, await inventory());
+    const now = ctx.runner.now();
+    if (now - memory.integrationAt < 5 * 60_000) return;
+    memory.integrationAt = now;
+    await watchMaintenance(ctx, {kind: 'integration'}, 120_000, AbortSignal.any([signal, ...(options.signal ? [options.signal] : [])]));
+  });
+  if (isolated) stages.get('integration GC proposals')!.budget = 121_000;
+  if (options.safeMode) {
+    const keep = new Set(['state write recovery', 'retention', 'accepted MCP writes', 'queue', 'launch health', 'status collection',
+      'task delivery and reports', 'report discovery', 'report deliveries', 'journal transitions', 'transitions', 'snapshot preparation',
+      'degraded snapshot', 'state write recovery event']);
+    for (const name of stages.keys()) if (!keep.has(name)) stages.delete(name);
+  }
   const priority = memory.steps.priority(stages);
-  if (priority) await execute(priority);
   if (options.backgroundStarts) {
-    if (!memory.admission) memory.admission = execute('queue').catch(error => ctx.out(errorMessage(error))).finally(() => { memory.admission = undefined; });
-    else for (const name of ['accepted MCP writes', 'queue']) memory.steps.busy(name);
-    void disk().catch(() => undefined);
-    const foreground = new Set(['status collection', 'task delivery and reports', 'snapshot preparation', 'degraded snapshot']);
-    for (const name of foreground) await execute(name);
     const nextTurn = new Promise<void>(resolve => setImmediate(resolve));
-    for (const name of stages.keys()) {
+    if (!memory.admission) memory.admission = nextTurn.then(() => execute('queue')).catch(error => ctx.out(errorMessage(error))).finally(() => { memory.admission = undefined; });
+    else for (const name of ['accepted MCP writes', 'queue']) memory.steps.busy(name);
+    if (!options.safeMode && !isolated) void disk().catch(() => undefined);
+    const foreground = new Set(['status collection', 'snapshot preparation', 'degraded snapshot', 'state write recovery event']);
+    // STATUSJSON0288: the short interval-based publication budget only protects readers that already have a complete snapshot to retain
+    // (a degraded heartbeat keeps its rows, queue and capacity). Without one, the first sweep gets the full step budget: a heartbeat
+    // with no rows or capacity makes MCP status fall back to text without tasks, and a loaded host never finishes inside interval * 750 ms.
+    const complete = (() => {
+      let known = memory.snapshot;
+      if (!known) try { known = JSON.parse(fs.readFileSync(watchSnapshotPath(ctx.config), 'utf8')); } catch { /* no snapshot yet */ }
+      // SNAPSTARVE0288B: a retained snapshot older than max(3 * interval, 10 s) means the short budget keeps cutting the sweep and only
+      // re-publishes the old copy, so the cycle gets the full step budget until a fresh complete snapshot exists.
+      const age = ctx.runner.now() - Number(known?.at);
+      const fresh = Number.isFinite(age) && age <= Math.max(3 * ctx.config.watch.interval * 1000, 10_000);
+      return fresh && Boolean(known?.capacity) && Array.isArray(known?.queue) && Array.isArray(known?.rows);
+    })();
+    const snapshot = memory.steps.run(ctx, watchLogPath(ctx), 'snapshot publication cycle', async signal => {
+      signal.addEventListener('abort', () => snapshotCycle.abort(), {once: true});
+      await execute('snapshot preparation');
+    }, options.stepClock, complete ? Math.min(WATCH_STEP_TIMEOUT_MS, ctx.config.watch.interval * 750) : WATCH_STEP_TIMEOUT_MS);
+    for (const name of new Set([...(priority ? [priority] : []), ...stages.keys()])) {
       if (name === 'accepted MCP writes' || name === 'queue' || foreground.has(name)) continue;
       const work = nextTurn.then(() => execute(name)).catch(error => ctx.out(errorMessage(error))).finally(() => memory.maintenance.delete(work));
       memory.maintenance.add(work);
     }
-  } else for (const name of stages.keys()) await execute(name);
-  memory.steps.flush(ctx);
+    await snapshot;
+    snapshotCycle.abort();
+    if (publishSnapshot) await memory.steps.run(ctx, watchLogPath(ctx), 'snapshot write', publishSnapshot, options.stepClock,
+      Math.min(5_000, ctx.config.watch.interval * 250));
+    if (memory.recoveredWrites.size) {
+      const work = execute('state write recovery event').finally(() => memory.maintenance.delete(work));
+      memory.maintenance.add(work);
+    }
+  } else {
+    if (priority) await execute(priority);
+    for (const name of stages.keys()) await execute(name);
+  }
+  await memory.steps.flush(ctx);
   return events;
 }
 
@@ -626,6 +761,7 @@ export interface WatchOptions {
   maxTicks?: number;
   /** Run queue admission independently of status even when collecting per-tick diagnostics. */
   backgroundStarts?: boolean;
+  safeMode?: boolean;
   /** This very agentctl as a command line, for the click action of notifications. */
   self?: SelfArgv | undefined;
   /** A supervisor relaunches the watch process after a stuck stage. */
@@ -688,6 +824,30 @@ export async function runWatch(ctx: Context, notifier: Notifier, opts: WatchOpti
   finally { await restoreTitle?.(); }
 }
 
+/**
+ * WRITEQ0298: while status collection runs past the publication interval, the snapshot is published again as degraded ("status
+ * collection", its data age kept in `at`) from the write loop's poll, so readers never see a silent watch because a sweep is slow.
+ * Recheck the collection after the read. A complete publication waits for a degraded write already in progress.
+ */
+export async function collectionHeartbeat(ctx: Context, memory: WatchMemory, safeMode: boolean): Promise<void> {
+  const collecting = () => memory.steps.runningSince('status collection') !== undefined &&
+    memory.steps.runningSince('snapshot write') === undefined;
+  if (!collecting()) return;
+  const every = Math.max(3 * ctx.config.watch.interval * 1000, 10_000);
+  const known = memory.snapshot;
+  const previous = known ?? await readWatchSnapshot(ctx.config);
+  const now = ctx.runner.now();
+  const published = Math.max(Number(previous?.at) || 0, Number(previous?.degraded_at) || 0);
+  if (now - published < every || !collecting() || memory.snapshot !== known) return;
+  const {degradedMcpSnapshot, writeWatchSnapshot} = await import('./mcp-tools.ts');
+  if (!collecting() || memory.snapshot !== known) return;
+  const next = degradedMcpSnapshot(previous, now, 'status collection', memory.diskReading?.report, {rows: memory.rows, safeMode});
+  if (!next) return;
+  const write = writeWatchSnapshot(ctx, next).then(() => { memory.snapshot = next; });
+  memory.snapshotHeartbeatWrite = write.catch(() => undefined);
+  try { await write; } finally { delete memory.snapshotHeartbeatWrite; }
+}
+
 async function watchLoop(ctx: Context, notifier: Notifier, opts: WatchOptions): Promise<void> {
   let memory = new WatchMemory(opts.observeStep);
   const startedAt = ctx.runner.now(), version = packageVersion();
@@ -723,27 +883,39 @@ async function watchLoop(ctx: Context, notifier: Notifier, opts: WatchOptions): 
     try { atomicWriteFile(watchStallIncidentPath(ctx.config), JSON.stringify({version: 1, stages, at: ctx.runner.now()})); }
     catch (error) { ctx.out(`watch stall incident: ${errorMessage(error)}`); }
   };
-  const unhost = hostAutoGc({ inventory: () => memory.inventory(ctx), ...(opts.signal ? { signal: opts.signal } : {}), log: line => ctx.runner.appendFile(watchLogPath(ctx), `${new Date(ctx.runner.now()).toISOString()}  ${line}\n`) });
+  let snapshotHeartbeat: Promise<void> | undefined;
+  // WRITEQ0298: accepted MCP writes and the heartbeat run on their own loop, never behind the tick, status collection or maintenance.
+  const writes = !ctx.runner.dryRun && (opts.backgroundStarts ?? (opts.maxTicks === undefined && !opts.onTick)) ? new McpWriteLoop(ctx,
+    {get clickable() { return current.clickable; }, notify: (title, message, click) => current.notify(title, message, click)},
+    acceptedWriteApplier(ctx, {notify: (title, message, click) => current.notify(title, message, click)}, opts.self), {
+      log: line => ctx.runner.appendFile(watchLogPath(ctx), `${new Date(ctx.runner.now()).toISOString()}  ${line}\n`).then(() => ctx.out(line)),
+      pulse: () => {
+        snapshotHeartbeat ??= collectionHeartbeat(ctx, memory, opts.safeMode === true)
+          .catch(error => ctx.out(`watch snapshot heartbeat: ${errorMessage(error)}`))
+          .finally(() => { snapshotHeartbeat = undefined; });
+        return memory.steps.pulse(ctx);
+      },
+    }) : undefined;
+  writes?.start();
+  const unhost = hostAutoGc({ inventory: () => memory.inventory(ctx), disabled: opts.safeMode === true, ...(opts.signal ? { signal: opts.signal } : {}), log: line => ctx.runner.appendFile(watchLogPath(ctx), `${new Date(ctx.runner.now()).toISOString()}  ${line}\n`) });
   try {
     let startupAnnounced = false;
     const backgroundStarts = !ctx.runner.dryRun && (opts.backgroundStarts ?? (opts.maxTicks === undefined && !opts.onTick));
+    let tickStarted = performance.now();
     for (let tick = 0; !opts.signal?.aborted && (opts.maxTicks === undefined || tick < opts.maxTicks); tick++) {
-      if (tick > 0) await ctx.runner.sleep(ctx.config.watch.interval * 1000, opts.signal);
+      if (tick > 0) await ctx.runner.sleep(Math.max(0, ctx.config.watch.interval * 1000 - (backgroundStarts ? performance.now() - tickStarted : 0)), opts.signal);
       if (opts.signal?.aborted) break;
-      const tickStarted = performance.now();
+      tickStarted = performance.now();
       if (opts.pinCwd) {
         try {
           const moved = enterStableDir(ctx.config, opts.pinCwd);
           if (moved) await ctx.runner.appendFile(watchLogPath(ctx), `${new Date(ctx.runner.now()).toISOString()} ${moved}\n`).catch(() => undefined);
         } catch (error) { ctx.out(`watch cwd: ${errorMessage(error)}`); }
       }
-      await reload();
-      if (tick === 0 && backgroundStarts) {
-        // Finish one cold inventory before optional scans compete with it. Its time counts toward tick one.
-        await memory.steps.run(ctx, watchLogPath(ctx), 'inventory bootstrap', () => memory.inventory(ctx));
-      }
-      await watchTick(ctx, memory, current, { self: opts.self, signal: opts.signal, backgroundStarts });
-      if (!startupAnnounced && memory.rows) {
+      if (backgroundStarts) void reload();
+      else await reload();
+      await watchTick(ctx, memory, current, { self: opts.self, signal: opts.signal, backgroundStarts, safeMode: opts.safeMode === true, writeLoop: writes !== undefined });
+      if (!opts.safeMode && !startupAnnounced && memory.rows) {
         startupAnnounced = true;
         const rows = memory.rows;
         void memory.steps.run(ctx, watchLogPath(ctx), 'startup inventory', async () => {
@@ -752,17 +924,18 @@ async function watchLoop(ctx: Context, notifier: Notifier, opts: WatchOptions): 
         });
       }
       if (!ctx.runner.dryRun && !opts.signal?.aborted) {
-        try {
-          atomicWriteFile(watchProgressPath(ctx.config), JSON.stringify({version, pid: process.pid, tick: tick + 1, startedAt, at: ctx.runner.now(), cwd: currentDir(opts.pinCwd)}));
-        } catch (error) { ctx.out(`watch progress: ${errorMessage(error)}`); }
+        const progress = memory.steps.run(ctx, watchLogPath(ctx), 'watch progress', () => ctx.runner.writeFile(watchProgressPath(ctx.config),
+          JSON.stringify({version, pid: process.pid, tick: tick + 1, startedAt, at: ctx.runner.now(), cwd: currentDir(opts.pinCwd), safeMode: opts.safeMode === true})));
+        if (!backgroundStarts) await progress;
       }
       await opts.onTick?.(tick + 1, memory, performance.now() - tickStarted);
       // WATCHSTALL0278: an incident lasts until each of its stages completes; restarts within it (this loop's or the supervisor's
       // process restart) do not tell the owner again.
       const over = incident.filter(name => memory.steps.succeeded(name));
       if (over.length) saveIncident(incident.filter(name => !over.includes(name)));
-      const stalled = memory.steps.stalled(ctx.runner.now());
-      if (stalled.length) {
+      const blocking = new Set(['status collection', 'accepted MCP writes', 'queue', 'task delivery and reports', 'report deliveries', 'snapshot write']);
+      const stalled = memory.steps.stalled(ctx.runner.now()).filter(name => !backgroundStarts || blocking.has(name));
+      if (stalled.length && !opts.safeMode) {
         const text = `Watch wznawia pętlę po 10 min bez ukończenia etapów: ${stalled.join(', ')}`;
         ctx.out(text);
         if (stalled.some(name => !incident.includes(name))) {
@@ -789,6 +962,9 @@ async function watchLoop(ctx: Context, notifier: Notifier, opts: WatchOptions): 
   } finally {
     fileWatcher?.close();
     unhost();
+    // A request already running finishes; the pending ones stay for the next watcher.
+    await writes?.stop();
+    await snapshotHeartbeat;
     // A stopped watcher lets an automatic GC run finish the item it is deleting; the run itself stops at the next item.
     await autoGcIdle();
     memory.launchHealth.close();

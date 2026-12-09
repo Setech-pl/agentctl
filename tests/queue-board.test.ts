@@ -7,6 +7,7 @@ import { runBoardApp } from '../src/board/app.ts';
 import { applySnapshot, boardColumns, handleKey, HELP_LINES, initialBoardState, KEY_HINTS, listItems, loadBoard, navTasks, ProgressCache, promptText, queueCells, queueTitle, rowCells, runBoardEffect, selectedQueueView } from '../src/core/board.ts';
 import type { BoardEffect, BoardRow, BoardState, KeyPress } from '../src/core/board.ts';
 import { Context } from '../src/core/context.ts';
+import { writeWatchSnapshot } from '../src/core/mcp-tools.ts';
 import { liveWindows } from '../src/core/plan.ts';
 import { commitQueueAdd, describeQueue, isPaused, planQueueAdd, readQueue, waiting } from '../src/core/queue.ts';
 import { splitSpecs } from '../src/core/spec.ts';
@@ -202,6 +203,7 @@ describe('tmux status line: the queue', () => {
     const s = setup('line');
     s.tmux.add('nc-9');
     seedTask(s.config, 'NC-9');
+    await writeWatchSnapshot(s.ctx, { version: 1, at: s.runner.now(), rows: [row('NC-9', { state: 'waiting' })] });
     await s.add(s.specOf('Q-1') + s.specOf('Q-2') + s.specOf('Q-3'));
     const [, second, third] = readQueue(s.config);
     fs.writeFileSync(`${s.config.path.replace('config.yaml', '')}queue/${String(third!.seq).padStart(4, '0')}-${third!.task}.json`, JSON.stringify({ ...third, status: 'failed' }));

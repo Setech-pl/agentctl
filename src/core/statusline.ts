@@ -1,13 +1,15 @@
+import fs from 'node:fs/promises';
 import { instanceName } from './instance.ts';
 import type { Context } from './context.ts';
 import { DEFAULT_WINDOW_ICONS } from './icons.ts';
 import type { StatusRow } from './status.ts';
 import { readAway } from './away.ts';
-import { collectStatus, shownRows } from './status.ts';
+import { shownRows } from './status.ts';
 import { readQueue } from './queue.ts';
 import { openReader, readPlans } from './usage.ts';
 import { planStatusLine } from './usage-report.ts';
 import type { TaskState } from './state.ts';
+import { WATCH_STALE_MS, watchSnapshotPath } from './watch-snapshot.ts';
 
 /** The queue in the line: "3⧗" is three tasks waiting for a free window or for another task. */
 export const QUEUE_ICON = '⧗';
@@ -25,9 +27,9 @@ const LINE_ORDER: TaskState[][] = [['needs-attention'], ['working', 'background'
  * One short line for the tmux status bar: "📱 2⚙ 1✓ 1? 3⧗" (the last one: tasks in the queue), then the plans "C 62% · X 18%" (usage.status_line); the 📱 in front means away is on. The count of tasks per state, zero counts left out; reports that were
  * already pulled do not count as ✓ (nothing is left to do with them). Empty when there is nothing to show.
  */
-export function tmuxLine(rows: StatusRow[], icons: Record<TaskState, string> | null, queued = 0, plan = '', away = false): string {
+export function tmuxLine(rows: StatusRow[], icons: Record<TaskState, string> | null, queued = 0, plan = '', away = false, stale = false): string {
   const set = icons ?? DEFAULT_WINDOW_ICONS;
-  const parts: string[] = [];
+  const parts: string[] = stale ? ['stale'] : [];
   for (const states of LINE_ORDER) {
     const count = rows.filter((r) => states.includes(r.state) && !(r.state === 'report-ready' && r.pulled !== null)).length;
     if (count > 0) parts.push(`${count}${set[states[0] as TaskState]}`);
@@ -39,15 +41,26 @@ export function tmuxLine(rows: StatusRow[], icons: Record<TaskState, string> | n
 }
 
 export async function statusTmuxLine(ctx: Context): Promise<string> {
+  const now = ctx.runner.now();
+  let rows: StatusRow[] = [];
+  let stale = true;
+  try {
+    const snapshot = JSON.parse(await fs.readFile(watchSnapshotPath(ctx.config), 'utf8'));
+    if (snapshot?.version === 1 && Number.isFinite(snapshot.at) && snapshot.at <= now
+      && Array.isArray(snapshot.rows) && snapshot.rows.every((row: StatusRow | null) => typeof row?.state === 'string')) {
+      rows = snapshot.rows;
+      stale = now - snapshot.at > WATCH_STALE_MS;
+    }
+  } catch { /* watch has not published a readable snapshot */ }
   // Waiting and starting entries count; a failed one is waiting for a human, not for a window.
   const queued = readQueue(ctx.config).filter((e) => e.status !== 'failed').length;
   let plan = '';
   if (ctx.config.usage.statusLine) {
     const reader = openReader(ctx.config);
-    plan = planStatusLine(readPlans(ctx.config, reader, ctx.runner.now()), ctx.runner.now());
+    plan = planStatusLine(readPlans(ctx.config, reader, now), now);
     reader.save();
   }
-  return tmuxLine(shownRows(await collectStatus(ctx, { progress: false }), false), ctx.config.watch.windowIcons, queued, plan, readAway(ctx.config).on);
+  return tmuxLine(shownRows(rows, false), ctx.config.watch.windowIcons, queued, plan, readAway(ctx.config).on, stale);
 }
 
 /**

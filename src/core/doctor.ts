@@ -2,7 +2,7 @@ import { pidAlive } from './native-state.ts';
 import { stableDir } from './stable-cwd.ts';
 import { watchDeadLine, watchRestartCommand } from './watch-alarm.ts';
 import { quotaWarnings } from './chat-quotas.ts';
-import { watchSnapshotTime, watchSnapshotWarning, watchStepWarning, readWatchProgress } from './watch-snapshot.ts';
+import { WATCH_SAFE_MODE_TEXT, watchPublicationTime, watchSnapshotTime, watchSnapshotWarning, watchStepWarning, readWatchProgress } from './watch-snapshot.ts';
 import { performance } from 'node:perf_hooks';
 import { cachedRequest } from './response-budget.ts';
 import { socketRunner } from './tmux-socket.ts';
@@ -299,15 +299,17 @@ export async function runDoctor(
     const at = watchSnapshotTime(config);
     const steps = watchStepWarning(config);
     if (at !== undefined || steps) {
-      const warning = at === undefined ? undefined : watchSnapshotWarning(at, now);
+      const published = watchPublicationTime(config);
+      const warning = published === undefined ? undefined : watchSnapshotWarning(published, now);
       const age = at === undefined ? '' : warning ?? `Watch snapshot age: ${Math.max(0, Math.floor((now - at) / 1000))} s`;
       add('watch snapshot', warning || steps ? 'warn' : 'ok', [steps, age].filter(Boolean).join(' '));
     }
     // WATCHDEAD0279: a dead watch is the first line of doctor, with the exact restart command of this instance.
-    const dead = watchDeadLine(config, now, at);
+    const dead = watchDeadLine(config, now);
     if (dead) checks.unshift({ name: 'watch alarm', status: 'warn', detail: dead });
     // WATCHCWD0279: a running watch in a removed directory fails every start that resolves a path ("removed by gc?").
     const progress = readWatchProgress(config);
+    if (progress?.safeMode && pidAlive(progress.pid)) add('watch safe mode', 'warn', WATCH_SAFE_MODE_TEXT);
     if (progress?.cwd && pidAlive(progress.pid) && !fs.existsSync(progress.cwd)) {
       add('watch cwd', 'warn', `running watch (PID ${progress.pid}) works in a removed directory ${progress.cwd}; it moves to ${stableDir(config)} at its next tick – if it does not, restart: ${watchRestartCommand(config)}`);
     }

@@ -14,7 +14,8 @@ function world(name: string) {
   const config = makeConfig(scratch.sub(name), `providers: [claude, codex, kimi, glm]\nmcp: {allow: [${writes.map(t => t.name).join(', ')}]}\n`);
   const runner = new DiskRunner({dryRun: false});
   const ctx = new Context(runner, config, () => {});
-  const deps = {context: () => ctx, notify: async () => {}, clientId: 'test-session'};
+  // A held budget clock: the 8 s wall budget never decides the outcome; the journal and receipts do.
+  const deps = {context: () => ctx, notify: async () => {}, clientId: 'test-session', budgetClock: {now: () => 0, schedule: () => () => {}}};
   const call = (name: string, args: Record<string, unknown>, session = deps) => {
     const tool = MCP_TOOLS.find(t => t.name === name)!;
     return tool.run(session, z.object(providerToolInput(tool, config)).parse(args));

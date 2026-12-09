@@ -7,7 +7,7 @@ import { loadGlobalConfig } from '../src/core/config.ts';
 import { Context } from '../src/core/context.ts';
 import { MCP_TOOLS } from '../src/core/mcp-tools.ts';
 import type { McpDeps, McpToolDef, ToolResult } from '../src/core/mcp-tools.ts';
-import type { ExecOptions, ExecResult } from '../src/core/runner.ts';
+import type { ExecOptions, ExecResult, RecordingOptions } from '../src/core/runner.ts';
 import { DiskRunner, FakeTmux, useScratch } from './helpers.ts';
 import { makeWorld, setClaudePlan } from './usage-world.ts';
 
@@ -23,9 +23,19 @@ const tool = (name: string): McpToolDef => MCP_TOOLS.find((t) => t.name === name
 
 /** A runner whose tmux never answers: every status collection hangs until the response budget runs out. */
 class BlockedTmuxRunner extends DiskRunner {
-  blocked = 0;
+  private readonly expireBudget: () => void;
+
+  constructor(options: RecordingOptions, expireBudget: () => void) {
+    super(options);
+    this.expireBudget = expireBudget;
+  }
+
   override async exec(cmd: string, args: string[], opts: ExecOptions = {}): Promise<ExecResult> {
-    if (cmd === 'tmux') { this.blocked++; return new Promise<ExecResult>(() => {}); }
+    if (cmd === 'tmux') {
+      // Only a request that reaches the blocked collection runs out of budget.
+      this.expireBudget();
+      return new Promise<ExecResult>(() => {});
+    }
     return super.exec(cmd, args, opts);
   }
 }
@@ -33,19 +43,17 @@ class BlockedTmuxRunner extends DiskRunner {
 function setup(name: string, blocked: boolean) {
   const w = makeWorld(scratch, name, 'capacity: {claude_usage_probe: false, codex_refresh: false}\n');
   const tmux = new FakeTmux();
-  const runner = blocked ? new BlockedTmuxRunner({ dryRun: false, startTime: NOW, respond: tmux.respond }) : new DiskRunner({ dryRun: false, startTime: NOW, respond: tmux.respond });
   let expire: (() => void) | undefined;
+  const options = { dryRun: false, startTime: NOW, respond: tmux.respond };
+  const runner = blocked ? new BlockedTmuxRunner(options, () => expire?.()) : new DiskRunner(options);
   const deps: McpDeps = {
     context: (out) => new Context(runner, loadGlobalConfig(path.dirname(w.config.path)), out),
     notify: async () => {},
     budgetClock: { now: () => NOW, schedule: (fn) => { expire = fn; return () => { expire = undefined; }; } },
   };
-  const call = async (n: string, args: Record<string, unknown> = {}): Promise<ToolResult> => {
-    const pending = tool(n).run(deps, z.object(tool(n).input).parse(args) as never);
-    // Let the read run as far as it can, then let the response budget expire (a blocked collection never gets further).
-    for (let i = 0; i < 50; i++) await new Promise((resolve) => setImmediate(resolve));
-    expire?.();
-    return pending;
+  const call = (n: string, args: Record<string, unknown> = {}): Promise<ToolResult> => {
+    const def = tool(n);
+    return def.run(deps, z.object(def.input).parse(args) as never);
   };
   const wt = w.worktree('nc-1');
   w.task('NC-1', wt, { started: '2026-11-01T09:00:00.000Z', cohort: 'sprint' });

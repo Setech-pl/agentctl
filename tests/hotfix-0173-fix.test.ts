@@ -25,7 +25,7 @@ function fixture(name: string, respond?: NonNullable<ConstructorParameters<typeo
   return { root, config, tmux, runner, ctx, deps, call, full };
 }
 for (const agent of ['codex', 'claude'] as const) for (const swallowed of [1, 9]) {
-  it(`0173-FIX-A ${agent}: swallowed Enter ${swallowed === 1 ? 'recovers without repaste' : 'stops after two retries, watch resolves confirmation deadline'}`, async () => {
+  it(`0173-FIX-A ${agent}: swallowed Enter ${swallowed === 1 ? 'recovers without repaste' : 'stops after two retries; watch retries Enter up to the bound, then needs-attention (SENDENTER0300)'}`, async () => {
     let draft = '', enters = 0, pastes = 0, payload = '';
     const f = fixture(`enter-${agent}-${swallowed}`, (cmd, args, opts) => {
       if (cmd !== 'tmux') return undefined;
@@ -42,7 +42,7 @@ for (const agent of ['codex', 'claude'] as const) for (const swallowed of [1, 9]
     assert.equal(await deliverPendingPrompt(f.ctx, 't1'), swallowed === 1 ? 'sent' : 'confirming');
     assert.equal(pastes, 1); assert.equal(enters, swallowed === 1 ? 2 : 3);
     assert.equal(readTaskRecord(f.config, 't1')!.promptDelivery, swallowed === 1 ? 'sent' : 'confirming');
-    if (swallowed > 1) { assert.equal((await collectStatus(f.ctx))[0]!.state, 'working'); assert.equal((await collectStatus(f.ctx))[0]!.state, 'waiting'); assert.match(readTaskRecord(f.config, 't1')!.promptError!, /two retries/); await f.runner.sleep(60000); await watchTick(f.ctx, new WatchMemory(), { notify: async () => {} }); assert.equal((await collectStatus(f.ctx))[0]!.state, 'needs-attention'); }
+    if (swallowed > 1) { assert.equal((await collectStatus(f.ctx))[0]!.state, 'working'); assert.equal((await collectStatus(f.ctx))[0]!.state, 'waiting'); assert.match(readTaskRecord(f.config, 't1')!.promptError!, /two retries/); for (let i = 0; i < 10 && readTaskRecord(f.config, 't1')!.promptDelivery !== 'needs-attention'; i++) { await f.runner.sleep(i ? 45000 : 60000); await watchTick(f.ctx, new WatchMemory(), { notify: async () => {} }); } assert.equal((await collectStatus(f.ctx))[0]!.state, 'needs-attention'); assert.equal(enters, 7); assert.equal(pastes, 1); }
   });
 }
 it('0173-FIX-B/C: canonical absolute report path survives pending trust; competing new/watch send once', async () => {

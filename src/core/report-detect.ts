@@ -1,3 +1,5 @@
+import { fileVersion } from './file-version.ts';
+import { pollCacheGet, pollCacheSet } from './poll-cache.ts';
 import { noteStateWriteFailure } from './atomic-file.ts';
 import { withFileLock, taskLock } from './file-lock.ts';
 import { checkReportPath, readReportText } from './report-path.ts';
@@ -53,7 +55,7 @@ export function globFiles(pattern: string): string[] {
     if (seg === '**') {
       if (depth > 6) return;
       walk(dir, i + 1, depth);
-      for (const e of safeDir(dir)) if (e.isDirectory() && !e.name.startsWith('.')) walk(path.join(dir, e.name), i, depth + 1);
+      for (const e of safeDir(dir)) if (e.directory && !e.name.startsWith('.')) walk(path.join(dir, e.name), i, depth + 1);
       return;
     }
     if (!/[*?]/.test(seg)) {
@@ -69,16 +71,24 @@ export function globFiles(pattern: string): string[] {
       const next = path.join(dir, e.name);
       if (last) {
         if (isFile(next)) out.push(next);
-      } else if (e.isDirectory()) walk(next, i + 1, depth);
+      } else if (e.directory) walk(next, i + 1, depth);
     }
   };
   walk(pattern.startsWith('/') ? '/' : '.', pattern.startsWith('/') ? 1 : 0, 0);
   return [...new Set(out)];
 }
 
-function safeDir(dir: string): fs.Dirent[] {
+function safeDir(dir: string) {
   try {
-    return fs.readdirSync(dir, { withFileTypes: true });
+    const key = `report-dir:${dir}`;
+    const version = fileVersion(fs.statSync(dir, { bigint: true }));
+    const hit = pollCacheGet<{ name: string; directory: boolean; file: boolean }[]>(key, version);
+    if (hit) return hit;
+    const entries = fs.readdirSync(dir, { withFileTypes: true }).map(entry => ({
+      name: entry.name, directory: entry.isDirectory(), file: entry.isFile(),
+    }));
+    pollCacheSet(key, version, entries);
+    return entries;
   } catch {
     return [];
   }
@@ -131,14 +141,17 @@ export function findCandidates(ctx: Context, record: TaskRecord): ReportCandidat
   const seen = new Set<string>();
   const out: ReportCandidate[] = [];
   const add = (file: string, why: ReportCandidate['why']): void => {
-    if (seen.has(file) || file === canonical || file.startsWith(stateDir) || !isFile(file)) return;
+    if (seen.has(file) || file === canonical || file.startsWith(stateDir)) return;
+    if (!(path.basename(file).toLowerCase().includes(record.task.toLowerCase()) || (why === 'nearby' && path.basename(file).toLowerCase() === path.basename(canonical).toLowerCase()))) return;
     let mtimeMs: number;
     try {
-      mtimeMs = fs.statSync(file).mtimeMs;
+      const stat = fs.lstatSync(file);
+      if (!stat.isFile()) return;
+      mtimeMs = stat.mtimeMs;
     } catch {
       return;
     }
-    if (mtimeMs <= startedOf(record) || !(path.basename(file).toLowerCase().includes(record.task.toLowerCase()) || (why === 'nearby' && path.basename(file).toLowerCase() === path.basename(canonical).toLowerCase()))) return;
+    if (mtimeMs <= startedOf(record)) return;
     seen.add(file);
     out.push({ file, mtimeMs, why });
   };
@@ -155,8 +168,8 @@ export function findCandidates(ctx: Context, record: TaskRecord): ReportCandidat
     for (const entry of safeDir(dir).sort((a, b) => a.name.localeCompare(b.name))) {
       if (--budget < 0) break;
       const file = path.join(dir, entry.name);
-      if (entry.isFile() && /\.md$/i.test(entry.name)) add(file, 'nearby');
-      else if (depth > 0 && entry.isDirectory() && !entry.name.startsWith('.') && !['node_modules', 'dist', 'vendor'].includes(entry.name)) walk(file, depth - 1);
+      if (entry.file && /\.md$/i.test(entry.name)) add(file, 'nearby');
+      else if (depth > 0 && entry.directory && !entry.name.startsWith('.') && !['node_modules', 'dist', 'vendor'].includes(entry.name)) walk(file, depth - 1);
     }
   };
   walk(path.dirname(canonical), 0);
@@ -198,6 +211,13 @@ const canonicalFresh = (record: TaskRecord): boolean => {
 /** Detect candidates; copy only when the caller explicitly supplies from. */
 export async function syncReport(ctx: Context, record: TaskRecord, opts: SyncOptions = {}): Promise<SyncResult> {
   return ctx.runner.dryRun || opts.dryRun ? syncReportLocked(ctx, record, opts) : withFileLock(taskLock(taskFile(ctx.config, record.window)), () => syncReportLocked(ctx, record, opts));
+}
+
+export async function syncWatchReport(ctx: Context, record: TaskRecord, knownCandidate?: string): Promise<boolean> {
+  if (record.host || (!record.reportCandidate && !knownCandidate && !hasConfiguredCandidate(record))) return false;
+  const copy = {...record};
+  const result = await syncReport(ctx, copy).catch(() => undefined);
+  return Boolean(result && (result.action === 'copied' || result.action === 'updated' || copy.reportCandidate !== record.reportCandidate));
 }
 async function syncReportLocked(ctx: Context, record: TaskRecord, opts: SyncOptions): Promise<SyncResult> {
   const { runner } = ctx;

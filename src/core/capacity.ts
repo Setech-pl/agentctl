@@ -11,7 +11,7 @@ import { recordStaleCapacity } from './capacity-events.ts';
 import type { AgentName } from './config.ts';
 import { AGENT_NAMES } from './config.ts';
 import type { Context } from './context.ts';
-import { computeStats, selectHistory } from './history.ts';
+import { computeStats, selectCapacityHistory } from './history.ts';
 import { collectLimits, reservationText } from './limits.ts';
 import { liveWindows } from './plan.ts';
 import { readQueue, waiting } from './queue.ts';
@@ -74,7 +74,7 @@ export async function collectCapacity(ctx: Context, opts: { diskBudgetMs?: numbe
   const queue = waiting(readQueue(ctx.config));
   const rows = opts.rows ?? await collectStatus(ctx, { cachedOnly: true, shallowClosed: true, progress: false });
   const loads = collectLimits(ctx.config, opts.live ?? await liveWindows(ctx, rows), now, false, rows);
-  const stats = computeStats(selectHistory(ctx, { since: '7d' }));
+  const stats = computeStats(selectCapacityHistory(ctx));
   return {
     at: new Date(now).toISOString(),
     machine: collectMachine(ctx.config),

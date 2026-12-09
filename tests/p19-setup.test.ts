@@ -23,20 +23,20 @@ import { DiskRunner, FakeTmux, makeConfig, useScratch } from './helpers.ts';
 
 const scratch = useScratch();
 const tool = (name: string): McpToolDef => MCP_TOOLS.find((t) => t.name === name) as McpToolDef;
-const sleep = (ms: number) => new Promise<void>((resolve) => setTimeout(resolve, ms));
-async function until(check: () => boolean, what: string, timeoutMs = 5000): Promise<void> {
-  const deadline = Date.now() + timeoutMs;
-  while (!check()) {
-    if (Date.now() > deadline) throw new Error(`timed out waiting for ${what}`);
-    await sleep(25);
-  }
+function setupSignal() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(done => { resolve = done; });
+  return { promise, resolve };
 }
-
 /** Real `sh` for the setup commands, a worktree directory for `git worktree add`, tmux and the rest scripted. */
 class SetupRunner extends DiskRunner {
   readonly real = new RealRunner();
   readonly shells: string[] = [];
   readonly worktrees: string[] = [];
+  readonly setupSteps = [0, 1].map(() => ({
+    entered: setupSignal(), release: setupSignal(),
+  }));
+  holdSetup = false;
   override async exec(cmd: string, args: string[], opts: ExecOptions = {}): Promise<ExecResult> {
     if (cmd === 'git' && args.includes('worktree') && args.includes('add')) {
       const dir = args.slice(args.indexOf('add') + 1).find((a) => !a.startsWith('--'))!;
@@ -45,7 +45,12 @@ class SetupRunner extends DiskRunner {
     }
     if (cmd === 'sh') {
       await super.exec(cmd, args, opts);
+      const step = this.setupSteps[this.shells.length];
       this.shells.push(args[1] ?? '');
+      if (this.holdSetup && step) {
+        step.entered.resolve();
+        await step.release.promise;
+      }
       return this.real.exec(cmd, args, opts);
     }
     return super.exec(cmd, args, opts);
@@ -83,7 +88,11 @@ function environment(name: string, setupCommand: string, extraYaml = '') {
   });
   const notified: string[] = [];
   const notifier: Notifier = { clickable: false, notify: async (_t, m) => void notified.push(m) };
-  const deps = (): McpDeps => ({ context: (out) => new Context(runner, loadGlobalConfig(path.dirname(config.path)), out), notify: async (m) => void notified.push(m) });
+  const deps = (): McpDeps => ({
+    context: (out) => new Context(runner, loadGlobalConfig(path.dirname(config.path)), out),
+    notify: async (m) => void notified.push(m),
+    budgetClock: { now: () => 0, schedule: () => () => {} },
+  });
   const mcp = deps();
   const call = (n: string, args: Record<string, unknown> = {}, d: McpDeps = mcp): Promise<ToolResult> => tool(n).run(d, z.object(tool(n).input).parse(args) as never);
   const ctx = new Context(runner, config, () => {});
@@ -95,23 +104,28 @@ function environment(name: string, setupCommand: string, extraYaml = '') {
     if (wait) await memory.idle();
     return began;
   };
-  return { root, repos, config, tmux, runner, notified, call, ctx, memory, spec, tick, deps };
+  const holdSetup = () => {
+    runner.holdSetup = true;
+    return runner.setupSteps;
+  };
+  const releaseSetup = async () => {
+    for (const step of runner.setupSteps) step.release.resolve();
+    await memory.idle();
+  };
+  return { root, repos, config, tmux, runner, notified, call, ctx, memory, spec, tick, deps, holdSetup, releaseSetup };
 }
 const text = (r: ToolResult): string => r.text;
 const kinds = (config: ReturnType<typeof makeConfig>): string[] => readJournal(config).map((e) => e.kind);
 
-describe('P19: MCP new with setup is handed to the watcher', () => {
+describe('P19: MCP new with setup is handed to the watcher', { timeout: 120_000 }, () => {
   it('confirm returns at once, runs no setup in the server and registers the start; "MCP new" is in the journal before the setup ends', async () => {
-    const e = environment('handover', 'sleep 3');
+    const e = environment('handover', 'true');
     await e.tick(); // the watcher is there (its tick leaves a heartbeat)
     const preview = await e.call('new', { spec: e.spec('SLOW-1') });
     assert.ok(!preview.isError, text(preview));
     assert.match(text(preview), /Start: asynchronous/);
-    const t0 = Date.now();
     const done = await e.call('new', { spec: e.spec('SLOW-1'), confirm: true });
-    const took = Date.now() - t0;
     assert.ok(!done.isError, text(done));
-    assert.ok(took < 2000, `confirm took ${took} ms with a 2 x 3 s setup`);
     assert.match(text(done), /^Registered: SLOW-1/);
     assert.deepEqual(e.runner.shells, [], 'no setup command ran in the server');
     assert.deepEqual(e.runner.worktrees, [], 'no checkout happened in the server');
@@ -123,33 +137,35 @@ describe('P19: MCP new with setup is handed to the watcher', () => {
   });
 
   it('the watcher runs the checkout, both setups and the window; status and the reads answer meanwhile and say where the setup is', async () => {
-    const e = environment('watcher', 'sleep 1; echo installed');
+    const e = environment('watcher', 'echo installed');
+    const steps = e.holdSetup();
     await e.tick();
     await e.call('new', { spec: e.spec('SLOW-2') });
     await e.call('new', { spec: e.spec('SLOW-2'), confirm: true });
     await e.tick(false);
-    const seen = new Set<string>();
-    const reads: number[] = [];
-    while (e.memory.inflight.size > 0) {
-      for (const [name, args] of [['status', {}], ['events_since', {}], ['queue_list', {}], ['version', {}], ['peek', { task: 'SLOW-2' }]] as const) {
-        const t0 = Date.now();
-        const r = await e.call(name, args as Record<string, unknown>);
-        reads.push(Date.now() - t0);
-        const m = /setup w toku \(repo (\d)\/2 (\w+)/.exec(text(r));
-        if (m) seen.add(`${m[1]} ${m[2]}`);
+    try {
+      for (const [i, repo] of ['alpha', 'beta'].entries()) {
+        const step = steps[i]!;
+        await step.entered.promise;
+        const progress = new RegExp(`setup w toku \\(repo ${i + 1}/2 ${repo}`);
+        for (const [name, args] of [['status', {}], ['events_since', {}], ['queue_list', {}], ['version', {}], ['peek', { task: 'SLOW-2' }]] as const) {
+          const r = await e.call(name, args);
+          if (name === 'peek') {
+            assert.equal(r.isError, true);
+            assert.match(text(r), /no task "SLOW-2"/);
+          } else assert.ok(!r.isError, `${name}: ${text(r)}`);
+          if (name === 'status' || name === 'queue_list') assert.match(text(r), progress);
+        }
+        step.release.resolve();
       }
-      await sleep(100);
-    }
-    await e.memory.idle();
-    assert.ok(Math.max(...reads) < 1500, `reads took up to ${Math.max(...reads)} ms during the setup`);
-    assert.ok(seen.has('1 alpha') && seen.has('2 beta'), `status showed ${[...seen].join(', ')}`);
+    } finally { await e.releaseSetup(); }
     const record = readTaskRecord(e.config, 'slow-2');
     assert.ok(record, 'the task exists after the setup');
     assert.deepEqual(readQueue(e.config), [], 'the entry is gone');
     assert.equal(fs.existsSync(setupProgressFile(e.config, 'slow-2')), false, 'the progress file is removed');
     assert.equal(readSetupProgress(e.config, 'SLOW-2'), undefined);
     const log = fs.readFileSync(path.join(taskDir(e.config, 'slow-2'), 'setup.log'), 'utf8');
-    assert.match(log, /\[alpha\] \$ sleep 1; echo installed[\s\S]*\[beta\] \$ sleep 1; echo installed/);
+    assert.match(log, /\[alpha\] \$ echo installed[\s\S]*\[beta\] \$ echo installed/);
     assert.ok(e.tmux.windows.some((w) => w.name === 'slow-2'), 'the window exists');
     assert.deepEqual(kinds(e.config).filter((k) => k !== 'mcp-write'), ['setup-started', 'setup-finished', 'setup-started', 'setup-finished', 'queue-start']);
     assert.equal(e.runner.shells.length, 2);
@@ -187,7 +203,8 @@ describe('P19: MCP new with setup is handed to the watcher', () => {
   });
 
   it('a repeated new, with the token or without, while the start is in progress reports its state and starts nothing twice', async () => {
-    const e = environment('twice', 'sleep 1');
+    const e = environment('twice', 'true');
+    const [setup] = e.holdSetup();
     await e.tick();
     const preview = await e.call('new', { spec: e.spec('TWICE-1') });
     const token = /preview_token: (\S+)/.exec(text(preview))?.[1];
@@ -205,10 +222,11 @@ describe('P19: MCP new with setup is handed to the watcher', () => {
     }
     assert.equal(readQueue(e.config).length, 1);
     await e.tick(false);
-    await until(() => readSetupProgress(e.config, 'TWICE-1')?.phase === 'setup', 'the setup to begin');
-    const during = await e.call('new', { spec: e.spec('TWICE-1'), confirm: true });
-    assert.match(text(during), /already being started – setup w toku \(repo \d\/2/);
-    await e.memory.idle();
+    try {
+      await setup!.entered.promise;
+      const during = await e.call('new', { spec: e.spec('TWICE-1'), confirm: true });
+      assert.match(text(during), /already being started – setup w toku \(repo \d\/2/);
+    } finally { await e.releaseSetup(); }
     assert.equal(e.runner.shells.length, 2, 'each repository ran its setup once');
     assert.equal(e.tmux.windows.filter((w) => w.name === 'twice-1').length, 1, 'one window');
     assert.equal(kinds(e.config).filter((k) => k === 'queue-start').length, 1);
@@ -254,17 +272,19 @@ describe('P19: MCP new with setup is handed to the watcher', () => {
   });
 
   it('an MCP server that is gone does not stop the setup: a second server sees it finish', async () => {
-    const e = environment('restart', 'sleep 1');
+    const e = environment('restart', 'true');
+    const [setup] = e.holdSetup();
     const first = e.deps();
     await e.tick();
     await e.call('new', { spec: e.spec('KEEP-1') }, first);
     await e.call('new', { spec: e.spec('KEEP-1'), confirm: true }, first);
     await e.tick(false);
     // the first server (the app was quit) is not used any more; a new one is asked
-    await until(() => readSetupProgress(e.config, 'KEEP-1')?.phase === 'setup', 'the setup to begin');
     const second = e.deps();
-    assert.match(text(await e.call('queue_list', {}, second)), /setup w toku/);
-    await e.memory.idle();
+    try {
+      await setup!.entered.promise;
+      assert.match(text(await e.call('queue_list', {}, second)), /setup w toku/);
+    } finally { await e.releaseSetup(); }
     assert.ok(readTaskRecord(e.config, 'keep-1'));
     assert.match(text(await e.call('events_since', {}, second)), /START\s+KEEP-1/);
   });

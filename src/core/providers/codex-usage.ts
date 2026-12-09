@@ -1,3 +1,5 @@
+import { fileVersion } from '../file-version.ts';
+import { pollJson } from '../poll-cache.ts';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -11,19 +13,14 @@ import { isObject } from '../util.ts';
 export const codexPlanFile = (config: Pick<GlobalConfig, 'path'>): string => path.join(homeDir(config), 'usage', 'codex-plan.json');
 function readCodexSnapshot(config: GlobalConfig): PlanSnapshot | undefined {
   try {
-    const s = JSON.parse(fs.readFileSync(codexPlanFile(config), 'utf8')) as PlanSnapshot;
+    const s = pollJson(codexPlanFile(config)) as PlanSnapshot;
     return Number.isFinite(s.at) && Array.isArray(s.windows) ? s : undefined;
   } catch { return undefined; }
 }
-function newestCodexSnapshot(config: GlobalConfig, log: PlanSnapshot | undefined): PlanSnapshot | undefined {
-  const rpc = readCodexSnapshot(config);
-  return rpc && (!log || rpc.at > log.at) ? rpc : log;
-}
-
 export function readCodexPlan(config: GlobalConfig, reader: UsageReader, now: number) {
   const home = codexHome(config);
-  const plan = planState('codex', newestCodexSnapshot(config, reader.codexPlan(home, now)), now, `no Codex session log with rate limits in ${path.join(home, 'sessions')} for the last 3 days`);
-  const refreshed = readCodexSnapshot(config);
+  const log = reader.codexPlan(home, now), refreshed = readCodexSnapshot(config);
+  const plan = planState('codex', refreshed && (!log || refreshed.at > log.at) ? refreshed : log, now, `no Codex session log with rate limits in ${path.join(home, 'sessions')} for the last 3 days`);
   plan.source = refreshed?.at === plan.readAt ? 'codex-app-server:account/rateLimits/read' : 'codex-session-log';
   return plan;
 }
@@ -58,7 +55,7 @@ import { readRange } from '../usage-sources.ts';
 const TAIL_BYTES = 256 * 1024;
 export function codexLogPlan(reader: UsageReader, codexHome: string, now: number): PlanSnapshot | undefined {
     const files = recentCodexFiles(reader, codexHome, now, 12);
-    const signature = files.map((f) => `${f.file}:${f.size}:${Math.floor(f.mtimeMs)}`).join('|');
+    const signature = JSON.stringify(files.map(f => [f.file, f.version ?? f.size, f.mtimeMs]));
     return reader.cachedPlan(codexHome, signature, () => {
     let best: PlanSnapshot | null = null;
     for (const f of files) {
@@ -75,8 +72,8 @@ export function codexLogPlan(reader: UsageReader, codexHome: string, now: number
     return best ?? undefined;
     });
 }
-function recentCodexFiles(reader: UsageReader, codexHome: string, now: number, count: number): { file: string; size: number; mtimeMs: number }[] {
-    const found: { file: string; size: number; mtimeMs: number }[] = [];
+function recentCodexFiles(reader: UsageReader, codexHome: string, now: number, count: number): { file: string; size: number; mtimeMs: number; version: string | undefined }[] {
+    const found: { file: string; size: number; mtimeMs: number; version: string | undefined }[] = [];
     // The last three days are enough: a plan reading older than that says nothing about the window now.
     for (let back = 0; back < 3; back++) {
       const d = localDay(now - back * 86_400_000).split('-');
@@ -85,8 +82,8 @@ function recentCodexFiles(reader: UsageReader, codexHome: string, now: number, c
         if (!name.startsWith('rollout-')) continue;
         const file = path.join(dir, name);
         try {
-          const st = fs.statSync(file);
-          found.push({ file, size: st.size, mtimeMs: st.mtimeMs });
+          const st = fs.statSync(file, { bigint: true });
+          found.push({ file, size: Number(st.size), mtimeMs: Number(st.mtimeNs) / 1e6, version: fileVersion(st) });
         } catch {
           // gone meanwhile
         }

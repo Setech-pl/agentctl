@@ -22,14 +22,17 @@ for (const agent of ['codex','claude'] as const) for (const mode of ['swallow-fi
    } finally {watcher.kill('SIGTERM');await new Promise(r=>watcher.once('close',r));}
   } else {
    check(`${agent} A/P: new returns success${mode==='swallow-all'?' with pending confirmation':''}`,result.code===0 && (mode!=='swallow-all' || result.stdout.includes('dostarczenie niepotwierdzone')));
-   if(mode==='swallow-all'){const watcher=h.spawnAgentctl(['watch'],path.join(h.root,'watch.log'));try{const until=Date.now()+60000;while(!h.agentctl(['status','--json']).stdout.includes('needs-attention')&&Date.now()<until)await new Promise(r=>setTimeout(r,150));}finally{watcher.kill('SIGTERM');await new Promise(r=>watcher.once('close',r));}}
+   // SENDENTER0300: watch retries Enter for the byte-exact paste at 5/10/20/40 s, then gives the last Enter its 40 s pause: needs-attention comes after ~2 min.
+   if(mode==='swallow-all'){const watcher=h.spawnAgentctl(['watch'],path.join(h.root,'watch.log'));try{const until=Date.now()+240000;while(!h.agentctl(['status','--json']).stdout.includes('needs-attention')&&Date.now()<until)await new Promise(r=>setTimeout(r,150));}finally{watcher.kill('SIGTERM');await new Promise(r=>watcher.once('close',r));}}
   }
   check(`${agent} A/C: paste exactly once (${mode})`,entries().filter(e=>e.paste).length===1);
   check(`${agent} B: original prompt and canonical filename in delivered protocol (${mode})`,entries().some(e=>e.paste?.includes(report)&&e.paste.includes('T1.md')&&e.paste.includes('Original prompt')));
-  if(mode!=='trust')check(`${agent} A: bounded Enter retries (${mode})`,entries().filter(e=>e.enter).length===(mode==='swallow-first'?2:3));
+  // swallow-all: 3 Enters in the pasting call plus at most 4 by watch for the same paste (SENDENTER0300), never more.
+  if(mode!=='trust')check(`${agent} A: bounded Enter retries (${mode})`,entries().filter(e=>e.enter).length===(mode==='swallow-first'?2:7));
   const rows=JSON.parse(h.agentctl(['status','--json']).stdout);
   check(`${agent} A/C: visible final state (${mode})`,rows[0]?.state===(mode==='swallow-all'?'needs-attention':'working'));
   check(`${agent} C: durable TASK.md delivery marker (${mode})`,fs.readFileSync(path.join(h.root,'state/t1/TASK.md'),'utf8').includes(`prompt_delivery: ${mode==='swallow-all'?'needs-attention':'sent'}`));
+  if(mode==='swallow-all')check(`${agent} C: needs-attention names the enter-only fallback (${mode})`,fs.readFileSync(path.join(h.root,'state/t1/TASK.md'),'utf8').includes('agentctl send --enter-only T1'));
  });
 }
 fs.writeFileSync(path.join(defaultCacheRoot('agentctl-0173'),'hotfix-fix-live-results.json'),JSON.stringify({passed:checks.length,failed:0,checks},null,2)+'\n');
