@@ -2970,6 +2970,17 @@
       "UPDATETAG02713: a divergent local tag cannot block the pinned origin tag"
     ]
   },
+  "UPDATEVERDICT02713": {
+    "rev": "v0.27.12",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "UPDATEVERDICT02713: the shared restart verdict controls post-update health",
+      "agentctl-update: release safety",
+      "UPDATEVERDICT02713: the shared restart verdict controls post-update health"
+    ]
+  },
   "UPGRADE0272": {
     "rev": "v0.27.1",
     "outcome": "FAILS",

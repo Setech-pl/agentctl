@@ -49,6 +49,7 @@ export const QUARANTINE: QuarantineEntry[] = [];
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'UPDATEVERDICT02713', fixedIn: '0.27.13', proofAgainst: 'v0.27.12', symptom: 'Post-update health could ignore a dead-watch verdict or reject a watch that did not need a restart.', scenarios: [s('update.test.ts', '^UPDATEVERDICT02713:')] },
   { id: 'UPDATETAG02713', fixedIn: '0.27.13', proofAgainst: 'v0.27.12', symptom: 'A divergent local tag blocked the pinned origin tag from being installed.', scenarios: [s('update.test.ts', '^UPDATETAG02713:')] },
   { id: 'WATCHHEALTH0305', fixedIn: '0.27.12', symptom: 'A Mac that slept (Thermal Emergency Sleep) looked like a 10-minute event-loop stall: exit 75 and a watchdog restart; watchdog, doctor, board and MCP judged watch health from different clocks and fields, so a live but slow watch with old data was restarted or reported dead.', scenarios: [s('watchhealth0305-sleep.test.ts', '^WATCHHEALTH0305-SLEEP:')] },
   { id: 'WRITEQ0298B-FIFO', fixedIn: '0.27.11', proofAgainst: '3111ae8', symptom: 'Deferred MCP writes could overtake earlier writes to the same task through a prefix, cohort or queue replacement.', scenarios: [s('writeq0298-fix.test.ts', '^WRITEQ0298B-FIFO:')] },

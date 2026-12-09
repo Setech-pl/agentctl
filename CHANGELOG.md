@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- UPDATEVERDICT02713: Post-update health uses the candidate's shared watch restart verdict when available. / Kontrola po aktualizacji korzysta ze wspólnej decyzji kandydata o restarcie watcha, gdy jest dostępna.
+
 - UPDATETAG02713: Clone updates resolve origin tags without fetching into local tags. / Aktualizacja klonu rozpoznaje tagi origin bez zapisywania w lokalnych tagach.
 
 - UPDATEREF0304: Clone updates prune and fetch origin, print the resolved commit SHA and install that commit. A positional ref is an alias for `--ref`. / Aktualizacja klonu pobiera origin z usuwaniem nieaktualnych referencji, wypisuje SHA i instaluje wskazany commit. Referencję można podać pozycyjnie lub przez `--ref`.

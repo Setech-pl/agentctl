@@ -38,9 +38,9 @@ export async function verifyUpgrade(ctx: Context, expect: string, since: number)
       const sample = JSON.parse(fs.readFileSync(watchSnapshotPath(ctx.config), 'utf8'));
       assert.ok(sample.version === 1 && Array.isArray(sample.rows) && sample.capacity?.disk && !sample.degraded,
         `no complete snapshot: ${sample.degraded ?? 'missing data'}`);
-      // WATCHHEALTH0305: the same verdict as doctor and the board (data age, no sleep counted), within the stricter upgrade limit.
-      const health = watchHealth(ctx.config, ctx.runner.now());
-      assert.ok(sample.at >= progress.startedAt && (health.dataAgeMs ?? Infinity) < 60_000 && health.verdict !== 'dead' && health.verdict !== 'stale', 'watch snapshot is stale');
+      const now = ctx.runner.now();
+      assert.ok(sample.at >= progress.startedAt && sample.at <= now, 'snapshot is outside the candidate watch lifetime');
+      assert.ok(!watchHealth(ctx.config, now).restart, 'candidate watch health requests restart');
       snapshot = sample;
       tick = progress.tick;
       break;

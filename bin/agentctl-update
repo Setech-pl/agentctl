@@ -142,13 +142,20 @@ import path from 'node:path';
 import {pathToFileURL} from 'node:url';
 
 const [stable, expect, since] = process.argv.slice(2);
-const core = name => import(pathToFileURL(path.resolve(stable, 'dist/src/core', name + '.js')).href);
+const corePath = name => path.resolve(stable, 'dist/src/core', name + '.js');
+const core = name => import(pathToFileURL(corePath(name)).href);
 const expire = () => {
   console.error('Upgrade health check: candidate did not become healthy before the deadline');
   process.exit(1);
 };
 const hardTimer = setTimeout(expire, 300_000);
 let checkTimer = setTimeout(expire, 180_000);
+// Pinned releases predating WATCHHEALTH0305 still use the original freshness check.
+const hasWatchHealth = await fs.access(corePath('watch-health')).then(() => true, error => {
+  if (error.code === 'ENOENT') return false;
+  throw error;
+});
+const watchHealth = hasWatchHealth ? (await core('watch-health')).watchHealth : undefined;
 const [{loadGlobalConfig}, {Context}, {RealRunner}, {packageVersion},
   {readWatchProgress, watchSnapshotPath},
   {canaryCacheDir, canaryRead, MCP_HEALTH_READS, renderCanaryHeader, runIsolatedCanary},
@@ -186,7 +193,13 @@ try {
       const sample = JSON.parse(await fs.readFile(watchSnapshotPath(ctx.config), 'utf8'));
       assert.ok(sample.version === 1 && Array.isArray(sample.rows) && sample.capacity?.disk && !sample.degraded,
         `no complete snapshot: ${sample.degraded ?? 'missing data'}`);
-      assert.ok(sample.at >= progress.startedAt && sample.at <= now() && now() - sample.at < 60_000, 'watch snapshot is stale');
+      const observedAt = now();
+      assert.ok(sample.at >= progress.startedAt && sample.at <= observedAt, 'snapshot is outside the candidate watch lifetime');
+      if (watchHealth) {
+        assert.ok(!watchHealth(ctx.config, observedAt).restart, 'candidate watch health requests restart');
+      } else {
+        assert.ok(observedAt - sample.at < 60_000, 'watch snapshot is stale');
+      }
       snapshot = {sample, tick: progress.tick};
       break;
     } catch (error) {

@@ -24,12 +24,13 @@ export class RealRunner {
 
 export const packageVersion = () => '0.27.2';
 export const watchSnapshotPath = () => path.join(dir, 'watch-snapshot.json');
+export const watchHealth = () => ({restart: options.watchVerdict === 'dead'});
 
 export function readWatchProgress() {
   const age = options.advancing ? Math.floor(elapsed / 30_000) * 30_000 : 0;
   const healthy = !options.healthRc && (!options.advancing || elapsed >= 210_000);
   fs.writeFileSync(watchSnapshotPath(), JSON.stringify({
-    version: 1, at: started + elapsed, rows: [], capacity: {disk: {}},
+    version: 1, at: options.watchVerdict === 'stale' ? Math.ceil(launch) : started + elapsed, rows: [], capacity: {disk: {}},
     ...(healthy ? {} : {degraded: 'watch snapshot stale'}),
   }));
   fs.writeFileSync(path.join(dir, 'health-elapsed'), String(elapsed));

@@ -24,6 +24,8 @@ interface UpdateFixture {
   healthRc?: number;
   advancing?: boolean;
   slowRestart?: boolean;
+  watchVerdict?: 'dead' | 'stale';
+  legacyHealth?: boolean;
   mutateConfig?: boolean;
   backups?: boolean;
   script?: string;
@@ -123,6 +125,7 @@ exit 0
   for (const mod of ['config', 'context', 'runner', 'version', 'watch-snapshot', 'canary', 'queue']) {
     fs.symlinkSync('../../update-health.mjs', path.join(fakeCore, mod + '.js'));
   }
+  if (!opts.legacyHealth) fs.symlinkSync('../../update-health.mjs', path.join(fakeCore, 'watch-health.js'));
   fs.writeFileSync(path.join(dir, 'health-options.json'), JSON.stringify(opts));
   fs.writeFileSync(path.join(dir, 'fake-package.json'), '{"version":"0.27.2"}');
   fs.mkdirSync(path.dirname(config), {recursive: true});
@@ -388,6 +391,22 @@ describe('agentctl-update: release safety', () => {
     const capped = runUpdate('capped-watch', ['--no-link'], {}, {advancing: true, healthRc: 1});
     assert.equal(capped.code, 1);
     assert.equal(fs.readFileSync(path.join(capped.dir, 'health-elapsed'), 'utf8'), '299000');
+  });
+
+  it('UPDATEVERDICT02713: the shared restart verdict controls post-update health', () => {
+    const dead = runUpdate('verdict-dead', ['--no-link'], {}, {stableExists: true, watchVerdict: 'dead'});
+    assert.equal(dead.code, 1, dead.stdout);
+    assert.match(dead.stderr, /candidate watch health requests restart/);
+    assert.match(dead.stderr, /restored previous stable copy/);
+    assert.ok(!dead.calls.includes('canary admission'));
+
+    const stale = runUpdate('verdict-stale', ['--no-link'], {}, {slowRestart: true, watchVerdict: 'stale'});
+    assert.equal(stale.code, 0, stale.stderr);
+    assert.ok(stale.calls.includes('canary admission'));
+
+    const legacy = runUpdate('verdict-legacy', ['--no-link'], {}, {legacyHealth: true});
+    assert.equal(legacy.code, 0, legacy.stderr);
+    assert.ok(legacy.calls.includes('canary admission'));
   });
 
   it('UPDATEBACKUP0304: rotates marked backups while preserving the newest three and the relative .previous target', () => {
