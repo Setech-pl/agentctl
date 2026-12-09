@@ -49,6 +49,7 @@ export const QUARANTINE: QuarantineEntry[] = [];
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'WATCHHOST0316', fixedIn: '0.27.13', proofAgainst: 'v0.27.10', noProof: 'The shipped v0.27.10 fixture cancels on Node 22. The baseline runner copies the corrected fixture, which passes on the same product code.', symptom: 'The hung-SSH fixture could exit with status collection still waiting on an unreferenced timer.', scenarios: [s('host-tasks.test.ts', '^WATCHHOST0279:')] },
   { id: 'UPDATEVERDICT02713', fixedIn: '0.27.13', proofAgainst: 'v0.27.12', symptom: 'Post-update health could ignore a dead-watch verdict or reject a watch that did not need a restart.', scenarios: [s('update.test.ts', '^UPDATEVERDICT02713:')] },
   { id: 'UPDATETAG02713', fixedIn: '0.27.13', proofAgainst: 'v0.27.12', symptom: 'A divergent local tag blocked the pinned origin tag from being installed.', scenarios: [s('update.test.ts', '^UPDATETAG02713:')] },
   { id: 'WATCHDATE0310', fixedIn: '0.27.13', symptom: 'An out-of-range skipped-step timestamp could break the watch warning and hide valid entries.', scenarios: [s('watch-snapshot.test.ts', '^WATCHDATE0310:')] },

@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- WATCHHOST0316 (internal tests): The hung-SSH test keeps the event loop alive while status collection waits for its budget. / WATCHHOST0316 (testy wewnętrzne): Test zawieszonego SSH utrzymuje pętlę zdarzeń do wyczerpania budżetu zbierania statusu.
+
 - ACTL-0314 (internal tests): The board log failure test uses a regular file as the log’s parent path. / ACTL-0314 (testy wewnętrzne): Test błędu zapisu logu boardu używa zwykłego pliku jako ścieżki nadrzędnej logu.
 
 - WATCHDATE0310: Watch skips out-of-range timestamp entries and still warns about steps with valid timestamps. / Watch pomija wpisy z datami poza zakresem i nadal ostrzega o etapach z prawidłowymi datami.

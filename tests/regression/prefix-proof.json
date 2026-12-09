@@ -3302,6 +3302,13 @@
       "WATCHHOST0279: a hung remote mirror does not hold status collection; a hung host probe does not block the next sample"
     ]
   },
+  "WATCHHOST0316": {
+    "rev": "v0.27.10",
+    "outcome": "PASSES",
+    "failed": 0,
+    "passed": 1,
+    "failing": []
+  },
   "WATCHSTALL0278": {
     "rev": "v0.27.6",
     "outcome": "FAILS",

@@ -869,9 +869,14 @@ it('WATCHHOST0279: a hung remote mirror does not hold status collection; a hung 
   let hang = true;
   w.runner.exec = (cmd, args, opts) => hang && cmd === 'ssh' && /node' -e|node -e/.test(args.at(-1) ?? '') && (args.at(-1) ?? '').includes('remote-transfers') === false && (args.at(-1) ?? '').includes('receipt.json')
     ? new Promise(() => {}) : exec(cmd, args, opts);
-  // A ceiling, not a timing assertion: before the fix the collection never returned.
-  const ceiling = new Promise<never>((_, reject) => { const t = setTimeout(() => reject(Error('status collection waited on the hung host')), 20_000); t.unref(); });
-  const rows = await Promise.race([collectStatus(w.ctx, { progress: false, remoteSyncBudgetMs: 50 } as Parameters<typeof collectStatus>[1]), ceiling]);
+  // The fake SSH promise has no handle, so the ceiling keeps the loop alive for the collection budget.
+  let ceilingTimer: NodeJS.Timeout | undefined;
+  const ceiling = new Promise<never>((_, reject) => {
+    ceilingTimer = setTimeout(() => reject(Error('status collection waited on the hung host')), 20_000);
+  });
+  const rows = await Promise.race([
+    collectStatus(w.ctx, { progress: false, remoteSyncBudgetMs: 50 } as Parameters<typeof collectStatus>[1]), ceiling,
+  ]).finally(() => clearTimeout(ceilingTimer));
   assert.equal(rows[0]!.task, 'R-1');
   const { refreshHostHealth } = await import('../src/core/disk.ts');
   const { readHostsCache } = await import('../src/core/hosts.ts');

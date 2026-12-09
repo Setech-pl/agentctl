@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| WATCHHOST0316 | The hung-SSH fixture could exit with status collection still waiting on an unreferenced timer. | `tests/host-tasks.test.ts` (`^WATCHHOST0279:`) | 0.27.13 | not proven: The shipped v0.27.10 fixture cancels on Node 22. The baseline runner copies the corrected fixture, which passes on the same product code. |
 | UPDATEVERDICT02713 | Post-update health could ignore a dead-watch verdict or reject a watch that did not need a restart. | `tests/update.test.ts` (`^UPDATEVERDICT02713:`) | 0.27.13 | fails on v0.27.12 (1 failing of 1) |
 | UPDATETAG02713 | A divergent local tag blocked the pinned origin tag from being installed. | `tests/update.test.ts` (`^UPDATETAG02713:`) | 0.27.13 | fails on v0.27.12 (1 failing of 1) |
 | WATCHDATE0310 | An out-of-range skipped-step timestamp could break the watch warning and hide valid entries. | `tests/watch-snapshot.test.ts` (`^WATCHDATE0310:`) | 0.27.13 | fails on v0.27.12 (1 failing of 1) |
