@@ -24,6 +24,7 @@ interface UpdateFixture {
   advancing?: boolean;
   slowRestart?: boolean;
   mutateConfig?: boolean;
+  backups?: boolean;
   script?: string;
 }
 
@@ -129,6 +130,18 @@ exit 0
     write(path.join(stable, 'dist', 'bin', 'agentctl.js'), fakeAgentctl);
     fs.symlinkSync(path.join(dir, 'fake-core'), path.join(stable, 'dist/src'));
     fs.copyFileSync(path.join(dir, 'fake-package.json'), path.join(stable, 'package.json'));
+  }
+  if (opts.backups) {
+    for (let i = 1; i <= 5; i++) {
+      const root = stable + '.backup.' + String(i).padStart(8, '0');
+      fs.mkdirSync(path.join(root, 'tree'), {recursive: true});
+      fs.writeFileSync(path.join(root, 'stable-path'), stable + '\n');
+      fs.utimesSync(root, i, i);
+    }
+    fs.symlinkSync(path.basename(stable) + '.backup.00000001/tree', stable + '.previous');
+    const foreign = stable + '.backup.foreign1';
+    fs.mkdirSync(path.join(foreign, 'tree'), {recursive: true});
+    fs.writeFileSync(path.join(foreign, 'stable-path'), 'another checkout\n');
   }
   const r = spawnSync('bash', [opts.script ?? SCRIPT, ...args], {
     encoding: 'utf8',
@@ -366,6 +379,30 @@ describe('agentctl-update: release safety', () => {
     const capped = runUpdate('capped-watch', ['--no-link'], {}, {advancing: true, healthRc: 1});
     assert.equal(capped.code, 1);
     assert.equal(fs.readFileSync(path.join(capped.dir, 'health-elapsed'), 'utf8'), '299000');
+  });
+
+  it('UPDATEBACKUP0304: rotates marked backups while preserving the newest three and the relative .previous target', () => {
+    const args = ['--no-link', '--no-watch'];
+    const preview = runUpdate('backup-preview', [...args, '--dry-run'], {}, {backups: true, stableExists: true});
+    assert.equal(preview.code, 0, preview.stderr);
+    assert.deepEqual(preview.calls, []);
+    assert.deepEqual(preview.stdout.split('\n').filter(line => line.startsWith('Would remove backup:')),
+      ['00000001', '00000002', '00000003'].map(suffix => `Would remove backup: ${preview.stable}.backup.${suffix}`));
+    assert.ok(fs.existsSync(preview.stable + '.backup.00000002'));
+    const run = runUpdate('backup-rotate', args, {}, {backups: true});
+    assert.equal(run.code, 0, run.stderr);
+    assert.ok(!fs.existsSync(run.stable + '.backup.00000002'));
+    for (const suffix of ['00000001', '00000003', '00000004', '00000005', 'foreign1']) {
+      assert.ok(fs.existsSync(run.stable + '.backup.' + suffix), suffix);
+    }
+    assert.ok(fs.existsSync(run.stable + '.previous'));
+    const replaced = runUpdate('backup-replace', args, {}, {backups: true, stableExists: true});
+    assert.equal(replaced.code, 0, replaced.stderr);
+    for (const suffix of ['00000001', '00000002', '00000003']) {
+      assert.ok(!fs.existsSync(replaced.stable + '.backup.' + suffix), suffix);
+    }
+    assert.ok(fs.existsSync(replaced.stable + '.previous'));
+    assert.equal(fs.readdirSync(replaced.dir).filter(name => /^stable\.backup\.(?!foreign1)/.test(name)).length, 3);
   });
 
   it('--no-rollback leaves the failed candidate in place and reports its retained backup', () => {

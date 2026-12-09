@@ -20,6 +20,7 @@ Updates the stable copy of agentctl (a detached git worktree of the repo) and ma
   4. npm ci, npm run build, npm link, then agentctl doctor
   5. restart watch and the existing board, then check health (3 minutes, up to 5 with progress)
   6. on failure, restore the stable copy and config, restart the services and post a WALL info
+  7. retain the three newest backups and the target of .previous
 
 Options:
   --ref <ref>   what to install (default: origin/main)
@@ -250,6 +251,43 @@ resolve_candidate() {
   printf '%s %s\n' "$sha" "$release"
 }
 
+rotate_backups() {
+  local repo="$1" stable="$2" active="$3" root suffix marked first='' second='' third='' previous='' physical
+  local preview_replacement=0
+  local -a backups=()
+  if [ "$DRY_RUN" -eq 1 ] && [ -e "$stable" ]; then preview_replacement=1; fi
+  if [ -d "$stable.previous" ]; then previous="$(cd -P -- "$stable.previous" && pwd -P)"; fi
+  for root in "$stable".backup.*; do
+    suffix="${root#"$stable.backup."}"
+    [[ "$suffix" =~ ^[a-zA-Z0-9]{8}$ && -d "$root/tree" && ! -L "$root" && ! -L "$root/tree" &&
+       -f "$root/stable-path" && ! -L "$root/stable-path" ]] || continue
+    IFS= read -r marked < "$root/stable-path" || continue
+    [ "$marked" = "$stable" ] || continue
+    backups+=("$root")
+    if [[ -z "$first" || "$root" -nt "$first" ]]; then
+      third="$second" second="$first" first="$root"
+    elif [[ -z "$second" || "$root" -nt "$second" ]]; then
+      third="$second" second="$root"
+    elif [[ -z "$third" || "$root" -nt "$third" ]]; then
+      third="$root"
+    fi
+  done
+  for root in "${backups[@]+"${backups[@]}"}"; do
+    physical="$(cd -P -- "$root" && pwd -P)" || continue
+    if [[ "$root" == "$first" || "$root" == "$second" || "$root" == "$active" ]]; then continue; fi
+    if [ "$preview_replacement" -eq 0 ] &&
+       [[ "$root" == "$third" || "$previous" == "$physical" || "$previous" == "$physical/"* ]]; then continue; fi
+    if [ "$DRY_RUN" -eq 1 ]; then
+      printf 'Would remove backup: %s\n' "$root"
+    elif run git -C "$repo" worktree remove --force "$root/tree"; then
+      node -e 'require("node:fs").rmSync(process.argv[1], {recursive:true, force:true})' "$root" ||
+        printf 'agentctl-update: could not finish removing backup %s\n' "$root" >&2
+    else
+      printf 'agentctl-update: could not remove backup %s\n' "$root" >&2
+    fi
+  done
+}
+
 main() {
   local ref='origin/main' ref_given=0 watch=1 link=1 rollback=1 clone_options=0
   while [ $# -gt 0 ]; do
@@ -283,7 +321,7 @@ main() {
   echo "stable: $stable"
   echo "ref:    $ref"
 
-  local before='(none)' before_sha='' backup='' old='' version='candidate-version'
+  local before='(none)' before_sha='' backup='' version='candidate-version'
   local state_home="${AGENTCTL_HOME:-$HOME/.agentctl}" config
   case "$state_home" in '~/'*) state_home="$HOME/${state_home#\~/}";; esac
   config="$state_home/config.yaml"
@@ -351,7 +389,6 @@ main() {
       config="$(node -p 'require("node:fs").realpathSync(process.argv[1])' "$config")"
       cp -p "$config" "$backup/config.yaml"
     fi
-    if [ -L "$stable.previous" ]; then old="$(readlink "$stable.previous")"; fi
   elif [ "$DRY_RUN" -eq 1 ] && [ -e "$stable" ]; then
     before='(dry run) current stable checkout'
     echo 'Would retain the current stable worktree, its runtime and config before checkout.'
@@ -422,6 +459,7 @@ main() {
     elif [ "$rollback" -eq 0 ]; then
       echo "agentctl-update: --no-rollback; retained backup: ${backup:-none}" >&2
     fi
+    if [ -n "$backup" ]; then rotate_backups "$repo" "$stable" "$backup"; fi
     return 1
   fi
 
@@ -433,16 +471,9 @@ main() {
       fs.symlinkSync(path.resolve(backup, "tree"), temp);
       fs.renameSync(temp, link);
     ' "$backup" "$stable.previous"
-    # Restrict retirement to a real, marked backup created next to this stable checkout.
-    local old_root="${old%/tree}"
-    local suffix="${old_root#"$stable.backup."}"
-    if [[ "$old" == "$stable".backup.*/tree && "$suffix" =~ ^[a-zA-Z0-9]{8}$ ]] && [ ! -L "$old_root" ] && [ ! -L "$old" ] &&
-       [ -f "$old_root/stable-path" ] && [ "$(cat "$old_root/stable-path")" = "$stable" ] &&
-       git -C "$repo" worktree remove --force "$old"; then
-      node -e 'require("node:fs").rmSync(process.argv[1], {recursive:true, force:true})' "$old_root"
-    fi
     echo "retained previous stable copy: $stable.previous"
   fi
+  rotate_backups "$repo" "$stable" "$backup"
   run "$stable/dist/bin/agentctl.js" mcp check || true
   echo
   echo "previous: $before"

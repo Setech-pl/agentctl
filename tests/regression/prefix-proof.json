@@ -2900,6 +2900,17 @@
       "UPDATE0278-REF: a ref missing on origin after fetch fails early with \"push it first\", before any checkout or npm step"
     ]
   },
+  "UPDATEBACKUP0304": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "UPDATEBACKUP0304: rotates marked backups while preserving the newest three and the relative .previous target",
+      "agentctl-update: release safety",
+      "UPDATEBACKUP0304: rotates marked backups while preserving the newest three and the relative .previous target"
+    ]
+  },
   "UPDATEDRY0296": {
     "rev": "ca516b09eb8d370c01313d2887e0998eeb10d1df",
     "outcome": "FAILS",
