@@ -148,7 +148,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 | FIX-5246F46 | Interrupted pre-checkouts appeared in task status before a worktree existed. | `tests/review0256.test.ts` (`^FIX-5246F46:`) | 0.27.1 | fails on 7c331003fd87f50f6bd69c689a2b23e885af2d3d (1 failing of 1) |
 | FIX-331D4A3 | A tmux server restart could turn a resume into an original prompt replay. | `tests/tmux-loss.test.ts` (`^lost server/session stays visible`) | 0.27.1 | fails on bf115b61891277afd3c99824fb596367b723f434 (1 failing of 1) |
 | W110-MCP-AGE | Queue and limits discarded a healthy snapshot just after a nominal tick was missed. | `tests/watch-snapshot.test.ts` (`^W110-MCP-AGE:`) | 0.27.2 | fails on v0.27.1 (1 failing of 1) |
-| UPGRADE0272 | A clone upgrade could leave a failing candidate installed instead of restoring the previous stable copy. | `tests/update.test.ts` (`^a failed post-upgrade check`) | 0.27.2 | fails on v0.27.1 (1 failing of 1) |
+| UPGRADE0272 | A clone upgrade could leave a failing candidate installed instead of restoring the previous stable copy. | `tests/update.test.ts` (`^UPDATEHEALTH0304: a stalled watch`) | 0.27.2 | fails on v0.27.1 (1 failing of 1) |
 | W102-VOLUME | State and external worktree disks shared the same start floor. | `tests/disk0248.test.ts` (`^W102-VOLUME:`) | 0.27.2 | fails on v0.27.1 (1 failing of 1) |
 | W110-A | Watch stages could starve indefinitely after timing out. | `tests/field0272.test.ts` (`^W110-A:`) | 0.27.2 | fails on v0.27.1 (2 failing of 2) |
 | W110-B | A finished task with a complete report could remain working. | `tests/field0272.test.ts` (`^W110-B:`) | 0.27.2 | fails on v0.27.1 (1 failing of 1) |

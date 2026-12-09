@@ -187,7 +187,7 @@ export const BUGS: BugEntry[] = [
   { id: 'FIX-5246F46', fixedIn: '0.27.1', proofAgainst: '7c331003fd87f50f6bd69c689a2b23e885af2d3d', symptom: 'Interrupted pre-checkouts appeared in task status before a worktree existed.', scenarios: [s('review0256.test.ts', '^FIX-5246F46:')] },
   { id: 'FIX-331D4A3', fixedIn: '0.27.1', proofAgainst: 'bf115b61891277afd3c99824fb596367b723f434', symptom: 'A tmux server restart could turn a resume into an original prompt replay.', scenarios: [s('tmux-loss.test.ts', '^lost server/session stays visible')] },
   { id: 'W110-MCP-AGE', fixedIn: '0.27.2', symptom: 'Queue and limits discarded a healthy snapshot just after a nominal tick was missed.', scenarios: [s('watch-snapshot.test.ts', '^W110-MCP-AGE:')] },
-  { id: 'UPGRADE0272', fixedIn: '0.27.2', symptom: 'A clone upgrade could leave a failing candidate installed instead of restoring the previous stable copy.', scenarios: [s('update.test.ts', '^a failed post-upgrade check')] },
+  { id: 'UPGRADE0272', fixedIn: '0.27.2', symptom: 'A clone upgrade could leave a failing candidate installed instead of restoring the previous stable copy.', scenarios: [s('update.test.ts', '^UPDATEHEALTH0304: a stalled watch')] },
   { id: 'W102-VOLUME', fixedIn: '0.27.2', symptom: 'State and external worktree disks shared the same start floor.', scenarios: [s('disk0248.test.ts', '^W102-VOLUME:')] },
   { id: 'W110-A', fixedIn: '0.27.2', symptom: 'Watch stages could starve indefinitely after timing out.', scenarios: [s('field0272.test.ts', '^W110-A:')] },
   { id: 'W110-B', fixedIn: '0.27.2', symptom: 'A finished task with a complete report could remain working.', scenarios: [s('field0272.test.ts', '^W110-B:')] },
