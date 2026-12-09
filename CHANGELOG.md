@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- UPDATETAG02713: Clone updates resolve origin tags without fetching into local tags. / Aktualizacja klonu rozpoznaje tagi origin bez zapisywania w lokalnych tagach.
+
 - UPDATEREF0304: Clone updates prune and fetch origin, print the resolved commit SHA and install that commit. A positional ref is an alias for `--ref`. / Aktualizacja klonu pobiera origin z usuwaniem nieaktualnych referencji, wypisuje SHA i instaluje wskazany commit. Referencję można podać pozycyjnie lub przez `--ref`.
 - UPDATEHEALTH0304: The health window starts after restart. Advancing watch ticks can extend it from three to at most five minutes. A stalled or unhealthy candidate triggers rollback. / Okno kontroli zdrowia zaczyna się po restarcie. Postęp watch może wydłużyć je z trzech do najwyżej pięciu minut. Zastój lub błąd kandydata uruchamia wycofanie.
 - UPDATEBACKUP0304: Clone updates retain the three newest marked backups and protect `.previous`. Dry run lists older backups eligible for removal. / Aktualizacja klonu zachowuje trzy najnowsze oznaczone kopie i chroni `.previous`. Tryb próbny wypisuje starsze kopie kwalifikujące się do usunięcia.

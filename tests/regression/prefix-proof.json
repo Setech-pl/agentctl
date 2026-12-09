@@ -2959,6 +2959,17 @@
       "UPDATEREF0304: pruning rejects a deleted branch even with a same-named local branch"
     ]
   },
+  "UPDATETAG02713": {
+    "rev": "v0.27.12",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "UPDATETAG02713: a divergent local tag cannot block the pinned origin tag",
+      "agentctl-update: paths",
+      "UPDATETAG02713: a divergent local tag cannot block the pinned origin tag"
+    ]
+  },
   "UPGRADE0272": {
     "rev": "v0.27.1",
     "outcome": "FAILS",

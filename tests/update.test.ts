@@ -10,10 +10,11 @@ const SCRIPT = path.join(REPO_ROOT, 'bin', 'agentctl-update');
 const PREVIOUS = '0123456789012345678901234567890123456789';
 const CANDIDATE = 'abcdefabcdefabcdefabcdefabcdefabcdefabcd';
 const TAG_OBJECT = 'fedcbafedcbafedcbafedcbafedcbafedcbafedc';
-const FETCH = 'fetch --prune --tags origin +refs/heads/*:refs/remotes/origin/* +refs/tags/*:refs/agentctl/origin-tags/*';
+const FETCH = 'fetch --prune --no-tags origin +refs/heads/*:refs/remotes/origin/* +refs/tags/*:refs/agentctl/origin-tags/*';
 
 interface UpdateFixture {
   localBranches?: string[];
+  divergentTag?: boolean;
   remoteBranches?: string[];
   requiredOnly?: boolean;
   stableExists?: boolean;
@@ -69,7 +70,8 @@ exit 0
     `#!/bin/sh
 echo "git $*" >> ${log}
 case "$*" in
-  *"fetch --prune --tags origin "*) : > "${dir}/pruned" ;;
+  *"fetch --prune --no-tags origin "*) : > "${dir}/pruned" ;;
+  *"fetch --prune --tags origin "*) ${opts.divergentTag ? 'echo "would clobber existing tag" >&2; exit 1' : ':'}; : > "${dir}/pruned" ;;
   *"worktree add"*.backup.*/tree*) mkdir -p "$6" ;;
   *"worktree add"*) mkdir -p "$6/dist/bin"; cp "${dir}/fake-agentctl" "$6/dist/bin/agentctl.js"; cp "${dir}/fake-package.json" "$6/package.json"; ln -s "${dir}/fake-core" "$6/dist/src" ;;
   *"status --porcelain"*) ${opts.dirty ? 'echo " M src/cli.ts"' : 'true'} ;;
@@ -178,6 +180,13 @@ describe('agentctl-update: paths', () => {
       assert.ok(run.calls[0]?.endsWith(FETCH));
       assert.ok(run.calls.includes(`git -C ${run.dir}/repo worktree add --detach ${run.stable} ${CANDIDATE}`));
     }
+  });
+
+  it('UPDATETAG02713: a divergent local tag cannot block the pinned origin tag', () => {
+    const run = runUpdate('divergent-tag', ['--no-watch', '--no-link', '--ref', 'v0.27.2'], {}, {divergentTag: true});
+    assert.equal(run.code, 0, run.stderr);
+    assert.match(run.stdout, new RegExp(`^ref resolved to ${CANDIDATE}$`, 'm'));
+    assert.ok(run.calls.includes(`git -C ${run.dir}/repo worktree add --detach ${run.stable} ${CANDIDATE}`));
   });
 
   it('UPDATEREF0304: pruning rejects a deleted branch even with a same-named local branch', () => {

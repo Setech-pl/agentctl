@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| UPDATETAG02713 | A divergent local tag blocked the pinned origin tag from being installed. | `tests/update.test.ts` (`^UPDATETAG02713:`) | 0.27.13 | fails on v0.27.12 (1 failing of 1) |
 | WATCHHEALTH0305 | A Mac that slept (Thermal Emergency Sleep) looked like a 10-minute event-loop stall: exit 75 and a watchdog restart; watchdog, doctor, board and MCP judged watch health from different clocks and fields, so a live but slow watch with old data was restarted or reported dead. | `tests/watchhealth0305-sleep.test.ts` (`^WATCHHEALTH0305-SLEEP:`) | 0.27.12 | fails on v0.27.10 (1 failing of 1) |
 | WRITEQ0298B-FIFO | Deferred MCP writes could overtake earlier writes to the same task through a prefix, cohort or queue replacement. | `tests/writeq0298-fix.test.ts` (`^WRITEQ0298B-FIFO:`) | 0.27.11 | fails on 3111ae8 (1 failing of 1) |
 | WRITEQ0298B-AUDIT | Concurrent MCP writers could overwrite completed audit lines. | `tests/writeq0298-fix.test.ts` (`^WRITEQ0298B-AUDIT:`) | 0.27.11 | fails on 3111ae8 (1 failing of 1) |

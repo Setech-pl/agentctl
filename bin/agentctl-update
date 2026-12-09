@@ -362,7 +362,7 @@ main() {
     refs/tags/*) branch_ref=''; tag_ref="refs/agentctl/origin-tags/${ref#refs/tags/}" ;;
   esac
   # Keep a pruned copy of origin's tags without pruning the user's local tags.
-  run git -C "$repo" fetch --prune --tags origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/agentctl/origin-tags/*'
+  run git -C "$repo" fetch --prune --no-tags origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/agentctl/origin-tags/*'
   if [ "$DRY_RUN" -eq 1 ]; then
     [ -z "$branch_ref" ] || show git -C "$repo" show-ref --verify --hash "$branch_ref"
     [ -z "$tag_ref" ] || show git -C "$repo" show-ref --verify --hash "$tag_ref"
