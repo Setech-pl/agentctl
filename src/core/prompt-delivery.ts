@@ -12,7 +12,7 @@ import { withFileLock } from './file-lock.ts';
 import { commandStageRemaining } from './command-stage.ts';
 import { kimiSettledView, kimiWelcomeShown } from './ready.ts';
 import { classifyScreen, inputVisible, startupDialogShown } from './state.ts';
-import { codexQueueKey, areaKey, fieldArea, fieldText, inspectField, pasteImage, readsAs } from './input-field.ts';
+import { codexQueueKey, areaKey, fieldArea, fieldText, inspectField, pasteImage, readsAs, readsAsNormalised, showsPrompt } from './input-field.ts';
 import { eol } from './paste-wrapper.ts';
 import type { DeliveryAgent } from './paste-wrapper.ts';
 import { recordJournal } from './journal.ts';
@@ -70,7 +70,21 @@ function enterRetryable(record: TaskRecord): boolean {
 function exactlyOurs(record: TaskRecord, area: string[]): boolean {
   if (!area.length || !record.deliveryField) return false;
   if (areaKey(area) === record.deliveryField) return true;
-  return record.agent === 'codex' && Boolean(record.pendingPrompt) && readsAs(fieldText(area).split('\n'), record.pendingPrompt!, 'codex', true);
+  if (record.agent !== 'codex' || !record.pendingPrompt) return false;
+  // A redraw may wrap the same message at other columns or keep other whitespace: normalise both, then every other byte must match.
+  const shown = fieldText(area).split('\n');
+  return readsAs(shown, record.pendingPrompt, 'codex', true) || readsAsNormalised(shown, record.pendingPrompt, 'codex');
+}
+
+/**
+ * SENDREMOTE0309, `send --enter-only`: the field holds our undelivered message. The image recorded after our paste, or, when no image could be
+ * recorded (the composer was not readable then), the pending text itself and nothing else (no placeholder, no foreign text).
+ */
+function holdsOurPaste(record: TaskRecord, area: string[]): boolean {
+  if (ownsField(record, area)) return true;
+  // Only a delivery that agentctl pasted and recorded as standing in the field: the same text typed by a human is not ours (P15-FIX2 E2).
+  const pasted = Boolean(record.deliveryStartedAt) && record.deliveryResult === 'not-delivered-in-field';
+  return pasted && record.agent !== 'unknown' && Boolean(record.pendingPrompt) && showsPrompt(area, record.pendingPrompt!, record.agent);
 }
 /**
  * Kimi only (stablePaste): how often and how far apart the screen is read until two reads agree before a paste or an Enter. Bounded on purpose:
@@ -638,8 +652,8 @@ async function submitOnce(ctx: Context, window: string, options: { preview?: boo
     if (!field.readable) return refused(`${field.reason} – nie wciskam Enter; sprawdź attach`, record);
     if (!area.length) return refused('pole wpisywania jest puste – nie ma czego zatwierdzić', record);
     if (record.deliveryResult === 'queued-in-agent-confirmed') return refused('wiadomość jest już w kolejce agenta – potwierdzone; czekam na wstrzyknięcie albo hook, nie wysyłam kolejnego Enter', record, area);
-    if (record.promptDelivery === 'sent' || !record.deliveryId || !record.deliveryField) return refused('agentctl nie wkleił w to pole tekstu żadnej oczekującej wiadomości (brak śladu wklejki dla tej dostawy) – nie zatwierdzam; sprawdź peek albo attach', record, area);
-    if (!ownsField(record, area)) return refused(`pole wpisywania różni się od tego, co agentctl wkleił i zapisał po wklejce („${fieldText(area).replace(/\s+/g, ' ').slice(0, 60)}”) – nie zatwierdzam; sprawdź peek albo attach i wciśnij Enter w oknie, jeśli to ma pójść`, record, area);
+    if (record.promptDelivery === 'sent' || !record.deliveryId || (!record.deliveryField && !(record.deliveryStartedAt && record.deliveryResult === 'not-delivered-in-field' && record.pendingPrompt))) return refused('agentctl nie wkleił w to pole tekstu żadnej oczekującej wiadomości (brak śladu wklejki dla tej dostawy) – nie zatwierdzam; sprawdź peek albo attach', record, area);
+    if (!holdsOurPaste(record, area)) return refused(`pole wpisywania różni się od tego, co agentctl wkleił i zapisał po wklejce („${fieldText(area).replace(/\s+/g, ' ').slice(0, 60)}”) – nie zatwierdzam; sprawdź peek albo attach i wciśnij Enter w oknie, jeśli to ma pójść`, record, area);
     const state = classifyScreen(screen.stdout, settings);
     if (!mayPressEnter(state, { promptKind: 'followup' }, settings)) return refused(`agent pokazuje ${state} – nie wciskam Enter; odpowiedz w oknie (attach)`, record, area);
     const tokenArea = record.agent === 'codex' && record.pendingPrompt ? [record.pendingPrompt] : area;
@@ -666,10 +680,10 @@ async function submitOnce(ctx: Context, window: string, options: { preview?: boo
         return { outcome: 'submitted', message: `zatwierdzono Enter; agent przyjął wiadomość (${SOURCES[source] ?? source})`, ...keySent };
       }
       if (await keepConfirmedQueue(ctx, record)) return { outcome: 'pending', message: deliveryNote(record)!, ...keySent };
-      if (!ownsField(record, fieldArea(pane.stdout, settings.footerPatterns, record.agent))) break;
+      if (!holdsOurPaste(record, fieldArea(pane.stdout, settings.footerPatterns, record.agent))) break;
     }
     const after = await ctx.tmux.capture(window, undefined, undefined, record.windowId, true);
-    if (after.code === 0 && ownsField(record, fieldArea(after.stdout, settings.footerPatterns, record.agent))) {
+    if (after.code === 0 && holdsOurPaste(record, fieldArea(after.stdout, settings.footerPatterns, record.agent))) {
       await setHeaderFields(ctx.runner, file, { prompt_delivery: 'confirming', delivery_result: 'not-delivered-in-field', prompt_error: `${NOT_DELIVERED}: Enter was pressed and the text is still in the field` });
       return { outcome: 'not-delivered', message: `${NOT_DELIVERED}; Enter poszedł, ale tekst nadal stoi w polu – wciśnij Enter w oknie (attach)`, ...keySent };
     }
