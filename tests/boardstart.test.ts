@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import path from 'node:path';
 import { describe, it } from 'node:test';
 import { appendStartLog, describeTerminal, loggedRun, MIN_BOARD_LIFETIME_MS, startLogPath, waitForSize } from '../src/core/boardstart.ts';
 import { RecordingRunner } from '../src/core/runner.ts';
@@ -64,7 +65,9 @@ describe('board start: the log', () => {
   });
 
   it('a log that cannot be written does not stop the board', () => {
-    appendStartLog('/proc/nope/board.log', 'x');
+    const parentFile = path.join(scratch.dir, 'log-parent');
+    fs.writeFileSync(parentFile, '');
+    appendStartLog(path.join(parentFile, 'board.log'), 'x');
   });
 
   it('describes the terminal, with the CI variable that makes Ink draw nothing', () => {
