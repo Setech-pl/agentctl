@@ -203,6 +203,16 @@
       "tests/boardcpu0292.test.ts"
     ]
   },
+  "BOARDIDLE0318": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "BOARDIDLE0318: an idle board with a stale but publishing watch does near-zero work per second",
+      "BOARDIDLE0318: an idle board with a stale but publishing watch does near-zero work per second"
+    ]
+  },
   "BOARDSNAP0297": {
     "rev": "v0.27.10",
     "outcome": "FAILS",

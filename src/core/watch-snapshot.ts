@@ -55,6 +55,19 @@ function watchSnapshotTimes(config: GlobalConfig): SnapshotTimes | undefined {
   } catch { return undefined; }
 }
 
+/**
+ * BOARDIDLE0318: a reader that already parsed the snapshot (the board) hands its times over, so the health check does not parse the
+ * same (large) file a second time. `stat` is the one taken before the read.
+ */
+export function rememberWatchSnapshot(config: GlobalConfig, stat: fs.BigIntStats, snap: Record<string, unknown>): void {
+  const version = fileVersion(stat);
+  if (!version) return;
+  const at = snap.version === 1 && Number.isFinite(snap.at) ? snap.at as number : undefined;
+  const publishedAt = at !== undefined && Number.isFinite(snap.degraded_at) ? Math.max(at, snap.degraded_at as number) : at;
+  const degraded = at !== undefined && typeof snap.degraded === 'string' ? snap.degraded : undefined;
+  cached.set(watchSnapshotPath(config), { version, at, publishedAt, degraded });
+}
+
 /** Time of the status data and time of the last publication serve different diagnostics. */
 export const watchSnapshotTime = (config: GlobalConfig): number | undefined => watchSnapshotTimes(config)?.at;
 export const watchPublicationTime = (config: GlobalConfig): number | undefined => watchSnapshotTimes(config)?.publishedAt;
@@ -62,9 +75,21 @@ export const watchSnapshotDegraded = (config: GlobalConfig): string | undefined 
 
 /** The step heartbeat file: stages skipped by the watch and the last sleep it noticed (WATCHHEALTH0305). */
 export interface WatchHeartbeatFile { skipped: Array<{ step: string; since: number }>; resumedAt?: number; sleptMs?: number }
+const heartbeats = new Map<string, { version: string; value: WatchHeartbeatFile }>();
+/** BOARDIDLE0318: the watch rewrites this file every second; readers parse it again only when it changed. */
 export function readWatchHeartbeatFile(config: GlobalConfig): WatchHeartbeatFile {
+  const file = watchHeartbeatPath(config);
+  let version: string | undefined;
+  try { version = fileVersion(fs.statSync(file, { bigint: true })); } catch { return { skipped: [] }; }
+  const known = version ? heartbeats.get(file) : undefined;
+  if (known && known.version === version) return { ...known.value, skipped: [...known.value.skipped] };
+  const value = parseWatchHeartbeatFile(file);
+  if (version) heartbeats.set(file, { version, value });
+  return value;
+}
+function parseWatchHeartbeatFile(file: string): WatchHeartbeatFile {
   try {
-    const heartbeat = JSON.parse(fs.readFileSync(watchHeartbeatPath(config), 'utf8'));
+    const heartbeat = JSON.parse(fs.readFileSync(file, 'utf8'));
     const skipped = Object.entries(heartbeat.skipped ?? {}).flatMap(([step, since]) =>
       typeof since === 'number' && Number.isFinite(new Date(since).getTime()) ? [{ step, since }] : []);
     return { skipped, ...(Number.isFinite(heartbeat.resumedAt) ? { resumedAt: heartbeat.resumedAt, sleptMs: Number.isFinite(heartbeat.sleptMs) ? heartbeat.sleptMs : 0 } : {}) };
