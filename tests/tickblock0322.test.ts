@@ -4,13 +4,34 @@ import path from 'node:path';
 import { it, type TestContext } from 'node:test';
 import { Context } from '../src/core/context.ts';
 import { saveEntry } from '../src/core/queue.ts';
-import { archiveDir } from '../src/core/taskstore.ts';
+import { archiveDir, listTaskRecords, scanRecordsIn } from '../src/core/taskstore.ts';
 import { WatchMemory, watchTick } from '../src/core/watch.ts';
 import { watchSnapshotPath } from '../src/core/watch-snapshot.ts';
 import { DiskRunner, FakeTmux, makeConfig, seedTask, useScratch } from './helpers.ts';
 
 const scratch = useScratch();
 const notifier = { notify: async () => {} };
+
+it('RECORD0323: a scan follows changes to a symlinked TASK.md target', async t => {
+  const root = scratch.sub('record-symlink');
+  const config = makeConfig(root);
+  const record = seedTask(config, 'LINKED');
+  const file = path.join(config.stateDir, record.window, 'TASK.md');
+  const contents = fs.readFileSync(file, 'utf8');
+  const target = path.join(root, 'target.md');
+  fs.renameSync(file, target);
+  fs.symlinkSync(target, file);
+  const lstat = fs.promises.lstat;
+  t.mock.method(fs.promises, 'lstat', async (...args: Parameters<typeof lstat>) => {
+    const stat = await lstat(...args);
+    if (args[0] === file) Object.assign(stat, { ctimeNs: 123n });
+    return stat;
+  });
+  assert.equal((await scanRecordsIn(config.stateDir, true))[0]?.task, 'LINKED');
+  fs.writeFileSync(target, contents.replace('\n---\n', '\nclosed: true\n---\n'));
+  assert.equal((await scanRecordsIn(config.stateDir, true))[0]?.closed, true);
+  assert.equal(listTaskRecords(config)[0]?.closed, true);
+});
 
 /**
  * The production shape of TICKBLOCK0322: many current and archived task records whose worktrees sit deep on an external volume,

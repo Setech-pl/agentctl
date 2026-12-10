@@ -479,7 +479,7 @@ function recordsIn(dir: string): TaskRecord[] {
     const file = path.join(dir, name, 'TASK.md');
     seen.add(file);
     let st: fs.BigIntStats | undefined;
-    try { st = fs.lstatSync(file, { bigint: true }); } catch { files.delete(file); }
+    try { st = fs.statSync(file, { bigint: true }); } catch { files.delete(file); }
     if (!st) continue;
     const version = fileVersion(st);
     const hit = files.get(file);
@@ -570,7 +570,7 @@ export async function scanRecordsIn(dir: string, asyncIO: boolean): Promise<Task
     seen.add(file);
     let st: fs.BigIntStats | undefined;
     try {
-      st = asyncIO ? await fs.promises.lstat(file, { bigint: true }) : fs.lstatSync(file, { bigint: true });
+      st = asyncIO ? await fs.promises.stat(file, { bigint: true }) : fs.statSync(file, { bigint: true });
     } catch {
       files.delete(file);
     }
@@ -685,7 +685,7 @@ export class TaskRecordIndex {
     const refreshRecord = async (window: string) => {
       const added = !this.records.has(window);
       const file = path.join(root, window, 'TASK.md');
-      const stat = await fs.promises.lstat(file, {bigint: true}).catch(() => undefined);
+      const stat = await fs.promises.stat(file, {bigint: true}).catch(() => undefined);
       const version = stat && fileVersion(stat);
       const files = recordScanCache.get(root);
       const cached = files?.get(file);

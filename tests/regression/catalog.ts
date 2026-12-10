@@ -49,9 +49,10 @@ export const QUARANTINE: QuarantineEntry[] = [];
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'RECORD0323', fixedIn: '0.27.15', symptom: 'Record scans could miss edits to the target of a symlinked TASK.md.', scenarios: [s('tickblock0322.test.ts', '^RECORD0323:')] },
   { id: 'PIDLOCK0323', fixedIn: '0.27.15', symptom: 'A stale admission lock can carry the PID now assigned to the process attempting recovery.', scenarios: [s('tickblock0322-lock.test.ts', '^PIDLOCK0323:')] },
   { id: 'RECOVER0323', fixedIn: '0.27.15', symptom: 'Interrupted checkouts need repair without discarding existing file edits, staged changes or local commits.', scenarios: [s('disk0248.test.ts', '^RECOVER0323:')] },
-  { id: 'TICKBLOCK0322', fixedIn: '0.27.15', proofAgainst: 'v0.27.10', symptom: 'With ~1300 task records, project links and 13 queued entries the watch published no snapshot for 4+ hours: every tick spent minutes in ~1M synchronous realpath/lstat calls and YAML re-parses of archived records on the main thread.', scenarios: [s('tickblock0322.test.ts', '^TICKBLOCK0322-(LINKS|PUBLISH):')] },
+  { id: 'TICKBLOCK0322', fixedIn: '0.27.15', symptom: 'With ~1300 task records, project links and 13 queued entries the watch published no snapshot for 4+ hours: every tick spent minutes in ~1M synchronous realpath/lstat calls and YAML re-parses of archived records on the main thread.', scenarios: [s('tickblock0322.test.ts', '^TICKBLOCK0322-(LINKS|PUBLISH):')] },
   { id: 'TICKBLOCK0322-LOCK', fixedIn: '0.27.15', symptom: 'start.lock held by a killed watch whose PID was recycled (or unreaped) blocked all starts until the stale age expired.', scenarios: [s('tickblock0322-lock.test.ts', '^TICKBLOCK0322-LOCK:')] },
   { id: 'TICKBLOCK0322-RESIDUE', fixedIn: '0.27.15', symptom: 'A queued start killed inside git worktree add (watch restarted by a watchdog) ended as "failed: unsafe start residue" or a false volume block.', scenarios: [s('disk0248.test.ts', '^TICKBLOCK0322-RESIDUE:')] },
   { id: 'WATCHPEER0319', fixedIn: '0.27.14', symptom: 'One failed pane read could leave every other task on its host stale.', scenarios: [s('host-tasks.test.ts', '^WATCHPEER0319:')] },
