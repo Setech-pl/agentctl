@@ -896,3 +896,57 @@ it('WATCHHOST0279: a hung remote mirror does not hold status collection; a hung 
   const cache = readHostsCache();
   assert.ok(cache?.hosts.some(h => h.name === 'pc' && Date.parse(h.probedAt) > 0), 'a later sample writes the hosts cache although the first probe still hangs');
 });
+
+/*
+ * WATCHSTALL0318 (prod 09.12 19:46–20:43, v0.27.12): the watch stayed alive but published no fresh snapshot for 57 min while the PC host
+ * flapped. Status collection read the host itself (window listing, screens, report/transcript mirrors over SSH) and the snapshot waits for
+ * status collection, so every tick ran out of budget and only re-published the old data as degraded. Remote reads now run in their own
+ * bounded per-host sampler; status collection reads the last sample and marks it stale.
+ */
+it('WATCHSTALL0318: a hanging or flapping host never holds snapshot publication; remote rows keep the last sample, marked stale', { timeout: 60_000 }, async () => {
+  const { watchSnapshotPath } = await import('../src/core/watch-snapshot.ts');
+  const w = world(); await startAtTrust(w); await acceptTrust(w);
+  const memory = new WatchMemory(), notify = { notify: async () => {} };
+  // Step budgets are cut to 1 s (real time) so a stage that waits for the host shows up as a late tick, not as a slow test.
+  const stepClock = { now: () => performance.now(), schedule(expire: () => void, delay: number) { const t = setTimeout(expire, Math.min(delay, 1000)); return () => clearTimeout(t); } };
+  const tick = async () => {
+    const started = performance.now();
+    await watchTick(w.ctx, memory, notify, { backgroundStarts: true, stepClock });
+    return performance.now() - started;
+  };
+  const snapshot = () => JSON.parse(fs.readFileSync(watchSnapshotPath(w.config), 'utf8'));
+  await tick();
+  await Promise.allSettled(memory.maintenance);
+  const exec = w.runner.exec.bind(w.runner);
+  let calls = 0;
+  // Flapping host: every other SSH call hangs past the budget (connect + keep-alive timeouts), the others are refused at once.
+  w.runner.exec = (cmd, args, opts) => {
+    if (cmd !== 'ssh') return exec(cmd, args, opts);
+    calls++;
+    const failed = { code: 255, stdout: '', stderr: 'ssh: connect to host fake-pc port 22: Operation timed out' };
+    return calls % 2 ? new Promise(resolve => { const t = setTimeout(() => resolve(failed), 2500); t.unref(); }) : Promise.resolve(failed);
+  };
+  for (let n = 0; n < 6; n++) {
+    await w.runner.sleep(15_000);
+    const elapsed = await tick();
+    const snap = snapshot();
+    assert.equal(snap.at, w.runner.now(), `tick ${n}: a complete snapshot of this tick is published (degraded: ${snap.degraded})`);
+    assert.equal(snap.degraded, undefined);
+    assert.ok(elapsed < 2000, `tick ${n} took ${Math.round(elapsed)} ms`);
+  }
+  assert.ok(calls > 0, 'the sampler kept trying the host');
+  const row = snapshot().rows.find((r: { task: string }) => r.task === 'R-1');
+  assert.ok(row, 'the remote row stays listed');
+  if (row.state !== 'host-unreachable') assert.match(row.hint ?? '', /próbka hosta pc sprzed \d+ s/, 'rows from an old host sample are marked stale');
+  // Recovery: the next sample is applied when ready and the marker goes away.
+  w.runner.exec = exec;
+  await w.runner.sleep(300_001);
+  for (let n = 0; n < 3; n++) {
+    await tick();
+    await Promise.allSettled(memory.maintenance);
+    await w.runner.sleep(5_000);
+  }
+  await tick();
+  const recovered = snapshot().rows.find((r: { task: string }) => r.task === 'R-1');
+  assert.doesNotMatch(recovered.hint ?? '', /próbka hosta pc/);
+});

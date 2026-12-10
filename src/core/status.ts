@@ -1,4 +1,5 @@
 import { HostUnreachable } from './host-runner.ts';
+import { hostSampleNote } from './host-sampler.ts';
 import { remoteAttachHint, syncRemoteFiles, syncRemoteOnce, REMOTE_SYNC_BUDGET_MS } from './host-runtime.ts';
 import { quotaError, quotaReset } from './quota-error.ts';
 import { transcriptQuotaError } from './transcript.ts';
@@ -560,7 +561,7 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
       lastLine: lastContentLine(screenText, settings.footerPatterns),
       progress,
       collide: [],
-      hint: [offSpeed ? speedHint(speed!, allowedSpeed!) : null, unreachable ? `${ctx.hosts.connection(record.host!).detail}; retry at ${new Date(ctx.hosts.connection(record.host!).retryAt).toISOString()}` : null, record.host ? remoteAttachHint(config, record) : null, lossHint,
+      hint: [offSpeed ? speedHint(speed!, allowedSpeed!) : null, unreachable ? `${ctx.hosts.connection(record.host!).detail}; retry at ${new Date(ctx.hosts.connection(record.host!).retryAt).toISOString()}` : null, record.host ? remoteAttachHint(config, record) : null, record.host && opts.remoteCachedOnly && !opts.cachedOnly && !unreachable && !archived && !record.closed && !record.cancelled ? hostSampleNote(ctx, record.host) : null, lossHint,
         !alive && !historical && (record.agent === 'claude' || record.agent === 'glm') ? sessionEndHint(config, record) : null,
         launchExit ? launchExitText(launchExit) : paneExit !== undefined ? `kod wyjścia ${paneExit ?? 'n/d'}; watch zachowa ekran wyjścia` : null,
         reportCandidate && reportCandidate !== record.report && !reportState.exists ? `Raport poza ścieżką kanoniczną; użyj report_from ze ścieżką ${reportCandidate}` : null, writeFailure ? `State write failed: ${writeFailure.reason}; old TASK.md preserved` : startupDialog ? record.promptError : unconfirmed ? record.promptError : record.promptDelivery === 'confirming' || record.promptDelivery === 'sending' ? (deliveryNote(record) ?? 'dostarczenie niepotwierdzone – sprawdzam; watch confirms within delivery_confirm_s') : record.promptDelivery === 'pending' ? 'original prompt pending; watch sends it once after folder trust and empty ready input' : stateHint(record.task, state, record.pin === true, record.supersededBy), !record.reportConfirmed && record.reportSource && path.normalize(record.reportSource) !== path.normalize(record.report) ? `raport pochodzi z kopii ${record.reportSource} – sprawdź` : null, record.reviewFreshness].filter(Boolean).join('; ') || null,

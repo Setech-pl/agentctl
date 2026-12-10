@@ -40,7 +40,7 @@ export function applyWithLiveHosts<T>(write: () => Promise<T>): Promise<T> {
   return liveHostRequest.run('confirm', write);
 }
 
-interface Connection { unreachable: boolean; failures: number; retryAt: number; detail: string; reachabilityState?: HostState; windows: WindowInfo[]; screens?: Record<string, Capture> }
+interface Connection { unreachable: boolean; failures: number; retryAt: number; detail: string; reachabilityState?: HostState; windows: WindowInfo[]; screens?: Record<string, Capture>; /** WATCHSTALL0318: when the watch's host sampler last finished a full sample of this host. */ sampledAt?: number }
 
 /** Per-context clients, with durable backoff so a watcher restart cannot flood an offline host. */
 export class HostRuntime {
@@ -108,6 +108,11 @@ export class HostRuntime {
   async rememberCapture(name: string, window: string, screen: Capture): Promise<void> {
     if (screen.code !== 0) return;
     (this.connection(name).screens ??= {})[window] = { ...screen, stdout: screen.stdout.slice(-256 * 1024) };
+    await this.persist(name);
+  }
+  /** WATCHSTALL0318: the host sampler finished a full sample (windows, mirrors, screens) of this host. */
+  async markSampled(name: string): Promise<void> {
+    this.connection(name).sampledAt = this.runner.now();
     await this.persist(name);
   }
   /** REMOTEPEEK0279: the windows of one host read now, also inside a cached (MCP) request: peek and send must not trust a stale listing. */

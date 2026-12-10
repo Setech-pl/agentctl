@@ -129,14 +129,17 @@ function payload(ctx: Context, host: string, olderThanMs: number, opts: GcOption
     records: [...current, ...archived.filter(a => !current.some(r => r.window === a.window))].filter(r => r.host === host).map(r => ({ task: r.task, window: r.window, repos: r.repos, links: r.links, remoteDir: r.remoteDir, remoteReport: r.remoteReport, pin: r.pin, keepCache: r.keepCache, reportText: (() => { try { return fs.readFileSync(r.report, 'utf8'); } catch { return ''; } })(), closed: r.closed, cancelled: r.cancelled, archived: archived.some(a => a.window === r.window), cohort: r.cohort, selected: opts.cohort === undefined || !!r.cohort && cohortKey(r.cohort) === cohortKey(opts.cohort) })) };
 }
 
-export async function planRemoteGc(ctx: Context, opts: GcOptions, olderThanMs: number, inventory?: RecordScan): Promise<Pick<GcPlan, 'items' | 'skipped'>> {
-  const plans = await Promise.all(Object.keys(ctx.config.hosts).map(async host => {
+/** WATCHSTALL0318: a cached remote GC plan stays usable this long (the watch refreshes it every REMOTE_GC_PLAN_EVERY_MS). */
+export const REMOTE_GC_CACHE_MAX_AGE_MS = 15 * 60_000;
+
+export async function planRemoteGc(ctx: Context, opts: GcOptions, olderThanMs: number, inventory?: RecordScan, only?: readonly string[]): Promise<Pick<GcPlan, 'items' | 'skipped'>> {
+  const plans = await Promise.all(Object.keys(ctx.config.hosts).filter(host => !only || only.includes(host)).map(async host => {
     try {
       const data = payload(ctx, host, olderThanMs, opts, inventory);
       if (!data.records.length) return { items: [], skipped: [] };
       if (opts.cachedSizes) {
         const cached = JSON.parse(fs.readFileSync(cacheFile(ctx, host), 'utf8'));
-        if (ctx.runner.now() - cached.at > 60_000 || cached.key !== JSON.stringify(data)) throw Error('remote GC cache missing/stale; run agentctl gc --preview');
+        if (ctx.runner.now() - cached.at > REMOTE_GC_CACHE_MAX_AGE_MS || cached.key !== JSON.stringify(data)) throw Error('remote GC cache missing/stale; run agentctl gc --preview');
         return cached.plan;
       }
       const r = await ctx.hosts.forHost(host).checked('node', ['-e', script()], { input: JSON.stringify(data), readOnly: true, timeoutMs: 10_000 });

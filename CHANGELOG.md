@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- WATCHSTALL0318: Watch no longer waits for remote hosts before publishing its snapshot. Window listings, screens and report/transcript mirrors of a host are read by a separate sampler, one sample per host at a time and bounded per tick; status collection uses the last sample and marks rows from a sample older than 60 s ("próbka hosta … sprzed N s"). The remote GC measurement runs only for hosts that answered the latest probe, at most every 10 minutes (its cache is valid for 15 minutes). / Watch nie czeka już na hosty zdalne przed publikacją migawki. Listę okien, ekrany oraz kopie raportów i transkryptów hosta odczytuje osobny próbkarz — jedna próbka na host naraz, z limitem czasu w każdym cyklu; zbieranie statusu korzysta z ostatniej próbki i oznacza wiersze z próbki starszej niż 60 s („próbka hosta … sprzed N s”). Pomiar zdalnego GC działa tylko dla hostów, które odpowiedziały na ostatnią próbę, najwyżej co 10 minut (jego cache jest ważny 15 minut).
+
 - WATCHHOST0316 (internal tests): The hung-SSH test keeps the event loop alive while status collection waits for its budget. / WATCHHOST0316 (testy wewnętrzne): Test zawieszonego SSH utrzymuje pętlę zdarzeń do wyczerpania budżetu zbierania statusu.
 
 - ACTL-0314 (internal tests): The board log failure test uses a regular file as the log’s parent path. / ACTL-0314 (testy wewnętrzne): Test błędu zapisu logu boardu używa zwykłego pliku jako ścieżki nadrzędnej logu.
