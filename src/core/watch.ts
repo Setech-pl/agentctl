@@ -121,6 +121,7 @@ export class WatchMemory {
   readonly queue = new QueueMemory();
   admission?: Promise<void>;
   readonly maintenance = new Set<Promise<void>>();
+  readonly stopHostSamples = new AbortController();
   readonly launchHealth = new LaunchHealthMemory();
   readonly archive = new TaskRecordIndex();
   rows?: StatusRow[];
@@ -474,7 +475,10 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
   memory.lastTickAt = tickAt;
   // WATCHSTALL0318: remote reads (window listing, screens, report/transcript mirrors) run here, bounded per host and never awaited by
   // status collection or the snapshot; status collection reads the last host sample. Registered first so a sequential tick samples first.
-  stage('remote host samples', async signal => { await sampleRemoteHosts(ctx, (await inventory()).current, undefined, signal); });
+  stage('remote host samples', async signal => {
+    const shutdown = options.signal ? AbortSignal.any([options.signal, memory.stopHostSamples.signal]) : memory.stopHostSamples.signal;
+    await sampleRemoteHosts(ctx, (await inventory()).current, undefined, signal, shutdown);
+  });
   // A closed or cancelled task is off the list: no transitions, no notifications (closing a task with no report is not a vanished window).
   stage('status collection', async signal => {
     const config = ctx.config;
@@ -965,6 +969,7 @@ async function watchLoop(ctx: Context, notifier: Notifier, opts: WatchOptions): 
     stalled = error instanceof WatchStalled;
     throw error;
   } finally {
+    memory.stopHostSamples.abort();
     fileWatcher?.close();
     unhost();
     // A request already running finishes; the pending ones stay for the next watcher.

@@ -3312,6 +3312,16 @@
       "WATCHHOST0279: a hung remote mirror does not hold status collection; a hung host probe does not block the next sample"
     ]
   },
+  "WATCHSAMPLE0319": {
+    "rev": "v0.27.13",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WATCHSAMPLE0319: failed remote capture cannot refresh a sample; recovery mirrors the report",
+      "WATCHSAMPLE0319: failed remote capture cannot refresh a sample; recovery mirrors the report"
+    ]
+  },
   "WATCHSTALL0278": {
     "rev": "v0.27.6",
     "outcome": "FAILS",

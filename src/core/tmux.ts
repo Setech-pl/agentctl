@@ -115,12 +115,17 @@ export class Tmux {
   }
 
   /** The windows of the agentctl session (empty when the session does not exist). */
-  async windows(): Promise<WindowInfo[]> {
+  async windows(requireListing = false): Promise<WindowInfo[]> {
     const r = await this.runner.exec('tmux', ['list-windows', '-t', `=${this.session}`, '-F', '#{window_id}\t#{window_name}\t#{@agentctl-role}\t#{pane_dead}\t#{pane_dead_status}'], {
       readOnly: true,
       dryResult: { code: 1 },
     });
-    if (r.code !== 0) return [];
+    if (r.code !== 0) {
+      if (requireListing && !/^(?:no server running on |error connecting to .* \(No such file or directory\)|can't find session: )/.test(r.stderr.trim())) {
+        throw new Error(r.stderr.trim() || 'tmux could not list windows');
+      }
+      return [];
+    }
     const infos: WindowInfo[] = [];
     for (const line of r.stdout.split('\n')) {
       if (line.trim() === '') continue;

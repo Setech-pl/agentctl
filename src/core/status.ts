@@ -1,6 +1,6 @@
 import { HostUnreachable } from './host-runner.ts';
-import { hostSampleNote } from './host-sampler.ts';
-import { remoteAttachHint, syncRemoteFiles, syncRemoteOnce, REMOTE_SYNC_BUDGET_MS } from './host-runtime.ts';
+import { hostSampleIdentity, hostSampleNote } from './host-sampler.ts';
+import { remoteAttachHint, syncRemoteOnce, REMOTE_SYNC_BUDGET_MS } from './host-runtime.ts';
 import { quotaError, quotaReset } from './quota-error.ts';
 import { transcriptQuotaError } from './transcript.ts';
 import { PATTERN_FLAGS } from './config.ts';
@@ -238,8 +238,16 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
   if (cachedRequest()) opts = { ...opts, cachedOnly: true };
   const { runner, tmux, config } = ctx;
   const collectStarted = Date.now();
+  const scanned = opts.records ?? { current: listTaskRecords(config), archived: opts.archived ? listArchivedRecords(config) : [] };
+  const openRemote = opts.remoteCachedOnly ? scanned.current.filter(record => record.host && !record.closed && !record.cancelled) : [];
+  const sampledHosts = new Map([...new Set(openRemote.map(record => record.host!))].map(host => [host, ctx.hosts.sample(host)]));
+  const sampledWindows = openRemote.flatMap(record => {
+    const sample = sampledHosts.get(record.host!);
+    if (!sample || sample.tasks[record.window] !== hostSampleIdentity(record)) return [];
+    return sample.windows.filter(info => info.plain === record.window);
+  });
   const [local, remote, markers] = await Promise.all([
-    ctx.localTmux.windows(), ctx.hosts.windows(opts.cachedOnly || opts.remoteCachedOnly, opts.records?.current),
+    ctx.localTmux.windows(), opts.remoteCachedOnly ? sampledWindows : ctx.hosts.windows(opts.cachedOnly, scanned.current),
     opts.watchPanes ? ctx.localTmux.paneMarkers() : undefined,
   ]);
   const infos = [...local, ...remote];
@@ -253,7 +261,6 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
   const openReports: { record: TaskRecord; row: StatusRow }[] = [];
   const knownWindows = new Set<string>();
   // The records are copied: the loop annotates them (reportCandidate), and the caller's scan cache must stay pristine.
-  const scanned = opts.records ?? { current: listTaskRecords(config), archived: opts.archived ? listArchivedRecords(config) : [] };
   const records = scanned.current.map((record) => ({ source: record, record: { ...record }, archived: false }));
   if (opts.archived) {
     // A folder in the archive counts as closed. A live window or a current state folder of the same name wins over it.
@@ -317,8 +324,13 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
       await new Promise((resolve) => setImmediate(resolve));
     }
     if (!archived) knownWindows.add(record.window);
+    const remoteWatch = record.host && opts.remoteCachedOnly && !archived && !record.closed && !record.cancelled;
+    const hostSample = remoteWatch ? sampledHosts.get(record.host!) : undefined;
+    const sampledAttempt = hostSample && hostSample.tasks[record.window] === hostSampleIdentity(record);
+    const awaitingSample = remoteWatch && !sampledAttempt;
     let unreachable = !!record.host && !record.closed && !record.cancelled && !archived && ctx.hosts.connection(record.host).unreachable;
-    let alive = live.has(record.window) || unreachable;
+    // Lack of a listing for this attempt is not evidence that its window vanished.
+    let alive = live.has(record.window) && !awaitingSample || unreachable || !!(awaitingSample && record.started);
     if (!alive && opts.verifyWatchLoss && !record.host && !archived && !record.closed && !record.cancelled && record.started) {
       verifiedWindows ??= ctx.localTmux.livePanes();
       const found = ctx.localTmux.resolve(record.window, await verifiedWindows, record.windowId);
@@ -382,12 +394,16 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
         screenText = kept.screen; screenRead = true; stats.reused++;
       } else {
         let screen;
-        try { screen = sampled?.pending ? await sampled.pending : record.host && (opts.cachedOnly || opts.remoteCachedOnly) ? ctx.hosts.cachedCapture(record.host, record.window) : await scheduleCapture(() => (record.host ? tmux : ctx.localTmux).capture(record.window, undefined, infos, record.windowId)); }
+        try {
+          if (record.host && opts.remoteCachedOnly) screen = sampledAttempt ? hostSample?.screens[record.window] : undefined;
+          else if (record.host && opts.cachedOnly) screen = ctx.hosts.cachedCapture(record.host, record.window);
+          else screen = sampled?.pending ? await sampled.pending : await scheduleCapture(() => (record.host ? tmux : ctx.localTmux).capture(record.window, undefined, infos, record.windowId));
+        }
         catch (error) { if (!(error instanceof HostUnreachable)) throw error; unreachable = true; screen = { code: 255, stdout: '', stderr: error.message }; }
         if (!record.host || !(opts.cachedOnly || opts.remoteCachedOnly)) stats.captures++;
-        if (screen.code === 0) { screenText = screen.stdout; screenRead = true; }
+        if (screen?.code === 0) { screenText = screen.stdout; screenRead = true; }
         // Keep the capture for the next polls only when the screen says what the files say.
-        const agrees = verdict?.phase && screen.code === 0 && classifyScreen(screenText, config.agents[record.agent as AgentName] ?? provider(record.agent as AgentName).defaultSettings()) === (verdict.phase === 'working' ? 'working' : 'idle');
+        const agrees = verdict?.phase && screen?.code === 0 && classifyScreen(screenText, config.agents[record.agent as AgentName] ?? provider(record.agent as AgentName).defaultSettings()) === (verdict.phase === 'working' ? 'working' : 'idle');
         if (agrees) { if (nativeScreens.size > 2000) nativeScreens.delete(nativeScreens.keys().next().value!); nativeScreens.set(nativeKey, { identity, key: verdict!.key, at: now, screen: screenText }); }
         else nativeScreens.delete(nativeKey);
       }
@@ -430,11 +446,11 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
     // A startup dialog `new` stopped at (prompt_delivery: needs-input) is a question to the human, not a delivery failure.
     // REMOTE0278-LOST: a remote window that vanished (host reachable, window gone) asks nothing any more: it is dead, not needs-input.
     const startupDialog = record.promptDelivery === 'needs-input' && !reportReady && (alive || !record.host);
-    const paneExit = windowByName.get(record.window)?.exitCode;
+    const paneExit = awaitingSample ? undefined : windowByName.get(record.window)?.exitCode;
     const trackedLaunch = record.launchAt || record.launchRetried || (record.promptDelivery === 'launching' && record.windowId);
     const launchExit = !alive && !closed && !cancelled && trackedLaunch ? readLaunchExit(config, record) : undefined;
     const sessionPresent = windowHosts.has(record.host ?? '');
-    const missingDuringLaunch = !alive && sessionPresent && record.launchAt && inLaunchGrace(config, record, runner.now()) && !expectedStartClosure(config, record);
+    const missingDuringLaunch = !alive && !awaitingSample && sessionPresent && record.launchAt && inLaunchGrace(config, record, runner.now()) && !expectedStartClosure(config, record);
     const launchDead = !alive && (launchExit !== undefined || paneExit !== undefined || missingDuringLaunch);
     if (alive && record.launchAt && !opts.cachedOnly && !unreachable && inLaunchGrace(config, record, runner.now())) await saveLaunchTail(ctx, record, screenText);
     const lossHint = record.host || launchDead || legacyLaunch(record) ? undefined : await tmuxLoss(ctx, record, alive, reportReady || cancelled || closed || archived || !!record.supersededBy, sessionPresent, opts.verifyWatchLoss || opts.cachedOnly);
@@ -547,7 +563,7 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
       ...screenMetadata(screenText),
       window: alive ? 'alive' : 'gone',
       windowName: record.window,
-      windowId: alive ? (tmux.resolve(record.window, infos, record.windowId)?.id || null) : null,
+      windowId: alive && !awaitingSample ? (tmux.resolve(record.window, infos, record.windowId)?.id || null) : null,
       started: record.started ? record.started.replace('T', ' ').slice(0, 16) : '-',
       startedLocal: formatLocalTime(record.started),
       duration,
@@ -561,7 +577,7 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
       lastLine: lastContentLine(screenText, settings.footerPatterns),
       progress,
       collide: [],
-      hint: [offSpeed ? speedHint(speed!, allowedSpeed!) : null, unreachable ? `${ctx.hosts.connection(record.host!).detail}; retry at ${new Date(ctx.hosts.connection(record.host!).retryAt).toISOString()}` : null, record.host ? remoteAttachHint(config, record) : null, record.host && opts.remoteCachedOnly && !opts.cachedOnly && !unreachable && !archived && !record.closed && !record.cancelled ? hostSampleNote(ctx, record.host) : null, lossHint,
+      hint: [offSpeed ? speedHint(speed!, allowedSpeed!) : null, unreachable ? `${ctx.hosts.connection(record.host!).detail}; retry at ${new Date(ctx.hosts.connection(record.host!).retryAt).toISOString()}` : null, record.host ? remoteAttachHint(config, record) : null, remoteWatch && !unreachable ? hostSampleNote(record.host!, sampledAttempt ? hostSample?.at : undefined, runner.now()) : null, lossHint,
         !alive && !historical && (record.agent === 'claude' || record.agent === 'glm') ? sessionEndHint(config, record) : null,
         launchExit ? launchExitText(launchExit) : paneExit !== undefined ? `kod wyjścia ${paneExit ?? 'n/d'}; watch zachowa ekran wyjścia` : null,
         reportCandidate && reportCandidate !== record.report && !reportState.exists ? `Raport poza ścieżką kanoniczną; użyj report_from ze ścieżką ${reportCandidate}` : null, writeFailure ? `State write failed: ${writeFailure.reason}; old TASK.md preserved` : startupDialog ? record.promptError : unconfirmed ? record.promptError : record.promptDelivery === 'confirming' || record.promptDelivery === 'sending' ? (deliveryNote(record) ?? 'dostarczenie niepotwierdzone – sprawdzam; watch confirms within delivery_confirm_s') : record.promptDelivery === 'pending' ? 'original prompt pending; watch sends it once after folder trust and empty ready input' : stateHint(record.task, state, record.pin === true, record.supersededBy), !record.reportConfirmed && record.reportSource && path.normalize(record.reportSource) !== path.normalize(record.report) ? `raport pochodzi z kopii ${record.reportSource} – sprawdź` : null, record.reviewFreshness].filter(Boolean).join('; ') || null,

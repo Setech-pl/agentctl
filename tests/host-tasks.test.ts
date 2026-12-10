@@ -919,12 +919,13 @@ it('WATCHSTALL0318: a hanging or flapping host never holds snapshot publication;
   await Promise.allSettled(memory.maintenance);
   const exec = w.runner.exec.bind(w.runner);
   let calls = 0;
-  // Flapping host: every other SSH call hangs past the budget (connect + keep-alive timeouts), the others are refused at once.
+  const releaseFailures: Array<() => void> = [];
+  // Flapping host: every other SSH call is held until recovery, the others are refused at once.
   w.runner.exec = (cmd, args, opts) => {
     if (cmd !== 'ssh') return exec(cmd, args, opts);
     calls++;
     const failed = { code: 255, stdout: '', stderr: 'ssh: connect to host fake-pc port 22: Operation timed out' };
-    return calls % 2 ? new Promise(resolve => { const t = setTimeout(() => resolve(failed), 2500); t.unref(); }) : Promise.resolve(failed);
+    return calls % 2 ? new Promise(resolve => { releaseFailures.push(() => resolve(failed)); }) : Promise.resolve(failed);
   };
   for (let n = 0; n < 6; n++) {
     await w.runner.sleep(15_000);
@@ -940,6 +941,7 @@ it('WATCHSTALL0318: a hanging or flapping host never holds snapshot publication;
   if (row.state !== 'host-unreachable') assert.match(row.hint ?? '', /próbka hosta pc sprzed \d+ s/, 'rows from an old host sample are marked stale');
   // Recovery: the next sample is applied when ready and the marker goes away.
   w.runner.exec = exec;
+  for (const release of releaseFailures) release();
   await w.runner.sleep(300_001);
   for (let n = 0; n < 3; n++) {
     await tick();
@@ -949,4 +951,36 @@ it('WATCHSTALL0318: a hanging or flapping host never holds snapshot publication;
   await tick();
   const recovered = snapshot().rows.find((r: { task: string }) => r.task === 'R-1');
   assert.doesNotMatch(recovered.hint ?? '', /próbka hosta pc/);
+});
+
+it('WATCHSAMPLE0319: failed remote capture cannot refresh a sample; recovery mirrors the report', async t => {
+  const w = world(); await startAtTrust(w); await acceptTrust(w);
+  const memory = new WatchMemory(), notifier = { notify: async () => {} };
+  const row = () => memory.rows?.find(item => item.task === 'R-1');
+  await watchTick(w.ctx, memory, notifier);
+  const pastes = w.pastes.length;
+  assert.equal(row()?.window, 'alive');
+  assert.doesNotMatch(row()?.hint ?? '', /próbk[ai] hosta/);
+
+  await w.runner.sleep(61_000);
+  const exec = w.runner.exec.bind(w.runner);
+  const capture = t.mock.method(w.runner, 'exec', (cmd: string, args: string[], opts?: ExecOptions) =>
+    cmd === 'ssh' && args.at(-1)?.includes('tmux capture-pane')
+      ? Promise.resolve({ code: 1, stdout: '', stderr: 'pane unavailable' })
+      : exec(cmd, args, opts));
+  await watchTick(w.ctx, memory, notifier);
+  assert.equal(row()?.window, 'alive');
+  assert.match(row()?.hint ?? '', /próbka hosta pc sprzed \d+ s/);
+  assert.equal(w.pastes.length, pastes);
+
+  capture.mock.restore();
+  const record = w.record();
+  const report = `Werdykt: PASS\n<!-- agentctl:attempt ${record.attemptId} -->\n<!-- agentctl:report-end -->\n`;
+  fs.mkdirSync(path.dirname(record.remoteReport!), { recursive: true });
+  fs.writeFileSync(record.remoteReport!, report);
+  w.tmux.windows[0]!.screen = ready('claude');
+  await watchTick(w.ctx, memory, notifier);
+  assert.equal(fs.readFileSync(record.report, 'utf8'), report);
+  assert.doesNotMatch(row()?.hint ?? '', /próbk[ai] hosta/);
+  assert.equal(w.pastes.length, pastes);
 });
