@@ -2121,6 +2121,16 @@
       "READY0263-RETRY: the agent becomes ready after the first 60 s window → the prompt is delivered, no needs-attention"
     ]
   },
+  "RECOVER0323": {
+    "rev": "d761baf64d36bfce408c20a5f867c7498a5cae69",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "RECOVER0323: interrupted checkout restores missing files and preserves edits, the index and local commits",
+      "RECOVER0323: interrupted checkout restores missing files and preserves edits, the index and local commits"
+    ]
+  },
   "REL0243-DISK": {
     "rev": "v0.23.0",
     "outcome": "FAILS",
@@ -2931,7 +2941,7 @@
     ]
   },
   "TICKBLOCK0322-RESIDUE": {
-    "rev": "v0.27.10",
+    "rev": "d761baf64d36bfce408c20a5f867c7498a5cae69",
     "outcome": "FAILS",
     "failed": 1,
     "passed": 0,

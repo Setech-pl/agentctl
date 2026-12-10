@@ -13,6 +13,7 @@ import { loadGlobalConfig } from '../src/core/config.ts';
 import { Context } from '../src/core/context.ts';
 import { collectDisk, diskStartHold } from '../src/core/disk.ts';
 import { applyGc, planGc } from '../src/core/gc.ts';
+import { recoverInterruptedWorktrees } from '../src/core/git.ts';
 import { readJournal, recordJournal } from '../src/core/journal.ts';
 import { readTaskRecord, taskDir } from '../src/core/taskstore.ts';
 import { newTasks } from '../src/core/new.ts';
@@ -557,6 +558,7 @@ it('TICKBLOCK0322-RESIDUE: a start killed inside git worktree add is repaired an
   const admin = fs.realpathSync(path.join(w.repo, '.git')), registration = path.join(admin, 'worktrees', path.basename(wt));
   fs.writeFileSync(path.join(registration, 'locked'), 'initializing\n');
   fs.writeFileSync(path.join(registration, 'index.lock'), '');
+  fs.unlinkSync(path.join(registration, 'index'));
   fs.rmSync(path.join(wt, 'package.json'));
   fs.writeFileSync(path.join(admin, `agentctl-checkout-${createHash('sha256').update(wt).digest('hex')}.json`), JSON.stringify({ worktree: wt, mount }));
   const dead = await new Promise<number>(resolve => { const child = spawn(process.execPath, ['-e', '0'], { stdio: 'ignore' }); child.once('exit', () => resolve(child.pid!)); });
@@ -572,6 +574,35 @@ it('TICKBLOCK0322-RESIDUE: a start killed inside git worktree add is repaired an
   assert.ok(journal.some(text => /^KILLED: start przerwany/.test(text)) && journal.some(text => /^Przygotowano KILLED/.test(text)), JSON.stringify(journal));
   assert.ok(fs.existsSync(path.join(wt, 'package.json')), 'tracked files restored from HEAD');
   assert.ok(!fs.existsSync(path.join(registration, 'locked')) && !fs.existsSync(path.join(registration, 'index.lock')));
+});
+
+it('RECOVER0323: interrupted checkout restores missing files and preserves edits, the index and local commits', async t => {
+  const w = world('preserve-checkout');
+  const mount = path.join(w.root, 'mount');
+  fs.mkdirSync(mount);
+  Object.assign(w.config, { worktreeRoot: path.join(mount, 'checkouts'), worktreeMount: mount });
+  fakeMount(t, mount);
+  const { spec } = w.spec('PRESERVE', false);
+  const repo = spec.repos[0]!, wt = path.resolve(repo.worktree);
+  git(w.repo, 'worktree', 'add', '--detach', wt);
+  git(wt, 'commit', '--allow-empty', '-m', 'local work');
+  const head = git(wt, 'rev-parse', 'HEAD');
+  const admin = fs.realpathSync(path.join(w.repo, '.git')), registration = git(wt, 'rev-parse', '--absolute-git-dir');
+  fs.writeFileSync(path.join(registration, 'locked'), 'initializing\n');
+  fs.writeFileSync(path.join(admin, `agentctl-checkout-${createHash('sha256').update(wt).digest('hex')}.json`), JSON.stringify({ worktree: wt, mount }));
+  fs.unlinkSync(path.join(wt, 'package.json'));
+  fs.writeFileSync(path.join(wt, 'package-lock.json'), 'staged edit');
+  git(wt, 'add', 'package-lock.json');
+  fs.writeFileSync(path.join(wt, 'package-lock.json'), 'working edit');
+  fs.writeFileSync(path.join(wt, 'untracked.txt'), 'untracked edit');
+
+  await recoverInterruptedWorktrees(w.ctx.runner, [repo]);
+
+  assert.equal(fs.readFileSync(path.join(wt, 'package-lock.json'), 'utf8'), 'working edit');
+  assert.equal(git(wt, 'show', ':package-lock.json'), 'staged edit');
+  assert.equal(fs.readFileSync(path.join(wt, 'untracked.txt'), 'utf8'), 'untracked edit');
+  assert.equal(git(wt, 'rev-parse', 'HEAD'), head);
+  assert.ok(fs.existsSync(path.join(wt, 'package.json')), 'missing tracked file restored');
 });
 
 it('W102-VOLUME: external checkout uses its own floor and close/GC keep data safe across volumes', async t => {

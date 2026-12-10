@@ -1314,10 +1314,6 @@ async function recoverInterruptedStart(ctx: Context, entry: QueueEntry): Promise
   await withStartLock(ctx, async () => {
     const fresh = readQueue(config).find(e => e.seq === entry.seq && e.task === entry.task);
     if (fresh?.status !== 'starting' || fresh.startingPid !== startingPid || fresh.startingAt !== startingAt) return;
-    // TICKBLOCK0322-RESIDUE: the starter died (a restarted watch) inside `git worktree add`. A checkout our receipt proves is this start's
-    // loses Git's initializing lock and stale index.lock and gets its tracked files back, so the retry reuses it instead of failing as
-    // "unsafe start residue". Anything not proven ours stays untouched for the retry's own checks.
-    if (!entry.host && !entry.placement) await recoverInterruptedWorktrees(ctx.runner, entryWorktrees(config, entry)).catch(() => undefined);
     clearSetupProgress(config, entry.task);
     await writeEntry(ctx, { ...queued, status: 'queued', reuse: true });
   }, entry.task);
@@ -1371,7 +1367,7 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
     if (!entry.host && !entry.placement && !record) {
       const repos = entryWorktrees(config, entry);
       // TICKBLOCK0322-RESIDUE: a checkout receipt on a mounted volume is a starter killed mid-checkout (a restarted watch), not a missing
-      // volume: recoverInterruptedStart repairs that checkout. Only a volume that is really missing blocks the entry.
+      // volume: the retry worker repairs that checkout. Only a volume that is really missing blocks the entry.
       const missing = missingWorktreeVolume(repos);
       const interrupted = missing ? undefined : await interruptedWorktreeVolume(ctx.runner, repos).catch(() => undefined);
       const mount = missing ?? (interrupted && !volumeMounted(interrupted) ? interrupted : undefined);
@@ -1643,7 +1639,11 @@ async function beginStart(ctx: Context, memory: QueueMemory, notifier: Notifier,
       if (entry.autoReview) spec.autoReview = entry.autoReview;
       if (entry.reuse) {
         if ((await ctx.tmux.windows()).some(w => w.plain === spec.window)) throw new AgentctlError(`${entry.task}: task window already exists; inspect it instead of retrying`);
-        if (!spec.host && !spec.reviewMode && spec.mergeBaseCheck !== 'candidate') await checkRetryWorktrees(ctx.runner, spec.repos);
+        if (!spec.host && !spec.reviewMode && spec.mergeBaseCheck !== 'candidate') {
+          // Repair receipt-backed residue on each retry, outside the queue-wide admission lock.
+          await recoverInterruptedWorktrees(ctx.runner, spec.repos);
+          await checkRetryWorktrees(ctx.runner, spec.repos);
+        }
       }
       await newTasks(startCtx, [spec], {
         ...(entry.agentOverride ? { agent: entry.agentOverride } : {}),
