@@ -17,6 +17,7 @@ import { WATCH_SIZE_TIMEOUT_S, type watchMaintenance } from './watch-maintenance
 import type { GlobalConfig } from './config.ts';
 import { withPollCache } from './poll-cache.ts';
 import { withCommandStage } from './command-stage.ts';
+import { withLocationMemo } from './links.ts';
 
 const stop = new AbortController();
 process.once('SIGTERM', () => stop.abort());
@@ -78,9 +79,10 @@ async function main(): Promise<unknown> {
         return buildMcpSnapshot(ctx, job.rows, undefined, job.disk, job.safeMode, job.statusStats);
     }
   };
-  return job.kind === 'status' || job.kind === 'snapshot' || job.kind === 'reports'
+  // TICKBLOCK0322: one path resolution per path for the whole job (queue specs are resolved once per entry, not per link × record).
+  return withLocationMemo(() => job.kind === 'status' || job.kind === 'snapshot' || job.kind === 'reports'
     ? withPollCache(path.join(config.stateDir, 'cache', `watch-${job.kind}.json`), run)
-    : run();
+    : run());
 }
 
 try {

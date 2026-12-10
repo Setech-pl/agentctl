@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| TICKBLOCK0322 | With ~1300 task records, project links and 13 queued entries the watch published no snapshot for 4+ hours: every tick spent minutes in ~1M synchronous realpath/lstat calls and YAML re-parses of archived records on the main thread. | `tests/tickblock0322.test.ts` (`^TICKBLOCK0322-(LINKS\|PUBLISH):`) | 0.27.15 | fails on v0.27.10 (2 failing of 2) |
 | WATCHPEER0319 | One failed pane read could leave every other task on its host stale. | `tests/host-tasks.test.ts` (`^WATCHPEER0319:`) | 0.27.14 | fails on v0.27.13 (1 failing of 1) |
 | BOARDDEAD0319 | A frozen skipped-stage message masked the dead-watch banner on the board. | `tests/boardidle0318.test.ts` (`^BOARDDEAD0319:`) | 0.27.14 | fails on v0.27.13 (1 failing of 1) |
 | HOSTGCRECOVER0319 | Old task-connection backoff prevented GC measurements after a successful host probe. | `tests/host-tasks.test.ts` (`^HOSTGCRECOVER0319:`) | 0.27.14 | fails on v0.27.13 (1 failing of 1) |

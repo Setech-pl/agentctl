@@ -25,7 +25,7 @@ import { closeFailedStartWindow, keepFailedWindow, LaunchExited, saveStartFailur
 import { withFileLock } from './file-lock.ts';
 import { fileVersion } from './file-version.ts';
 import { reportPathWarnings } from './report-path.ts';
-import { missingLinkTargets, checkLinkTargets } from './links.ts';
+import { missingLinkTargets, checkLinkTargets, withoutLocationMemo } from './links.ts';
 import type { OutputVerdict } from './outputs.ts';
 import { redactQueue } from './mcp-redact.ts';
 import { checkRetryWorktrees, interruptedWorktreeVolume, recoverInterruptedWorktrees } from './git.ts';
@@ -1697,7 +1697,8 @@ async function beginStart(ctx: Context, memory: QueueMemory, notifier: Notifier,
       }
     }
   };
-  const promise = run().catch(error => opts.log?.(`queue: ${entry.task}: ${errorMessage(error)}`)).then(() => undefined);
+  // TICKBLOCK0322: a start outlives the tick that claimed it; it resolves paths afresh, never from that tick's memo.
+  const promise = withoutLocationMemo(run).catch(error => opts.log?.(`queue: ${entry.task}: ${errorMessage(error)}`)).then(() => undefined);
   memory.inflight.set(entry.task, { agent: entry.agent, host: entry.host, owner: entry.owner, perf: entry.perf, promise });
   return entry;
 }

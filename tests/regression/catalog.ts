@@ -49,6 +49,7 @@ export const QUARANTINE: QuarantineEntry[] = [];
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'TICKBLOCK0322', fixedIn: '0.27.15', proofAgainst: 'v0.27.10', symptom: 'With ~1300 task records, project links and 13 queued entries the watch published no snapshot for 4+ hours: every tick spent minutes in ~1M synchronous realpath/lstat calls and YAML re-parses of archived records on the main thread.', scenarios: [s('tickblock0322.test.ts', '^TICKBLOCK0322-(LINKS|PUBLISH):')] },
   { id: 'WATCHPEER0319', fixedIn: '0.27.14', symptom: 'One failed pane read could leave every other task on its host stale.', scenarios: [s('host-tasks.test.ts', '^WATCHPEER0319:')] },
   { id: 'BOARDDEAD0319', fixedIn: '0.27.14', symptom: 'A frozen skipped-stage message masked the dead-watch banner on the board.', scenarios: [s('boardidle0318.test.ts', '^BOARDDEAD0319:')] },
   { id: 'HOSTGCRECOVER0319', fixedIn: '0.27.14', symptom: 'Old task-connection backoff prevented GC measurements after a successful host probe.', scenarios: [s('host-tasks.test.ts', '^HOSTGCRECOVER0319:')] },
