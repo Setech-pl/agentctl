@@ -49,6 +49,7 @@ export const QUARANTINE: QuarantineEntry[] = [];
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'SENDCLEAR0321', fixedIn: '0.27.16', symptom: '`send "/clear"` to Claude stayed confirming forever (no hook, no transcript) and held every later message; withdrawing it only marked it stale.', scenarios: [s('sendclear0321.test.ts', '^SENDCLEAR0321:')] },
   { id: 'RECORD0323', fixedIn: '0.27.15', symptom: 'Record scans could miss edits to the target of a symlinked TASK.md.', scenarios: [s('tickblock0322.test.ts', '^RECORD0323:')] },
   { id: 'PIDLOCK0323', fixedIn: '0.27.15', symptom: 'A stale admission lock can carry the PID now assigned to the process attempting recovery.', scenarios: [s('tickblock0322-lock.test.ts', '^PIDLOCK0323:')] },
   { id: 'RECOVER0323', fixedIn: '0.27.15', symptom: 'Interrupted checkouts need repair without discarding existing file edits, staged changes or local commits.', scenarios: [s('disk0248.test.ts', '^RECOVER0323:')] },

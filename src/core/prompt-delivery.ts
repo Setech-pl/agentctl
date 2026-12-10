@@ -183,6 +183,25 @@ function queuedListShows(screen: string, prompt: string, agent: TaskRecord['agen
  * echoed whole above an empty composer, a queue list that shows the whole message. The screen of a busy agent otherwise proves nothing (see `deliveryClass`).
  * Returns where the proof came from; null while nothing proves it. A draft in the composer holds every proof back: the message is not yet out of it.
  */
+/**
+ * ACTL-0321 (agentctl-825): Claude's own slash commands run in the TUI. They fire no UserPromptSubmit hook and write no transcript line, so
+ * neither exact proof can ever come for them. Only these known commands, as the whole single-line message, are confirmed by the screen instead.
+ */
+const SLASH_COMMANDS: Partial<Record<TaskRecord['agent'], ReadonlySet<string>>> = {
+  claude: new Set(['clear', 'compact', 'model', 'effort', 'cost', 'context', 'status', 'memory', 'permissions', 'config', 'help', 'init', 'reset', 'new']),
+};
+export function slashCommand(agent: TaskRecord['agent'], text: string | undefined): string | undefined {
+  const match = /^\/([a-z][a-z-]*)(?:[ \t]+[^\n]*)?$/.exec((text ?? '').trim());
+  return match && SLASH_COMMANDS[agent]?.has(match[1]!) ? match[1] : undefined;
+}
+
+/** The screen evidence for a known slash command: an Enter of ours went in, the agent is idle again and its input field is readable and empty. */
+function slashCommandTaken(ctx: Context, record: TaskRecord, screen: string): boolean {
+  if (record.agent === 'unknown' || !record.deliveryStartedAt || (record.deliveryEnters ?? 0) < 1 || !slashCommand(record.agent, record.pendingPrompt)) return false;
+  const field = inspectField(screen, record.agent);
+  return field.readable && field.area.length === 0 && classifyScreen(screen, ctx.config.agents[record.agent]) === 'idle';
+}
+
 function proofSource(ctx: Context, record: TaskRecord, screen: string): string | null {
   // Kimi's composer is its own box (screen.draft / the field area); its ❯ lines are echoes and dialog options — the generic
   // draft reading (screenMetadata) would mistake an answered "❯ Trust and continue" or a prompt echo for a draft and block every proof.
@@ -192,6 +211,7 @@ function proofSource(ctx: Context, record: TaskRecord, screen: string): string |
     const evidence = JSON.parse(fs.readFileSync(path.join(ctx.config.stateDir, record.window, 'delivery-evidence.json'), 'utf8'));
     if (record.deliveryId && evidence.accepted === true && evidence.deliveryId === record.deliveryId && Date.parse(evidence.at) >= Date.parse(record.deliveryStartedAt ?? '')) return 'hook';
   } catch { /* no current hook acknowledgement */ }
+  if (slashCommandTaken(ctx, record, screen)) return 'slash-screen';
   if (record.pendingPrompt && record.deliveryStartedAt) {
     const seen = record.host ? undefined : transcriptMessage(ctx, record, record.pendingPrompt, Date.parse(record.deliveryStartedAt));
     if (seen?.kind === 'user') return 'transcript';
@@ -251,7 +271,7 @@ function deliveryScreenState(screen: string, record: Pick<TaskRecord, 'agent' | 
   return field && (!requireEmpty || field.area.length === 0) ? 'idle' : 'needs-input';
 }
 
-const SOURCES: Record<string, string> = { hook: 'hook UserPromptSubmit', transcript: 'transkrypt sesji', 'transcript-queue': 'transkrypt sesji: agent zapisał wiadomość w swojej kolejce', screen: 'agent bezczynny zaczął turę', report: 'zmieniony raport' };
+const SOURCES: Record<string, string> = { hook: 'hook UserPromptSubmit', transcript: 'transkrypt sesji', 'transcript-queue': 'transkrypt sesji: agent zapisał wiadomość w swojej kolejce', screen: 'agent bezczynny zaczął turę', report: 'zmieniony raport', 'slash-screen': 'polecenie / wykonane: puste pole wpisywania po Enter' };
 
 /** What `send` says when the delivery is not simply done. */
 export function deliveryNote(record: TaskRecord | undefined): string | undefined {
@@ -321,6 +341,17 @@ async function deliverOnce(ctx: Context, window: string): Promise<'sent' | 'pend
     if (record.promptDelivery === 'sent') return 'sent';
     const file = taskFile(ctx.config, window);
     if (stateWriteFailure(file)) return 'needs-attention';
+    // ACTL-0321 (agentctl-825): a message withdrawn after its delivery began is never pasted again and gets no further Enter.
+    // Only a proof that it was taken may still close it; the FIFO moves past it (drainPromptQueue).
+    if (record.deliveryResult === 'stale' && record.deliveryStartedAt) {
+      const screen = record.agent === 'unknown' ? undefined : await ctx.tmux.capture(window, undefined, undefined, record.windowId, true);
+      const source = screen?.code === 0 ? proofSource(ctx, record, screen.stdout) : null;
+      if (source) {
+        await setHeaderFields(ctx.runner, file, { prompt_delivery: 'sent', pending_prompt: null, prompt_error: null, delivery_result: 'delivered', delivery_source: source, prompt_sent_at: new Date(ctx.runner.now()).toISOString() });
+        return 'sent';
+      }
+      return record.promptDelivery === 'needs-attention' ? 'needs-attention' : 'confirming';
+    }
     const attention = async (why: string, inField = false) => {
       const field = inField || record.deliveryResult === 'not-delivered-in-field';
       await setHeaderFields(ctx.runner, file, field

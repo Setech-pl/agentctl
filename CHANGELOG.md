@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- SENDCLEAR0321: `send "/clear"` (and other known Claude slash commands) to a Claude task is confirmed by the screen: an Enter of agentctl went in and the input is idle and empty again; before, it stayed confirming forever because a slash command fires no hook and writes no transcript line. The FIFO no longer waits forever: an unconfirmed follow-up that left the input holds the next message for `delivery_confirm_s` (one hour while the agent shows it queued), then the journal records it as unconfirmed and the queue moves on. A message withdrawn after its delivery began is never pasted again and releases the queue at once. / `send "/clear"` (i inne znane polecenia Claude) do zadania Claude jest potwierdzane ekranem: wszedł Enter agentctl, a pole wpisywania jest znów bezczynne i puste; wcześniej zostawało „confirming” bez końca, bo polecenie nie wywołuje hooka ani nie zapisuje linii transkryptu. Kolejka FIFO nie czeka już bez końca: niepotwierdzony follow-up, który zniknął z pola, wstrzymuje następną wiadomość przez `delivery_confirm_s` (godzinę, gdy agent pokazuje go w kolejce), potem dziennik zapisuje go jako niepotwierdzony i kolejka idzie dalej. Wiadomość wycofana po rozpoczęciu dostarczania nigdy nie jest wklejana ponownie i od razu zwalnia kolejkę.
+
 ## [0.27.15] - 2026-12-10
 
 - RECORD0323: Record scans track edits to the target of a symlinked TASK.md. / Skan rekordów śledzi zmiany w docelowym pliku dowiązania TASK.md.

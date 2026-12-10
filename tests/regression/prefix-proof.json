@@ -2829,6 +2829,19 @@
       "ROWSEL0252: a report-ready warning row, including its clipped cells and padding, is one 256-color bar"
     ]
   },
+  "SENDCLEAR0321": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 3,
+    "failing": [
+      "/clear is confirmed by the screen: Enter went in, a fresh banner and an empty input",
+      "the FIFO moves on after delivery_confirm_s with a visible event; the old message is not pasted again",
+      "a withdrawn confirming message leaves the FIFO at once and is never pasted again",
+      "SENDCLEAR0321: agentctl-825, a slash command and the FIFO behind an unconfirmed message",
+      "/clear is confirmed by the screen: Enter went in, a fresh banner and an empty input"
+    ]
+  },
   "SENDENTER0300": {
     "rev": "v0.27.10",
     "outcome": "FAILS",
