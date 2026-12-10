@@ -4,18 +4,6 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
-- WATCHPEER0319: One failed pane read leaves earlier data for that task while other tasks on its host can refresh. / Błąd odczytu jednego panelu pozostawia starsze dane tego zadania, a dane pozostałych zadań na hoście mogą zostać odświeżone.
-
-- BOARDDEAD0319: The board gives a stopped watch's stale-publication warning priority over the last skipped stage. / Board pokazuje ostrzeżenie o nieaktualnej publikacji zatrzymanego watcha przed komunikatem o ostatnim pominiętym etapie.
-
-- HOSTGCRECOVER0319: Remote GC measurements resume once the host probe succeeds, even when old task state still marks the host offline. / Pomiary zdalnego GC są wznawiane po udanej próbie połączenia, nawet jeśli zapisany stan zadań nadal wskazuje, że host jest niedostępny.
-
-- WATCHSAMPLE0319: Watch keeps the previous host sample when a remote read fails and marks an unsampled attempt as unconfirmed. Shutdown cancels the sampler's SSH commands. / Watch zachowuje poprzednią próbkę po błędzie odczytu zdalnego i oznacza stan nieodczytanej próby jako niepotwierdzony. Zatrzymanie watch przerywa polecenia SSH próbkowania.
-
-- BOARDIDLE0318: An idle board does near-zero work. A board started while the watch is alive but its data is old shows the watch snapshot with the stale marker instead of running its own full collection (current + archive + tokens); a board action can still ask for one. The board no longer reads package.json or the provider holds on every frame and parses each new watch snapshot once. / Bezczynny board prawie nie zużywa CPU. Board uruchomiony, gdy watch działa, ale jego dane są stare, pokazuje migawkę watch ze znacznikiem nieaktualności zamiast własnego pełnego zbierania (bieżące + archiwum + tokeny); akcja na boardzie nadal może je wywołać. Board nie czyta już package.json ani blokad dostawców przy każdej klatce i parsuje każdą nową migawkę watch jeden raz.
-
-- WATCHSTALL0318: Watch no longer waits for remote hosts before publishing its snapshot. Window listings, screens and report/transcript mirrors of a host are read by a separate sampler, one sample per host at a time and bounded per tick; status collection uses the last sample and marks rows from a sample older than 60 s ("próbka hosta … sprzed N s"). The remote GC measurement runs only for hosts that answered the latest probe, at most every 10 minutes (its cache is valid for 15 minutes). / Watch nie czeka już na hosty zdalne przed publikacją migawki. Listę okien, ekrany oraz kopie raportów i transkryptów hosta odczytuje osobny próbkarz — jedna próbka na host naraz, z limitem czasu w każdym cyklu; zbieranie statusu korzysta z ostatniej próbki i oznacza wiersze z próbki starszej niż 60 s („próbka hosta … sprzed N s”). Pomiar zdalnego GC działa tylko dla hostów, które odpowiedziały na ostatnią próbę, najwyżej co 10 minut (jego cache jest ważny 15 minut).
-
 - WATCHHOST0316 (internal tests): The hung-SSH test keeps the event loop alive while status collection waits for its budget. / WATCHHOST0316 (testy wewnętrzne): Test zawieszonego SSH utrzymuje pętlę zdarzeń do wyczerpania budżetu zbierania statusu.
 
 - ACTL-0314 (internal tests): The board log failure test uses a regular file as the log’s parent path. / ACTL-0314 (testy wewnętrzne): Test błędu zapisu logu boardu używa zwykłego pliku jako ścieżki nadrzędnej logu.
@@ -190,6 +178,23 @@ All notable changes to this project are documented here. The format follows [Kee
 
 - SNAP0247 was prepared for 0.23.3. / Poprawka SNAP0247 została przygotowana do wydania 0.23.3.
 - DISK0248 was prepared for 0.24.0. / Zmiany DISK0248 zostały przygotowane do wydania 0.24.0.
+
+## [0.27.14] - 2026-12-10
+
+- WATCHPEER0319: One failed pane read leaves earlier data for that task while other tasks on its host can refresh. / Błąd odczytu jednego panelu pozostawia starsze dane tego zadania, a dane pozostałych zadań na hoście mogą zostać odświeżone.
+
+- BOARDDEAD0319: The board gives a stopped watch's stale-publication warning priority over the last skipped stage. / Board pokazuje ostrzeżenie o nieaktualnej publikacji zatrzymanego watcha przed komunikatem o ostatnim pominiętym etapie.
+
+- HOSTGCRECOVER0319: Remote GC measurements resume once the host probe succeeds, even when old task state still marks the host offline. / Pomiary zdalnego GC są wznawiane po udanej próbie połączenia, nawet jeśli zapisany stan zadań nadal wskazuje, że host jest niedostępny.
+
+- WATCHSAMPLE0319: Watch keeps the previous host sample when a remote read fails and marks an unsampled attempt as unconfirmed. Shutdown cancels the sampler's SSH commands. / Watch zachowuje poprzednią próbkę po błędzie odczytu zdalnego i oznacza stan nieodczytanej próby jako niepotwierdzony. Zatrzymanie watch przerywa polecenia SSH próbkowania.
+
+- BOARDIDLE0318: An idle board does near-zero work. A board started while the watch is alive but its data is old shows the watch snapshot with the stale marker instead of running its own full collection (current + archive + tokens); a board action can still ask for one. The board no longer reads package.json or the provider holds on every frame and parses each new watch snapshot once. / Bezczynny board prawie nie zużywa CPU. Board uruchomiony, gdy watch działa, ale jego dane są stare, pokazuje migawkę watch ze znacznikiem nieaktualności zamiast własnego pełnego zbierania (bieżące + archiwum + tokeny); akcja na boardzie nadal może je wywołać. Board nie czyta już package.json ani blokad dostawców przy każdej klatce i parsuje każdą nową migawkę watch jeden raz.
+
+- WATCHSTALL0318: Watch no longer waits for remote hosts before publishing its snapshot. Window listings, screens and report/transcript mirrors of a host are read by a separate sampler, one sample per host at a time and bounded per tick; status collection uses the last sample and marks rows from a sample older than 60 s ("próbka hosta … sprzed N s"). The remote GC measurement runs only for hosts that answered the latest probe, at most every 10 minutes (its cache is valid for 15 minutes). / Watch nie czeka już na hosty zdalne przed publikacją migawki. Listę okien, ekrany oraz kopie raportów i transkryptów hosta odczytuje osobny próbkarz — jedna próbka na host naraz, z limitem czasu w każdym cyklu; zbieranie statusu korzysta z ostatniej próbki i oznacza wiersze z próbki starszej niż 60 s („próbka hosta … sprzed N s”). Pomiar zdalnego GC działa tylko dla hostów, które odpowiedziały na ostatnią próbę, najwyżej co 10 minut (jego cache jest ważny 15 minut).
+
+[Release notes](docs/release-notes/0.27.14.en.md) · [Informacje o wydaniu](docs/release-notes/0.27.14.pl.md).
+
 
 ## [0.27.13] - 2026-12-09
 
