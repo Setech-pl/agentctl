@@ -203,6 +203,16 @@
       "tests/boardcpu0292.test.ts"
     ]
   },
+  "BOARDIDLE0318": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "BOARDIDLE0318: an idle board with a stale but publishing watch does near-zero work per second",
+      "BOARDIDLE0318: an idle board with a stale but publishing watch does near-zero work per second"
+    ]
+  },
   "BOARDSNAP0297": {
     "rev": "v0.27.10",
     "outcome": "FAILS",
@@ -3326,6 +3336,16 @@
       "WATCHSTALL0286: low-disk kicks reuse the persisted plan cooldown across watcher starts",
       "WATCHSTALL0286: publish on budget with 2500 tasks and blocked Git and du",
       "WATCHSTALL0286: the third worker starts in safe mode after two slow stall restarts"
+    ]
+  },
+  "WATCHSTALL0318": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WATCHSTALL0318: a hanging or flapping host never holds snapshot publication; remote rows keep the last sample, marked stale",
+      "WATCHSTALL0318: a hanging or flapping host never holds snapshot publication; remote rows keep the last sample, marked stale"
     ]
   },
   "WORKTREE0278-ERROR": {

@@ -63,7 +63,7 @@ async function main(): Promise<unknown> {
         return null;
       case 'status': {
         // RETAIN0291: archived tasks are history; reading them every tick starved watch with thousands of records.
-        const rows = await collectStatus(ctx, {progress: false, archived: false, verifyWatchLoss: true, watchPanes: true, records: await currentRecords(config, true), watchClosedRows: new WeakMap()});
+        const rows = await collectStatus(ctx, {progress: false, archived: false, verifyWatchLoss: true, watchPanes: true, remoteCachedOnly: true, records: await currentRecords(config, true), watchClosedRows: new WeakMap()});
         return {rows, stats: statusCollectStats()};
       }
       case 'reports': {

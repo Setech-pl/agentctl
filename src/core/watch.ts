@@ -30,6 +30,7 @@ import { autoGcIdle, hostAutoGc } from './auto-gc.ts';
 import { WATCH_STEP_TIMEOUT_MS, WatchStalled, WatchSteps, type WatchStepObserver } from './watch-steps.ts';
 import { RealRunner } from './runner.ts';
 import { WATCH_SIZE_TIMEOUT_S, watchMaintenance } from './watch-maintenance.ts';
+import { sampleRemoteHosts } from './host-sampler.ts';
 import { withCommandStage } from './command-stage.ts';
 import { readWatchSnapshot, watchSnapshotPath, watchProgressPath, watchStallIncidentPath } from './watch-snapshot.ts';
 import { atomicWriteFile, readStateWriteFailure, stateWriteFailure } from './atomic-file.ts';
@@ -406,7 +407,7 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
       memory.closedConfig = ctx.config;
       memory.closedRows = new WeakMap();
     }
-    return collectStatus(ctx, {progress: false, archived: false, verifyWatchLoss: true, records: {current: (await statusInventory()).current, archived: []}, watchClosedRows: memory.closedRows});
+    return collectStatus(ctx, {progress: false, archived: false, verifyWatchLoss: true, remoteCachedOnly: true, records: {current: (await statusInventory()).current, archived: []}, watchClosedRows: memory.closedRows});
   };
   // Start both stores together. The recovery stage joins the same in-flight current-store scan.
   const inventoryReady = isolated ? undefined : inventory();
@@ -471,6 +472,9 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
   }
   const gap = memory.lastTickAt === undefined ? 0 : tickAt - memory.lastTickAt;
   memory.lastTickAt = tickAt;
+  // WATCHSTALL0318: remote reads (window listing, screens, report/transcript mirrors) run here, bounded per host and never awaited by
+  // status collection or the snapshot; status collection reads the last host sample. Registered first so a sequential tick samples first.
+  stage('remote host samples', async signal => { await sampleRemoteHosts(ctx, (await inventory()).current, undefined, signal); });
   // A closed or cancelled task is off the list: no transitions, no notifications (closing a task with no report is not a vanished window).
   stage('status collection', async signal => {
     const config = ctx.config;
@@ -697,7 +701,7 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
   });
   if (isolated) stages.get('integration GC proposals')!.budget = 121_000;
   if (options.safeMode) {
-    const keep = new Set(['state write recovery', 'retention', 'accepted MCP writes', 'queue', 'launch health', 'status collection',
+    const keep = new Set(['state write recovery', 'retention', 'accepted MCP writes', 'queue', 'launch health', 'remote host samples', 'status collection',
       'task delivery and reports', 'report discovery', 'report deliveries', 'journal transitions', 'transitions', 'snapshot preparation',
       'degraded snapshot', 'state write recovery event']);
     for (const name of stages.keys()) if (!keep.has(name)) stages.delete(name);

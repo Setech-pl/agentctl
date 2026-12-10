@@ -49,6 +49,8 @@ export const QUARANTINE: QuarantineEntry[] = [];
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'BOARDIDLE0318', fixedIn: '0.27.14', proofAgainst: 'v0.27.10', symptom: 'A board started while the watch published only stale data ran its own full collection and re-read package.json, provider holds and the snapshot on every frame (107.8% CPU, 520 MB RSS for 7 min).', scenarios: [s('boardidle0318.test.ts', '^BOARDIDLE0318:')] },
+  { id: 'WATCHSTALL0318', fixedIn: '0.27.14', proofAgainst: 'v0.27.10', symptom: 'With a flapping remote host the watch stayed alive but published no fresh snapshot for 57 min: status collection (and so the snapshot) waited on SSH reads of the host.', scenarios: [s('host-tasks.test.ts', '^WATCHSTALL0318:')] },
   { id: 'WATCHHOST0316', fixedIn: '0.27.13', proofAgainst: 'v0.27.10', noProof: 'The shipped v0.27.10 fixture cancels on Node 22. The baseline runner copies the corrected fixture, which passes on the same product code.', symptom: 'The hung-SSH fixture could exit with status collection still waiting on an unreferenced timer.', scenarios: [s('host-tasks.test.ts', '^WATCHHOST0279:')] },
   { id: 'UPDATEVERDICT02713', fixedIn: '0.27.13', proofAgainst: 'v0.27.12', symptom: 'Post-update health could ignore a dead-watch verdict or reject a watch that did not need a restart.', scenarios: [s('update.test.ts', '^UPDATEVERDICT02713:')] },
   { id: 'UPDATETAG02713', fixedIn: '0.27.13', proofAgainst: 'v0.27.12', symptom: 'A divergent local tag blocked the pinned origin tag from being installed.', scenarios: [s('update.test.ts', '^UPDATETAG02713:')] },

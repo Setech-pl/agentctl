@@ -1,5 +1,5 @@
 import type { GlobalConfig } from './config.ts';
-import { WATCH_STALE_MS, readWatchHeartbeatFile, watchSnapshotDegraded, watchSnapshotTime, watchPublicationTime, watchSnapshotWarning, watchStepWarning } from './watch-snapshot.ts';
+import { WATCH_STALE_MS, readWatchHeartbeatFile, watchSnapshotTimes, watchSnapshotWarning, watchStepWarning } from './watch-snapshot.ts';
 
 /**
  * WATCHHEALTH0305: one judgement of "is the watch healthy" for the watchdog, doctor, board, status line, MCP status/doctor, the
@@ -87,8 +87,9 @@ export function judgeWatch(input: WatchHealthInput, now: number, stepLine?: stri
 /** The one verdict for this instance. */
 export function watchHealth(config: GlobalConfig, now: number): WatchHealth {
   const heartbeat = readWatchHeartbeatFile(config);
+  const times = watchSnapshotTimes(config);
   return judgeWatch({
-    at: watchSnapshotTime(config), publishedAt: watchPublicationTime(config), degraded: watchSnapshotDegraded(config),
+    at: times?.at, publishedAt: times?.publishedAt, degraded: times?.degraded,
     skipped: heartbeat.skipped, resumedAt: heartbeat.resumedAt, sleptMs: heartbeat.sleptMs,
     alarmMs: (config.watch.staleAlarmS ?? DEFAULT_STALE_ALARM_S) * 1000,
   }, now, watchStepWarning(config, now));
