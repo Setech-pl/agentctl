@@ -1,5 +1,6 @@
 import os from 'node:os';
 import path from 'node:path';
+import { deletedCwdNotice } from './cwd-guard.ts';
 
 /** User-facing error: a short message plus an optional "what to do" hint. */
 export class AgentctlError extends Error {
@@ -35,6 +36,9 @@ export function expandHome(p: string, home: string = os.homedir()): string {
 
 /** The process working directory, or a user-facing explanation when it was deleted underneath us (gc removes worktrees). */
 export function safeCwd(): string {
+  // The bin moved a process started in a deleted folder to the home folder (BOARDHANG0325-CWD): a relative path still has no base.
+  const gone = deletedCwdNotice();
+  if (gone) throw new AgentctlError(gone);
   try {
     return process.cwd();
   } catch {
