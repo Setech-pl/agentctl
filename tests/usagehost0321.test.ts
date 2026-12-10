@@ -19,7 +19,7 @@ describe('USAGEHOST0321: agentctl-823, usage of a task on another host', () => {
     const usage = collectTaskUsage(config, openReader(config), [remote, local], now);
     assert.equal(usage.get('HEMS-PC')!.unreadHost, 'pc');
     assert.equal(usage.get('MAC-1')!.unreadHost, undefined);
-    const rows = new Map([['HEMS-PC', { state: 'working', closed: false, cancelled: false, window: 'alive' as const }]]);
+    const rows = new Map([['HEMS-PC', { state: 'working' as const, closed: false, cancelled: false, window: 'alive' as const }]]);
     const report = buildUsageReport({ now, providers: ['claude'], plans: {} as never, records: [remote, local], usage, rows });
     const row = report.tasks.find(t => t.task === 'HEMS-PC')!;
     assert.equal(row.known, false);
