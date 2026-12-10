@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- WATCHPEER0319: One failed pane read leaves earlier data for that task while other tasks on its host can refresh. / Błąd odczytu jednego panelu pozostawia starsze dane tego zadania, a dane pozostałych zadań na hoście mogą zostać odświeżone.
+
 - BOARDDEAD0319: The board gives a stopped watch's stale-publication warning priority over the last skipped stage. / Board pokazuje ostrzeżenie o nieaktualnej publikacji zatrzymanego watcha przed komunikatem o ostatnim pominiętym etapie.
 
 - HOSTGCRECOVER0319: Remote GC measurements resume once the host probe succeeds, even when old task state still marks the host offline. / Pomiary zdalnego GC są wznawiane po udanej próbie połączenia, nawet jeśli zapisany stan zadań nadal wskazuje, że host jest niedostępny.

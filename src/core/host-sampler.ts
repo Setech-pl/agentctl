@@ -1,7 +1,7 @@
 import type { Context } from './context.ts';
 import type { TaskRecord } from './taskstore.ts';
-import { syncRemoteOnce } from './host-runtime.ts';
-import { withCommandStage, commandStageRemaining } from './command-stage.ts';
+import { syncRemoteOnce, type HostTaskSample } from './host-runtime.ts';
+import { commandStage, withCommandStage, commandStageRemaining } from './command-stage.ts';
 import type { Capture } from './tmux.ts';
 
 /**
@@ -28,27 +28,27 @@ async function sampleHost(ctx: Context, host: string, records: readonly TaskReco
 
   const tmux = hosts.tmux(host);
   const byWindow = new Map(windows.map(info => [info.plain, info]));
-  const screens: Record<string, Capture> = {};
-  const tasks: Record<string, string> = {};
+  const updates = new Map<string, HostTaskSample>();
   let next = 0;
-  // Limit concurrent transfers. A failed record leaves the old sample intact, while other records can still mirror reports.
+  // Limit concurrent transfers and keep successful observations independent of a failed read on the same host.
   await Promise.all(Array.from({ length: Math.min(4, records.length) }, async () => {
     for (let record = records[next++]; record && commandStageRemaining() > 0 && ctx.config === config; record = records[next++]) {
       try {
         if (!await syncRemoteOnce(ctx, record)) continue;
         const info = byWindow.get(record.window);
+        let screen: Capture | undefined;
         if (info && info.exitCode === undefined) {
-          const screen = await tmux.capture(record.window, undefined, windows, info.id);
-          if (screen.code !== 0) continue;
-          screens[record.window] = { ...screen, stdout: screen.stdout.slice(-256 * 1024) };
+          const capture = await tmux.capture(record.window, undefined, windows, info.id);
+          if (capture.code !== 0) continue;
+          screen = { ...capture, stdout: capture.stdout.slice(-256 * 1024) };
         }
-        tasks[record.window] = hostSampleIdentity(record);
+        updates.set(record.window, { at, identity: hostSampleIdentity(record), ...(info ? { window: info } : {}), ...(screen ? { screen } : {}) });
       } catch { /* a later sample can retry this task */ }
     }
   }));
-  if (Object.keys(tasks).length !== records.length || commandStageRemaining() <= 0 || ctx.config !== config) return;
-  if (connection.unreachable || runner.now() < connection.retryAt) return;
-  await hosts.markSampled(host, { at, windows, tasks, screens });
+  if (updates.size && runner.now() - at <= HOST_SAMPLE_STALE_MS && ctx.config === config && !commandStage.getStore()?.signal?.aborted) {
+    await hosts.markSampled(host, records, updates);
+  }
 }
 
 /**

@@ -3332,6 +3332,16 @@
       "WATCHHOST0279: a hung remote mirror does not hold status collection; a hung host probe does not block the next sample"
     ]
   },
+  "WATCHPEER0319": {
+    "rev": "v0.27.13",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WATCHPEER0319: a failed pane read leaves other tasks on the same host fresh",
+      "WATCHPEER0319: a failed pane read leaves other tasks on the same host fresh"
+    ]
+  },
   "WATCHSAMPLE0319": {
     "rev": "v0.27.13",
     "outcome": "FAILS",

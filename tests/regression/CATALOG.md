@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| WATCHPEER0319 | One failed pane read could leave every other task on its host stale. | `tests/host-tasks.test.ts` (`^WATCHPEER0319:`) | 0.27.14 | fails on v0.27.13 (1 failing of 1) |
 | BOARDDEAD0319 | A frozen skipped-stage message masked the dead-watch banner on the board. | `tests/boardidle0318.test.ts` (`^BOARDDEAD0319:`) | 0.27.14 | fails on v0.27.13 (1 failing of 1) |
 | HOSTGCRECOVER0319 | Old task-connection backoff prevented GC measurements after a successful host probe. | `tests/host-tasks.test.ts` (`^HOSTGCRECOVER0319:`) | 0.27.14 | fails on v0.27.13 (1 failing of 1) |
 | WATCHSAMPLE0319 | A failed pane capture could make a remote host sample appear fresh. | `tests/host-tasks.test.ts` (`^WATCHSAMPLE0319:`) | 0.27.14 | fails on v0.27.13 (1 failing of 1) |

@@ -40,13 +40,13 @@ export function applyWithLiveHosts<T>(write: () => Promise<T>): Promise<T> {
   return liveHostRequest.run('confirm', write);
 }
 
-interface HostSample {
+export interface HostTaskSample {
   at: number;
-  windows: WindowInfo[];
-  tasks: Record<string, string>;
-  screens: Record<string, Capture>;
+  identity: string;
+  window?: WindowInfo;
+  screen?: Capture;
 }
-interface Connection { unreachable: boolean; failures: number; retryAt: number; detail: string; reachabilityState?: HostState; windows: WindowInfo[]; screens?: Record<string, Capture>; sample?: HostSample & { endpoint: string } }
+interface Connection { unreachable: boolean; failures: number; retryAt: number; detail: string; reachabilityState?: HostState; windows: WindowInfo[]; screens?: Record<string, Capture>; sample?: { endpoint: string; tasks: Record<string, HostTaskSample> } }
 
 /** Per-context clients, with durable backoff so a watcher restart cannot flood an offline host. */
 export class HostRuntime {
@@ -120,18 +120,23 @@ export class HostRuntime {
     const host = this.config.hosts[name];
     if (host) return createHash('sha256').update(JSON.stringify([host.ssh, host.port, host.identityFile, host.workDir])).digest('hex');
   }
-  sample(name: string): HostSample | undefined {
+  sampledTasks(name: string): Record<string, HostTaskSample> | undefined {
     const sample = this.connection(name).sample;
-    return sample && sample.endpoint === this.sampleEndpoint(name) ? sample : undefined;
+    return sample && sample.endpoint === this.sampleEndpoint(name) ? sample.tasks : undefined;
   }
-  /** WATCHSTALL0318: the host sampler finished a full sample (windows, mirrors, screens) of this host. */
-  async markSampled(name: string, sample: HostSample): Promise<void> {
+  /** Publish each complete task observation, keeping earlier observations for tasks whose read failed. */
+  async markSampled(name: string, open: readonly TaskRecord[], updates: Map<string, HostTaskSample>): Promise<void> {
     const endpoint = this.sampleEndpoint(name);
     if (!endpoint) return;
     const connection = this.connection(name);
-    connection.sample = { ...sample, endpoint };
-    connection.windows = sample.windows;
-    connection.screens = { ...sample.screens };
+    const previous = this.sampledTasks(name);
+    const sampled = open.flatMap(record => {
+      const task = updates.get(record.window) ?? previous?.[record.window];
+      return task ? [[record.window, task] as const] : [];
+    });
+    connection.sample = { endpoint, tasks: Object.fromEntries(sampled) };
+    connection.windows = sampled.flatMap(([, task]) => task.window ? [task.window] : []);
+    connection.screens = Object.fromEntries(sampled.flatMap(([window, task]) => task.screen ? [[window, task.screen]] : []));
     await this.persist(name);
   }
   /** REMOTEPEEK0279: the windows of one host read now, also inside a cached (MCP) request: peek and send must not trust a stale listing. */

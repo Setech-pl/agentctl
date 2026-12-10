@@ -49,6 +49,7 @@ export const QUARANTINE: QuarantineEntry[] = [];
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'WATCHPEER0319', fixedIn: '0.27.14', symptom: 'One failed pane read could leave every other task on its host stale.', scenarios: [s('host-tasks.test.ts', '^WATCHPEER0319:')] },
   { id: 'BOARDDEAD0319', fixedIn: '0.27.14', symptom: 'A frozen skipped-stage message masked the dead-watch banner on the board.', scenarios: [s('boardidle0318.test.ts', '^BOARDDEAD0319:')] },
   { id: 'HOSTGCRECOVER0319', fixedIn: '0.27.14', symptom: 'Old task-connection backoff prevented GC measurements after a successful host probe.', scenarios: [s('host-tasks.test.ts', '^HOSTGCRECOVER0319:')] },
   { id: 'WATCHSAMPLE0319', fixedIn: '0.27.14', symptom: 'A failed pane capture could make a remote host sample appear fresh.', scenarios: [s('host-tasks.test.ts', '^WATCHSAMPLE0319:')] },

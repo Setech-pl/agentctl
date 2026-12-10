@@ -240,12 +240,12 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
   const collectStarted = Date.now();
   const scanned = opts.records ?? { current: listTaskRecords(config), archived: opts.archived ? listArchivedRecords(config) : [] };
   const openRemote = opts.remoteCachedOnly ? scanned.current.filter(record => record.host && !record.closed && !record.cancelled) : [];
-  const sampledHosts = new Map([...new Set(openRemote.map(record => record.host!))].map(host => [host, ctx.hosts.sample(host)]));
-  const sampledWindows = openRemote.flatMap(record => {
-    const sample = sampledHosts.get(record.host!);
-    if (!sample || sample.tasks[record.window] !== hostSampleIdentity(record)) return [];
-    return sample.windows.filter(info => info.plain === record.window);
-  });
+  const sampledHosts = new Map([...new Set(openRemote.map(record => record.host!))].map(host => [host, ctx.hosts.sampledTasks(host)]));
+  const sampledTasks = new Map(openRemote.map(record => {
+    const sample = sampledHosts.get(record.host!)?.[record.window];
+    return [record.window, sample?.identity === hostSampleIdentity(record) ? sample : undefined];
+  }));
+  const sampledWindows = [...sampledTasks.values()].flatMap(sample => sample?.window ? [sample.window] : []);
   const [local, remote, markers] = await Promise.all([
     ctx.localTmux.windows(), opts.remoteCachedOnly ? sampledWindows : ctx.hosts.windows(opts.cachedOnly, scanned.current),
     opts.watchPanes ? ctx.localTmux.paneMarkers() : undefined,
@@ -325,9 +325,8 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
     }
     if (!archived) knownWindows.add(record.window);
     const remoteWatch = record.host && opts.remoteCachedOnly && !archived && !record.closed && !record.cancelled;
-    const hostSample = remoteWatch ? sampledHosts.get(record.host!) : undefined;
-    const sampledAttempt = hostSample && hostSample.tasks[record.window] === hostSampleIdentity(record);
-    const awaitingSample = remoteWatch && !sampledAttempt;
+    const hostSample = remoteWatch ? sampledTasks.get(record.window) : undefined;
+    const awaitingSample = remoteWatch && !hostSample;
     let unreachable = !!record.host && !record.closed && !record.cancelled && !archived && ctx.hosts.connection(record.host).unreachable;
     // Lack of a listing for this attempt is not evidence that its window vanished.
     let alive = live.has(record.window) && !awaitingSample || unreachable || !!(awaitingSample && record.started);
@@ -395,7 +394,7 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
       } else {
         let screen;
         try {
-          if (record.host && opts.remoteCachedOnly) screen = sampledAttempt ? hostSample?.screens[record.window] : undefined;
+          if (record.host && opts.remoteCachedOnly) screen = hostSample?.screen;
           else if (record.host && opts.cachedOnly) screen = ctx.hosts.cachedCapture(record.host, record.window);
           else screen = sampled?.pending ? await sampled.pending : await scheduleCapture(() => (record.host ? tmux : ctx.localTmux).capture(record.window, undefined, infos, record.windowId));
         }
@@ -577,7 +576,7 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
       lastLine: lastContentLine(screenText, settings.footerPatterns),
       progress,
       collide: [],
-      hint: [offSpeed ? speedHint(speed!, allowedSpeed!) : null, unreachable ? `${ctx.hosts.connection(record.host!).detail}; retry at ${new Date(ctx.hosts.connection(record.host!).retryAt).toISOString()}` : null, record.host ? remoteAttachHint(config, record) : null, remoteWatch && !unreachable ? hostSampleNote(record.host!, sampledAttempt ? hostSample?.at : undefined, runner.now()) : null, lossHint,
+      hint: [offSpeed ? speedHint(speed!, allowedSpeed!) : null, unreachable ? `${ctx.hosts.connection(record.host!).detail}; retry at ${new Date(ctx.hosts.connection(record.host!).retryAt).toISOString()}` : null, record.host ? remoteAttachHint(config, record) : null, remoteWatch && !unreachable ? hostSampleNote(record.host!, hostSample?.at, runner.now()) : null, lossHint,
         !alive && !historical && (record.agent === 'claude' || record.agent === 'glm') ? sessionEndHint(config, record) : null,
         launchExit ? launchExitText(launchExit) : paneExit !== undefined ? `kod wyjścia ${paneExit ?? 'n/d'}; watch zachowa ekran wyjścia` : null,
         reportCandidate && reportCandidate !== record.report && !reportState.exists ? `Raport poza ścieżką kanoniczną; użyj report_from ze ścieżką ${reportCandidate}` : null, writeFailure ? `State write failed: ${writeFailure.reason}; old TASK.md preserved` : startupDialog ? record.promptError : unconfirmed ? record.promptError : record.promptDelivery === 'confirming' || record.promptDelivery === 'sending' ? (deliveryNote(record) ?? 'dostarczenie niepotwierdzone – sprawdzam; watch confirms within delivery_confirm_s') : record.promptDelivery === 'pending' ? 'original prompt pending; watch sends it once after folder trust and empty ready input' : stateHint(record.task, state, record.pin === true, record.supersededBy), !record.reportConfirmed && record.reportSource && path.normalize(record.reportSource) !== path.normalize(record.report) ? `raport pochodzi z kopii ${record.reportSource} – sprawdź` : null, record.reviewFreshness].filter(Boolean).join('; ') || null,

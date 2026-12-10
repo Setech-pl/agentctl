@@ -1018,3 +1018,24 @@ it('HOSTGCRECOVER0319: GC follows the current probe even with an older offline t
   await refresh();
   assert.equal(plans, 2);
 });
+
+it('WATCHPEER0319: a failed pane read leaves other tasks on the same host fresh', async t => {
+  const w = world();
+  const stalled = seedTask(w.config, 'R-1', { host: 'pc' });
+  const healthy = seedTask(w.config, 'R-2', { host: 'pc' });
+  const stalledPane = w.tmux.add(stalled.window, 'Working (esc to interrupt)\n');
+  w.tmux.add(healthy.window, 'Working (esc to interrupt)\n');
+  const memory = new WatchMemory(), notifier = { notify: async () => {} };
+  await watchTick(w.ctx, memory, notifier);
+  await w.runner.sleep(61_000);
+  const exec = w.runner.exec.bind(w.runner);
+  t.mock.method(w.runner, 'exec', (cmd: string, args: string[], opts?: ExecOptions) =>
+    cmd === 'ssh' && args.at(-1)?.includes('tmux capture-pane') && args.at(-1)?.includes(stalledPane.id)
+      ? Promise.resolve({ code: 1, stdout: '', stderr: 'pane unavailable' })
+      : exec(cmd, args, opts));
+  await watchTick(w.ctx, memory, notifier);
+  const row = (task: string) => memory.rows?.find(item => item.task === task);
+  assert.match(row(stalled.task)?.hint ?? '', /próbka hosta pc sprzed \d+ s/);
+  assert.equal(row(healthy.task)?.window, 'alive');
+  assert.doesNotMatch(row(healthy.task)?.hint ?? '', /próbk[ai] hosta/);
+});
