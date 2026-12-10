@@ -414,6 +414,8 @@ Zadania można grupować pod wybraną nazwą: `cohort: sprint-1` w specu, `--coh
 
 `agentctl usage [--cohort X] [--since 7d] [--json] [--clip] [--fresh]` odpowiada na dwa pytania, zanim rozdasz więcej pracy: ile tokenów zużywają zadania i jak blisko limitów są plany Claude Code i Codexa. Czego dostawca nie mówi, to **n/d**; żadna liczba nigdy nie jest szacowana.
 
+Od 0.27.16 (USAGEHOST0321) zadanie działające na innym hoście (`host:`), bez logu sesji czytelnego na tym komputerze, pokazuje `n/d (host <nazwa>)` i wiersz `Usage of <zadanie> not read from host <nazwa>`; `--json` zawiera `unreadHost`. Jego tokeny są nieznane, a nie zerowe: logi sesji Claude (`~/.claude/projects`) tamtego hosta nie są czytane.
+
 Od 0.27.5 działający watch prowadzi `<state_dir>/usage-snapshot.json`: odczyty planów i tokeny zadań z ostatnich 35 dni, odświeżane najwyżej co 2 minuty przez zliczanie, które ustępuje innym etapom watch. `usage` (CLI i MCP) odpowiada z niego w kilka milisekund i podaje jego wiek; `--fresh`, `--since` dłuższe niż 35 dni, migawka starsza niż 15 minut albo brak watch oznaczają pełny odczyt logów sesji. Gdy skończy się budżet odpowiedzi MCP, `usage` zwraca ostatnią migawkę (do doby, z wiekiem) zamiast kolejki.
 
 **Co dają źródła.** Sprawdzone na Claude Code 2.1.309 i Codex 0.166.0 (formaty są własne agentów, nie udokumentowanym interfejsem: mogą się zmienić).

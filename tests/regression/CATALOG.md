@@ -11,6 +11,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
 | SENDCLEAR0321 | `send "/clear"` to Claude stayed confirming forever (no hook, no transcript) and held every later message; withdrawing it only marked it stale. | `tests/sendclear0321.test.ts` (`^SENDCLEAR0321:`) | 0.27.16 | fails on v0.27.10 (3 failing of 6) |
+| USAGEHOST0321 | `agentctl usage` showed Claude tasks on another host as 0 sessions/n/d without saying their logs were not read from that host. | `tests/usagehost0321.test.ts` (`^USAGEHOST0321:`) | 0.27.16 | fails on v0.27.10 (1 failing of 1) |
 | RECORD0323 | Record scans could miss edits to the target of a symlinked TASK.md. | `tests/tickblock0322.test.ts` (`^RECORD0323:`) | 0.27.15 | fails on d761baf64d36bfce408c20a5f867c7498a5cae69 (1 failing of 1) |
 | PIDLOCK0323 | A stale admission lock can carry the PID now assigned to the process attempting recovery. | `tests/tickblock0322-lock.test.ts` (`^PIDLOCK0323:`) | 0.27.15 | fails on d761baf64d36bfce408c20a5f867c7498a5cae69 (1 failing of 1) |
 | RECOVER0323 | Interrupted checkouts need repair without discarding existing file edits, staged changes or local commits. | `tests/disk0248.test.ts` (`^RECOVER0323:`) | 0.27.15 | fails on d761baf64d36bfce408c20a5f867c7498a5cae69 (1 failing of 1) |

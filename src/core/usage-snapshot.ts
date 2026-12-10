@@ -38,6 +38,7 @@ export interface UsageSnapshotTask {
   buckets: Record<string, Tokens>;
   observed?: TaskUsage['observed'];
   warning?: string;
+  unreadHost?: string;
   /** The row the watch had for the task when the snapshot was written (state for the report, when no fresh watch snapshot has rows). */
   row?: Pick<StatusRow, 'state' | 'closed' | 'cancelled' | 'window'>;
 }
@@ -105,7 +106,7 @@ async function writeUsageSnapshot(ctx: Context, records: readonly TaskRecord[], 
     const row = byTask.get(record.task) ?? before.get(record.task)?.row;
     return {
       task: record.task, agent: record.agent, model: record.model, ...(record.cohort !== undefined ? { cohort: record.cohort } : {}),
-      sessions: u?.sessions ?? 0, buckets, ...(u?.observed ? { observed: u.observed } : {}), ...(u?.warning ? { warning: u.warning } : {}),
+      sessions: u?.sessions ?? 0, buckets, ...(u?.observed ? { observed: u.observed } : {}), ...(u?.warning ? { warning: u.warning } : {}), ...(u?.unreadHost ? { unreadHost: u.unreadHost } : {}),
       ...(row ? { row: { state: row.state, closed: row.closed, cancelled: row.cancelled, window: row.window } } : {}),
     };
   });
