@@ -356,7 +356,8 @@ export async function refreshHostHealth(ctx: Context, forceSample = false, budge
   let probed: string[] | undefined;
   const sample = (async () => {
     const [local, remote] = await Promise.all([probeLocalHost(ctx.runner, ctx.config), probeHosts(ctx.runner, ctx.config.hosts, ctx.config, { timeoutMs: 5000 })]);
-    probed = remote.filter(host => host.state === 'reachable').map(host => host.name);
+    // Reachability shown in the UI tolerates a failed ping. A GC scan requires a successful ping this round.
+    probed = remote.filter(host => host.state === 'reachable' && host.reachabilityFailures === 0).map(host => host.name);
     await writeHostsCache(ctx.runner, [local, ...remote]);
   })();
   try {
@@ -366,7 +367,7 @@ export async function refreshHostHealth(ctx: Context, forceSample = false, budge
   // WATCHSTALL0318: the remote GC measurement (an SSH `node -e` walking the host's work dir, plus a synchronous read of every task's
   // report here) ran after every 30 s sample, also against a host that had just failed its probe. It runs for the hosts this sample
   // found reachable, at most once per REMOTE_GC_PLAN_EVERY_MS each; gc previews accept its cache for REMOTE_GC_CACHE_MAX_AGE_MS.
-  const due = (probed ?? []).filter(host => !ctx.hosts.connection(host).unreachable && now - (remoteGcPlannedAt.get(`${key}\0${host}`) ?? -Infinity) >= REMOTE_GC_PLAN_EVERY_MS);
+  const due = (probed ?? []).filter(host => now - (remoteGcPlannedAt.get(`${key}\0${host}`) ?? -Infinity) >= REMOTE_GC_PLAN_EVERY_MS);
   if (due.length && !remoteGcPlanning.has(key)) {
     remoteGcPlanning.add(key);
     for (const host of due) remoteGcPlannedAt.set(`${key}\0${host}`, now);

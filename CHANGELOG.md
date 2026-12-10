@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- HOSTGCRECOVER0319: Remote GC measurements resume once the host probe succeeds, even when old task state still marks the host offline. / Pomiary zdalnego GC są wznawiane po udanej próbie połączenia, nawet jeśli zapisany stan zadań nadal wskazuje, że host jest niedostępny.
+
 - WATCHSAMPLE0319: Watch keeps the previous host sample when a remote read fails and marks an unsampled attempt as unconfirmed. Shutdown cancels the sampler's SSH commands. / Watch zachowuje poprzednią próbkę po błędzie odczytu zdalnego i oznacza stan nieodczytanej próby jako niepotwierdzony. Zatrzymanie watch przerywa polecenia SSH próbkowania.
 
 - BOARDIDLE0318: An idle board does near-zero work. A board started while the watch is alive but its data is old shows the watch snapshot with the stale marker instead of running its own full collection (current + archive + tokens); a board action can still ask for one. The board no longer reads package.json or the provider holds on every frame and parses each new watch snapshot once. / Bezczynny board prawie nie zużywa CPU. Board uruchomiony, gdy watch działa, ale jego dane są stare, pokazuje migawkę watch ze znacznikiem nieaktualności zamiast własnego pełnego zbierania (bieżące + archiwum + tokeny); akcja na boardzie nadal może je wywołać. Board nie czyta już package.json ani blokad dostawców przy każdej klatce i parsuje każdą nową migawkę watch jeden raz.

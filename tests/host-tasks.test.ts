@@ -984,3 +984,37 @@ it('WATCHSAMPLE0319: failed remote capture cannot refresh a sample; recovery mir
   assert.doesNotMatch(row()?.hint ?? '', /próbk[ai] hosta/);
   assert.equal(w.pastes.length, pastes);
 });
+
+it('HOSTGCRECOVER0319: GC follows the current probe even with an older offline task connection', async t => {
+  const { refreshHostHealth } = await import('../src/core/disk.ts');
+  const w = world(); await startAtTrust(w);
+  // There are only closed records, so the task sampler will never update this backoff.
+  await setHeaderFields(w.runner, taskFile(w.config, w.record().window), { closed: true });
+  w.ctx.hosts.connection('pc').unreachable = true;
+  const exec = w.runner.exec.bind(w.runner);
+  let plans = 0;
+  t.mock.method(w.runner, 'exec', (cmd: string, args: string[], opts?: ExecOptions) => {
+    if (cmd === 'ssh' && opts?.input && JSON.parse(opts.input).olderThanMs) plans++;
+    return exec(cmd, args, opts);
+  });
+  const refresh = async () => {
+    await refreshHostHealth(w.ctx);
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  await writeHostsCache(w.runner, []);
+  await w.runner.sleep(31_000);
+  w.offline(true);
+  await refresh();
+  assert.equal(plans, 0);
+
+  await w.runner.sleep(31_000);
+  w.offline(false);
+  await refresh();
+  assert.equal(plans, 1);
+  await w.runner.sleep(31_000);
+  await refresh();
+  assert.equal(plans, 1);
+  await w.runner.sleep(10 * 60_000);
+  await refresh();
+  assert.equal(plans, 2);
+});

@@ -49,6 +49,7 @@ export const QUARANTINE: QuarantineEntry[] = [];
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'HOSTGCRECOVER0319', fixedIn: '0.27.14', symptom: 'Old task-connection backoff prevented GC measurements after a successful host probe.', scenarios: [s('host-tasks.test.ts', '^HOSTGCRECOVER0319:')] },
   { id: 'WATCHSAMPLE0319', fixedIn: '0.27.14', symptom: 'A failed pane capture could make a remote host sample appear fresh.', scenarios: [s('host-tasks.test.ts', '^WATCHSAMPLE0319:')] },
   { id: 'BOARDIDLE0318', fixedIn: '0.27.14', proofAgainst: 'v0.27.10', symptom: 'A board started while the watch published only stale data ran its own full collection and re-read package.json, provider holds and the snapshot on every frame (107.8% CPU, 520 MB RSS for 7 min).', scenarios: [s('boardidle0318.test.ts', '^BOARDIDLE0318:')] },
   { id: 'WATCHSTALL0318', fixedIn: '0.27.14', proofAgainst: 'v0.27.10', symptom: 'With a flapping remote host the watch stayed alive but published no fresh snapshot for 57 min: status collection (and so the snapshot) waited on SSH reads of the host.', scenarios: [s('host-tasks.test.ts', '^WATCHSTALL0318:')] },

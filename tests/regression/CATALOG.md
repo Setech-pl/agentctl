@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| HOSTGCRECOVER0319 | Old task-connection backoff prevented GC measurements after a successful host probe. | `tests/host-tasks.test.ts` (`^HOSTGCRECOVER0319:`) | 0.27.14 | fails on v0.27.13 (1 failing of 1) |
 | WATCHSAMPLE0319 | A failed pane capture could make a remote host sample appear fresh. | `tests/host-tasks.test.ts` (`^WATCHSAMPLE0319:`) | 0.27.14 | fails on v0.27.13 (1 failing of 1) |
 | BOARDIDLE0318 | A board started while the watch published only stale data ran its own full collection and re-read package.json, provider holds and the snapshot on every frame (107.8% CPU, 520 MB RSS for 7 min). | `tests/boardidle0318.test.ts` (`^BOARDIDLE0318:`) | 0.27.14 | fails on v0.27.10 (1 failing of 1) |
 | WATCHSTALL0318 | With a flapping remote host the watch stayed alive but published no fresh snapshot for 57 min: status collection (and so the snapshot) waited on SSH reads of the host. | `tests/host-tasks.test.ts` (`^WATCHSTALL0318:`) | 0.27.14 | fails on v0.27.10 (1 failing of 1) |

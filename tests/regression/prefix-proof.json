@@ -1162,6 +1162,16 @@
       "HOSTCLI0278-VERSION: the CLI version probe never reports a tag line as the version"
     ]
   },
+  "HOSTGCRECOVER0319": {
+    "rev": "v0.27.13",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "HOSTGCRECOVER0319: GC follows the current probe even with an older offline task connection",
+      "HOSTGCRECOVER0319: GC follows the current probe even with an older offline task connection"
+    ]
+  },
   "HOTFIX0263-DISK": {
     "rev": "v0.26.0",
     "outcome": "FAILS",
