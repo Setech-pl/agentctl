@@ -10,28 +10,24 @@ interface LockOwner { pid: number; task: string; at: string; start: string }
 /**
  * TICKBLOCK0322-LOCK: the identity of a running process: its start time (Linux /proc stat ticks since boot, elsewhere `ps -o lstart`)
  * and whether it is a zombie. A PID that answers `kill(pid, 0)` may be a recycled PID of another process or a killed, unreaped watch:
- * neither holds the lock. Undefined when the process is gone or its identity cannot be read. Probes are reused for one second.
+ * neither holds the lock. Undefined when the process is gone or its identity cannot be read.
  */
-const identities = new Map<number, { at: number; identity: { start: string; zombie: boolean } | undefined }>();
 export function processIdentity(pid: number): { start: string; zombie: boolean } | undefined {
-  const known = identities.get(pid);
-  const now = Date.now();
-  if (known && now >= known.at && now - known.at < 1000) return known.identity;
-  let identity: { start: string; zombie: boolean } | undefined;
   try {
     if (process.platform === 'linux') {
       const stat = fs.readFileSync(`/proc/${pid}/stat`, 'utf8');
       const fields = stat.slice(stat.lastIndexOf(')') + 2).split(' ');
-      if (fields[19]) identity = { start: fields[19], zombie: fields[0] === 'Z' };
+      if (fields[19]) return { start: fields[19], zombie: fields[0] === 'Z' };
     } else if (process.platform !== 'win32') {
-      const line = execFileSync('ps', ['-o', 'stat=,lstart=', '-p', String(pid)], { encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'] }).trim();
+      const line = execFileSync('ps', ['-p', String(pid), '-o', 'stat=', '-o', 'lstart='], {
+        encoding: 'utf8', timeout: 2000, stdio: ['ignore', 'pipe', 'ignore'],
+        env: { ...process.env, LC_ALL: 'C', TZ: 'UTC0' },
+      }).trim();
       const match = /^(\S+)\s+(.+)$/.exec(line);
-      if (match) identity = { start: match[2]!.replace(/\s+/g, ' '), zombie: match[1]!.startsWith('Z') };
+      if (match) return { start: match[2]!.replace(/\s+/g, ' '), zombie: match[1]!.startsWith('Z') };
     }
   } catch { /* gone, or not readable here */ }
-  if (identities.size > 256) identities.clear();
-  identities.set(pid, { at: now, identity });
-  return identity;
+  return undefined;
 }
 let ownStart: string | undefined;
 const selfStart = (): string | undefined => ownStart ??= processIdentity(process.pid)?.start;
@@ -76,7 +72,7 @@ function recoverDeadOwner(file: string, recovery?: LockRecovery): void {
         try { process.kill(pid, 0); } catch (e) { dead = (e as NodeJS.ErrnoException).code === 'ESRCH'; }
       }
       // A live PID holds the lock only if it is the recorded process: a zombie or a recycled PID (other start time) is reclaimed at once.
-      if (!dead && recovery && pid !== process.pid) {
+      if (!dead && recovery) {
         const identity = processIdentity(pid);
         dead = Boolean(identity && (identity.zombie || owner.start && identity.start !== owner.start));
       }

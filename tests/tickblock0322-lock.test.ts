@@ -50,3 +50,16 @@ it('TICKBLOCK0322-LOCK: start.lock of a dead or recycled holder PID is reclaimed
   fs.rmSync(file, { force: true });
   fs.rmSync(`${file}.owner.json`, { force: true });
 });
+
+it('PIDLOCK0323: a recycled holder PID can now belong to the lock contender', t => {
+  const file = path.join(scratch.sub('self-pid'), 'start.lock');
+  fs.writeFileSync(file, String(process.pid));
+  const { ino, dev } = fs.statSync(file);
+  fs.writeFileSync(`${file}.owner.json`, JSON.stringify({
+    pid: process.pid, task: 'PREVIOUS', at: new Date().toISOString(), start: 'previous-process', ino, dev,
+  }));
+  const recovered = t.mock.fn();
+  const release = fileLock.tryFileLock(file, { task: 'CURRENT', staleMs: 180_000, recovered });
+  assert.ok(release);
+  try { assert.equal(recovered.mock.callCount(), 1); } finally { release(); }
+});
