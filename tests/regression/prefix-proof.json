@@ -1897,6 +1897,16 @@
       "PERF0279: the perf holder is shown with its state, said once after holder_wait_max, freed by its report; exclusive: false shares the host"
     ]
   },
+  "PIDLOCK0323": {
+    "rev": "d761baf64d36bfce408c20a5f867c7498a5cae69",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "PIDLOCK0323: a recycled holder PID can now belong to the lock contender",
+      "PIDLOCK0323: a recycled holder PID can now belong to the lock contender"
+    ]
+  },
   "PLANWAIT0279": {
     "rev": "v0.27.8",
     "outcome": "IMPORT-ERROR",
@@ -2119,6 +2129,16 @@
       "READY0263-RETRY: a task left in needs-attention by \"did not become ready\" is re-armed once its window shows the ready frame",
       "READY0263-RETRY: a readiness timeout of a queued start is transient: one more wait in the same window",
       "READY0263-RETRY: the agent becomes ready after the first 60 s window → the prompt is delivered, no needs-attention"
+    ]
+  },
+  "RECORD0323": {
+    "rev": "d761baf64d36bfce408c20a5f867c7498a5cae69",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "RECORD0323: a scan follows changes to a symlinked TASK.md target",
+      "RECORD0323: a scan follows changes to a symlinked TASK.md target"
     ]
   },
   "RECOVER0323": {
@@ -2919,7 +2939,7 @@
     ]
   },
   "TICKBLOCK0322": {
-    "rev": "v0.27.10",
+    "rev": "d761baf64d36bfce408c20a5f867c7498a5cae69",
     "outcome": "FAILS",
     "failed": 2,
     "passed": 0,
@@ -2931,7 +2951,7 @@
     ]
   },
   "TICKBLOCK0322-LOCK": {
-    "rev": "v0.27.10",
+    "rev": "d761baf64d36bfce408c20a5f867c7498a5cae69",
     "outcome": "FAILS",
     "failed": 1,
     "passed": 0,
