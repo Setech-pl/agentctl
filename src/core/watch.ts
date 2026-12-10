@@ -28,6 +28,7 @@ import { overloadTick } from './overload.ts';
 import { collectDisk, diskTick, refreshHostHealth, type DiskReport } from './disk.ts';
 import { autoGcIdle, hostAutoGc } from './auto-gc.ts';
 import { WATCH_STEP_TIMEOUT_MS, WatchStalled, WatchSteps, type WatchStepObserver } from './watch-steps.ts';
+import { withLocationMemo } from './links.ts';
 import { RealRunner } from './runner.ts';
 import { WATCH_SIZE_TIMEOUT_S, watchMaintenance } from './watch-maintenance.ts';
 import { sampleRemoteHosts } from './host-sampler.ts';
@@ -377,7 +378,12 @@ export interface TickOptions {
  * One poll: collect states, detect transitions, notify and log. Returns the events. A transition that the agent's own event
  * announced a moment ago (see `agentctl event`) is logged but not notified again.
  */
-export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Notifier, options: TickOptions = {}): Promise<WatchEvent[]> {
+export function watchTick(ctx: Context, memory: WatchMemory, notifier: Notifier, options: TickOptions = {}): Promise<WatchEvent[]> {
+  // TICKBLOCK0322: every stage of this tick (and the work it leaves running) shares one path resolution per path.
+  return withLocationMemo(() => watchTickStages(ctx, memory, notifier, options));
+}
+
+async function watchTickStages(ctx: Context, memory: WatchMemory, notifier: Notifier, options: TickOptions): Promise<WatchEvent[]> {
   const isolated = options.backgroundStarts && ctx.runner instanceof RealRunner;
   const stages = new Map<string, { run: (signal: AbortSignal) => Promise<unknown>; needs: string[]; budget?: number }>();
   const executions = new Map<string, Promise<void>>();

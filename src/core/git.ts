@@ -73,7 +73,15 @@ async function recoverCheckout(runner: Runner, dir: string, repo: ResolvedRepo, 
       if (open.code !== 1 || open.stdout.trim() || open.stderr.trim()) throw new AgentctlError(`cannot verify that index.lock is unused for ${worktree}`);
       if (statEntry(indexLock)?.ino === index.ino) fs.unlinkSync(indexLock);
     }
-    if (initializing && initializingLock(locked)) fs.unlinkSync(locked);
+    if (initializing && initializingLock(locked)) {
+      fs.unlinkSync(locked);
+      // TICKBLOCK0322-RESIDUE: Git writes "initializing" before the checkout and removes it after; with it the checkout never finished.
+      // The receipt proves this start created the directory and no agent ran in it, so the tracked files are restored from HEAD.
+      if (mounted && statEntry(path.join(worktree, '.git'))) {
+        const reset = await runner.exec('git', ['-C', worktree, 'reset', '--hard', '--quiet'], { timeoutMs: 600_000 });
+        if (reset.code !== 0) throw gitFailure(`cannot restore interrupted checkout ${worktree}`, reset.stderr);
+      }
+    }
     if (mounted && !statEntry(worktree) && !statEntry(locked) && !statEntry(indexLock)) {
       // Preserve the exact vanished registration for inspection. No repository-wide prune.
       const saved = path.join(dir, 'agentctl-interrupted-worktrees');
