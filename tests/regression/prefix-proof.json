@@ -213,6 +213,18 @@
       "BOARDDEAD0319: a frozen skipped step cannot hide the dead-watch banner"
     ]
   },
+  "BOARDHANG0325": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "BOARDHANG0325-QUEUE: a board refresh describes queued specs without re-listing records or realpath-ing every worktree",
+      "BOARDHANG0325-SOAK: 1500 board refreshes with resizes, clock jumps and keys keep keys answered and per-refresh work flat",
+      "BOARDHANG0325-QUEUE: a board refresh describes queued specs without re-listing records or realpath-ing every worktree",
+      "BOARDHANG0325-SOAK: 1500 board refreshes with resizes, clock jumps and keys keep keys answered and per-refresh work flat"
+    ]
+  },
   "BOARDIDLE0318": {
     "rev": "v0.27.13",
     "outcome": "FAILS",
@@ -1580,9 +1592,9 @@
     "failed": 2,
     "passed": 1,
     "failing": [
-      "P64 the \"↳\" echo of the exact pending prompt classifies as queued in the agent; another text does not",
+      "P64 the \"\u21b3\" echo of the exact pending prompt classifies as queued in the agent; another text does not",
       "P64 a visible Codex-queued message stays pending past delivery_confirm_s; the transcript confirms when the turn takes it",
-      "P64 the \"↳\" echo of the exact pending prompt classifies as queued in the agent; another text does not",
+      "P64 the \"\u21b3\" echo of the exact pending prompt classifies as queued in the agent; another text does not",
       "P64 a visible Codex-queued message stays pending past delivery_confirm_s; the transcript confirms when the turn takes it"
     ]
   },
@@ -1650,7 +1662,7 @@
     "failed": 8,
     "passed": 2,
     "failing": [
-      "the POP-E1 shape: first line NO-GO, outputs PASS — the first line wins and both are shown",
+      "the POP-E1 shape: first line NO-GO, outputs PASS \u2014 the first line wins and both are shown",
       "every accepted first-line form is recognised (labelled or bare, any case)",
       "a consistent review (GO + outputs PASS) shows the first line and flags nothing",
       "status, get_report and pull_ready of the POP-E1 shape take the first line",
@@ -1816,7 +1828,7 @@
     "passed": 0,
     "failing": [
       "P92: Kimi start screen with a rotating footer tip takes the first prompt: one paste, one Enter, verified by the wire turn.prompt",
-      "P92: Kimi folding the paste into \"[paste #1 …]\" before Enter keeps the delivery: the newer image of our own paste replaces the first",
+      "P92: Kimi folding the paste into \"[paste #1 \u2026]\" before Enter keeps the delivery: the newer image of our own paste replaces the first",
       "P92: a Kimi screen that keeps changing gets no Enter in that pass; the next watch pass presses it once the screen holds still",
       "P92: a Kimi start screen still being drawn gets no paste; the next pass pastes into the settled composer",
       "P92: Kimi start screen with a rotating footer tip takes the first prompt: one paste, one Enter, verified by the wire turn.prompt"
@@ -1867,9 +1879,9 @@
     "failed": 11,
     "passed": 1,
     "failing": [
-      "glm: theme picker → needs-input with a clear line, notified, window kept; the owner finishes it, trust and the prompt follow by themselves",
-      "claude: theme picker → needs-input with a clear line, notified, window kept; the owner finishes it, trust and the prompt follow by themselves",
-      "the theme list line \"❯ ✔ Dark mode\" is not the ready prompt; the trust and numbered menus never were",
+      "glm: theme picker \u2192 needs-input with a clear line, notified, window kept; the owner finishes it, trust and the prompt follow by themselves",
+      "claude: theme picker \u2192 needs-input with a clear line, notified, window kept; the owner finishes it, trust and the prompt follow by themselves",
+      "the theme list line \"\u276f \u2714 Dark mode\" is not the ready prompt; the trust and numbered menus never were",
       "a start at the picker returns \"dialog\" from waitForReady at once, and not after ready_timeout",
       "P95: first-run onboarding of a fresh Claude config (glm wrapper) is a wait for the owner, not a failed start"
     ]
@@ -2098,11 +2110,11 @@
     "failed": 3,
     "passed": 0,
     "failing": [
-      "READY0263-QUEUED: the agent stays busy past delivery_confirm_s without hook/transcript → confirming, queued in agent",
-      "READY0263-QUEUED: a busy delivery an older release left in \"Prompt delivery not confirmed\" goes back to queued – unconfirmed",
-      "READY0263-QUEUED: a follow-up sent to a busy agent is \"queued – unconfirmed\" past delivery_confirm_s, never needs-attention",
-      "READY0263-QUEUED: the agent stays busy past delivery_confirm_s without hook/transcript → confirming, queued in agent",
-      "READY0263-QUEUED: a busy delivery an older release left in \"Prompt delivery not confirmed\" goes back to queued – unconfirmed"
+      "READY0263-QUEUED: the agent stays busy past delivery_confirm_s without hook/transcript \u2192 confirming, queued in agent",
+      "READY0263-QUEUED: a busy delivery an older release left in \"Prompt delivery not confirmed\" goes back to queued \u2013 unconfirmed",
+      "READY0263-QUEUED: a follow-up sent to a busy agent is \"queued \u2013 unconfirmed\" past delivery_confirm_s, never needs-attention",
+      "READY0263-QUEUED: the agent stays busy past delivery_confirm_s without hook/transcript \u2192 confirming, queued in agent",
+      "READY0263-QUEUED: a busy delivery an older release left in \"Prompt delivery not confirmed\" goes back to queued \u2013 unconfirmed"
     ]
   },
   "READY0263-RECAPTURE": {
@@ -2111,11 +2123,11 @@
     "failed": 2,
     "passed": 0,
     "failing": [
-      "READY0263-RECAPTURE: the fourth capture (after the deadline) is ready → ready, not a failure",
+      "READY0263-RECAPTURE: the fourth capture (after the deadline) is ready \u2192 ready, not a failure",
       "READY0263-RECAPTURE: a prompt drawn in the last interval is seen by one more capture before the wait gives up",
-      "READY0263-RECAPTURE: the ready timeout scales with load1/cores (load 54 on 18 cores → 180 s)",
+      "READY0263-RECAPTURE: the ready timeout scales with load1/cores (load 54 on 18 cores \u2192 180 s)",
       "READY0263-RECAPTURE: the ready timeout scales with the machine load",
-      "READY0263-RECAPTURE: the fourth capture (after the deadline) is ready → ready, not a failure"
+      "READY0263-RECAPTURE: the fourth capture (after the deadline) is ready \u2192 ready, not a failure"
     ]
   },
   "READY0263-RETRY": {
@@ -2124,11 +2136,11 @@
     "failed": 3,
     "passed": 0,
     "failing": [
-      "READY0263-RETRY: the agent becomes ready after the first 60 s window → the prompt is delivered, no needs-attention",
+      "READY0263-RETRY: the agent becomes ready after the first 60 s window \u2192 the prompt is delivered, no needs-attention",
       "READY0263-RETRY: a second timeout is a failed start: needs-attention with the screen, nothing pasted",
       "READY0263-RETRY: a task left in needs-attention by \"did not become ready\" is re-armed once its window shows the ready frame",
       "READY0263-RETRY: a readiness timeout of a queued start is transient: one more wait in the same window",
-      "READY0263-RETRY: the agent becomes ready after the first 60 s window → the prompt is delivered, no needs-attention"
+      "READY0263-RETRY: the agent becomes ready after the first 60 s window \u2192 the prompt is delivered, no needs-attention"
     ]
   },
   "RECORD0323": {
@@ -2836,9 +2848,9 @@
     "passed": 0,
     "failing": [
       "SENDENTER0300: busy Claude swallows four Enters during redraws: watch retries the exact paste, Claude queues it, the hook confirms; one paste, no key on foreign or torn frames",
-      "SENDENTER0300: Codex starts a turn under the paste and swallows three Tabs: watch queues it with Tab (↳), the notify confirms; one paste",
+      "SENDENTER0300: Codex starts a turn under the paste and swallows three Tabs: watch queues it with Tab (\u21b3), the notify confirms; one paste",
       "SENDENTER0300: slow machine, idle Claude: the Enter is taken after the call gave up; the record stops saying \"in the field\", no further key, the late hook confirms",
-      "SENDENTER0300: slow machine, busy Claude takes the message late with no queue sign; the hook only after delivery_confirm_s: queued-in-agent, never the prod \"nie dostarczono … no acknowledgement\"",
+      "SENDENTER0300: slow machine, busy Claude takes the message late with no queue sign; the hook only after delivery_confirm_s: queued-in-agent, never the prod \"nie dostarczono \u2026 no acknowledgement\"",
       "SENDENTER0300: an Enter that never takes: 7 keys in all with backoff, then one needs-attention naming send --enter-only, one journal line"
     ]
   },
@@ -2897,11 +2909,11 @@
     "failed": 3,
     "passed": 0,
     "failing": [
-      "SPEED0278-FOOTER: preamble, agent text and codex/… branch names on screen give no speed reading",
+      "SPEED0278-FOOTER: preamble, agent text and codex/\u2026 branch names on screen give no speed reading",
       "SPEED0278-FOOTER: a real Codex footer row is still read",
       "SPEED0278-FOOTER: a hold written by the 0.27.7 detector no longer stops Codex starts; a new reading still holds",
       "SPEED0278-FOOTER",
-      "SPEED0278-FOOTER: preamble, agent text and codex/… branch names on screen give no speed reading"
+      "SPEED0278-FOOTER: preamble, agent text and codex/\u2026 branch names on screen give no speed reading"
     ]
   },
   "SSHPROBE0299": {
@@ -2944,9 +2956,9 @@
     "failed": 2,
     "passed": 0,
     "failing": [
-      "TICKBLOCK0322-LINKS: one watch tick resolves each path once, independent of queued specs × link references × records",
+      "TICKBLOCK0322-LINKS: one watch tick resolves each path once, independent of queued specs \u00d7 link references \u00d7 records",
       "TICKBLOCK0322-PUBLISH: with 1300 records a background tick publishes a complete snapshot and reads each TASK.md at most once",
-      "TICKBLOCK0322-LINKS: one watch tick resolves each path once, independent of queued specs × link references × records",
+      "TICKBLOCK0322-LINKS: one watch tick resolves each path once, independent of queued specs \u00d7 link references \u00d7 records",
       "TICKBLOCK0322-PUBLISH: with 1300 records a background tick publishes a complete snapshot and reads each TASK.md at most once"
     ]
   },

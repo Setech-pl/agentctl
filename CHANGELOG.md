@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- BOARDHANG0325: A long-running `agentctl board` no longer stops answering keys as the archive grows. Each refresh described the queue outside any path-lookup scope, so every queued spec listed all task records again and resolved every known worktree once per project link (600 records and 12 queued specs: 29,184 `realpath` calls, about 1.1 s of blocked main thread per refresh). Queue descriptions outside a watch tick now share one lookup scope for a minute and the link owner index is built once per scope (0 `realpath` calls, about 30 ms per refresh). / Długo działający `agentctl board` nie przestaje już reagować na klawisze wraz z rosnącym archiwum. Każde odświeżenie opisywało kolejkę poza zakresem pamięci ścieżek, więc każda specyfikacja w kolejce ponownie listowała wszystkie rekordy i rozwiązywała każdy znany worktree raz na link projektu (600 rekordów i 12 wpisów: 29 184 wywołania `realpath`, ok. 1,1 s zablokowanego wątku na odświeżenie). Opisy kolejki poza cyklem watch dzielą teraz jeden zakres przez minutę, a indeks właścicieli linków powstaje raz na zakres (0 wywołań `realpath`, ok. 30 ms na odświeżenie).
+
 ## [0.27.15] - 2026-12-10
 
 - RECORD0323: Record scans track edits to the target of a symlinked TASK.md. / Skan rekordów śledzi zmiany w docelowym pliku dowiązania TASK.md.

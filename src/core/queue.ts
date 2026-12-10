@@ -25,7 +25,7 @@ import { closeFailedStartWindow, keepFailedWindow, LaunchExited, saveStartFailur
 import { withFileLock } from './file-lock.ts';
 import { fileVersion } from './file-version.ts';
 import { reportPathWarnings } from './report-path.ts';
-import { missingLinkTargets, checkLinkTargets, withoutLocationMemo } from './links.ts';
+import { missingLinkTargets, checkLinkTargets, inLocationMemo, withoutLocationMemo } from './links.ts';
 import type { OutputVerdict } from './outputs.ts';
 import { redactQueue } from './mcp-redact.ts';
 import { checkRetryWorktrees, interruptedWorktreeVolume, recoverInterruptedWorktrees } from './git.ts';
@@ -999,7 +999,17 @@ export function waitingPerfReservation(config: GlobalConfig, host: string, now: 
     entry.status === 'queued' && entry.perfWaitSince && !perfExpired(config, entry, now))?.task;
 }
 
-export function describeQueue(config: GlobalConfig, entries: QueueEntry[], live: { window?: string; owner?: string; host?: string; agent?: AgentName; counted?: boolean; perf?: boolean; reportReady?: boolean }[], rows: StatusRow[] = [], nowMs: number = Date.now()): QueueView[] {
+type QueueLive = { window?: string; owner?: string; host?: string; agent?: AgentName; counted?: boolean; perf?: boolean; reportReady?: boolean };
+/**
+ * BOARDHANG0325: the board describes the queue on every refresh, outside a watch tick's location scope. Without a scope of its own every
+ * queued spec listed all current and archived records again and realpath'ed each known worktree once per project link (1.1 s of
+ * synchronous work per refresh with 600 records and 12 queued specs): keys waited behind it, more so as the archive grew. Outside a
+ * tick, refreshes within a minute share one scope (inLocationMemo), so a steady refresh lists and resolves nothing again.
+ */
+export function describeQueue(config: GlobalConfig, entries: QueueEntry[], live: QueueLive[], rows: StatusRow[] = [], nowMs: number = Date.now()): QueueView[] {
+  return inLocationMemo(() => describeQueueIn(config, entries, live, rows, nowMs), nowMs);
+}
+function describeQueueIn(config: GlobalConfig, entries: QueueEntry[], live: QueueLive[], rows: StatusRow[], nowMs: number): QueueView[] {
   const redact = secretRedactor([config, process.env, ...queueDiagnosticSources(entries)]);
   const failed = new Set(entries.filter((e) => e.status === 'failed').map((e) => e.task));
   const used: Record<AgentName, number> = perProvider(activeProviders(config), () => 0);
