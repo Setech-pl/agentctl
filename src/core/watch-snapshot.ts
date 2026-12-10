@@ -37,7 +37,7 @@ export function watchSnapshotWarning(at: number, now: number): string | undefine
   if (now - at > WATCH_STALE_MS) return `watch nie odpowiada od ${Math.floor((now - at) / 60_000)} min – agentctl watch --tmux --restart`;
 }
 
-interface SnapshotTimes { at: number | undefined; publishedAt: number | undefined; degraded: string | undefined }
+export interface SnapshotTimes { at: number | undefined; publishedAt: number | undefined; degraded: string | undefined }
 const cached = new Map<string, SnapshotTimes & { version: string }>();
 
 /** BOARDIDLE0318: the three times from one read; a caller that needs more than one asks once (a racy-recent file is not cached). */
@@ -48,25 +48,24 @@ export function watchSnapshotTimes(config: GlobalConfig): SnapshotTimes | undefi
     const known = cached.get(file);
     if (known && known.version === version) return known;
     const snap = JSON.parse(fs.readFileSync(file, 'utf8'));
-    const at = snap.version === 1 && Number.isFinite(snap.at) ? snap.at as number : undefined;
-    const publishedAt = at !== undefined && Number.isFinite(snap.degraded_at) ? Math.max(at, snap.degraded_at) : at;
-    const degraded = at !== undefined && typeof snap.degraded === 'string' ? snap.degraded as string : undefined;
-    if (version) cached.set(file, { version, at, publishedAt, degraded });
-    return { at, publishedAt, degraded };
+    const times = snapshotTimes(snap);
+    if (version) cached.set(file, { version, ...times });
+    return times;
   } catch { return undefined; }
 }
 
-/**
- * BOARDIDLE0318: a reader that already parsed the snapshot (the board) hands its times over, so the health check does not parse the
- * same (large) file a second time. `stat` is the one taken before the read.
- */
-export function rememberWatchSnapshot(config: GlobalConfig, stat: fs.BigIntStats, snap: Record<string, unknown>): void {
+/** A reader that already holds the rows can judge freshness from the same publication. */
+export function snapshotTimes(snap: Record<string, unknown> | null): SnapshotTimes {
+  const at = snap?.version === 1 && Number.isFinite(snap.at) ? snap.at as number : undefined;
+  const publishedAt = at !== undefined && snap && Number.isFinite(snap.degraded_at) ? Math.max(at, snap.degraded_at as number) : at;
+  const degraded = at !== undefined && snap && typeof snap.degraded === 'string' ? snap.degraded : undefined;
+  return { at, publishedAt, degraded };
+}
+
+/** Share a board parse with readers that only need the times. */
+export function rememberWatchSnapshot(config: GlobalConfig, stat: fs.BigIntStats, times: SnapshotTimes): void {
   const version = fileVersion(stat);
-  if (!version) return;
-  const at = snap.version === 1 && Number.isFinite(snap.at) ? snap.at as number : undefined;
-  const publishedAt = at !== undefined && Number.isFinite(snap.degraded_at) ? Math.max(at, snap.degraded_at as number) : at;
-  const degraded = at !== undefined && typeof snap.degraded === 'string' ? snap.degraded : undefined;
-  cached.set(watchSnapshotPath(config), { version, at, publishedAt, degraded });
+  if (version) cached.set(watchSnapshotPath(config), { version, ...times });
 }
 
 /** Time of the status data and time of the last publication serve different diagnostics. */

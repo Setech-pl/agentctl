@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- BOARDDEAD0319: The board gives a stopped watch's stale-publication warning priority over the last skipped stage. / Board pokazuje ostrzeżenie o nieaktualnej publikacji zatrzymanego watcha przed komunikatem o ostatnim pominiętym etapie.
+
 - HOSTGCRECOVER0319: Remote GC measurements resume once the host probe succeeds, even when old task state still marks the host offline. / Pomiary zdalnego GC są wznawiane po udanej próbie połączenia, nawet jeśli zapisany stan zadań nadal wskazuje, że host jest niedostępny.
 
 - WATCHSAMPLE0319: Watch keeps the previous host sample when a remote read fails and marks an unsampled attempt as unconfirmed. Shutdown cancels the sampler's SSH commands. / Watch zachowuje poprzednią próbkę po błędzie odczytu zdalnego i oznacza stan nieodczytanej próby jako niepotwierdzony. Zatrzymanie watch przerywa polecenia SSH próbkowania.

@@ -33,7 +33,7 @@ import { readUsageSnapshot, usageSnapshotPath, USAGE_REFRESH_MS } from '../core/
 import { freshTokens } from '../core/usage-parse.ts';
 import type { Tokens } from '../core/usage-parse.ts';
 import type { ProviderValues } from '../core/providers/registry.ts';
-import { WATCH_STALE_MS, rememberWatchSnapshot, watchSnapshotPath } from '../core/watch-snapshot.ts';
+import { WATCH_STALE_MS, rememberWatchSnapshot, snapshotTimes, watchSnapshotPath, type SnapshotTimes } from '../core/watch-snapshot.ts';
 import { watchHealth } from '../core/watch-health.ts';
 import { cohortKey, errorMessage } from '../core/util.ts';
 
@@ -60,7 +60,7 @@ export function fileStamp(file: string): string {
 }
 
 /** The parts of the watch snapshot the board renders. */
-export interface WatchBoardData {
+export interface WatchBoardData extends SnapshotTimes {
   at: number;
   rows: StatusRow[];
   live: LiveWindow[];
@@ -75,20 +75,21 @@ export class WatchSnapshotCache {
   parses = 0;
   read(config: GlobalConfig): WatchBoardData | undefined {
     const file = watchSnapshotPath(config);
-    const stamp = fileStamp(file);
+    const identity = fileStamp(file);
+    const stamp = `${file}\0${identity}`;
     if (stamp === this.stamp) return this.value;
     this.stamp = stamp;
     this.value = undefined;
-    if (stamp === '-') return undefined;
+    if (identity === '-') return undefined;
     try {
       this.parses++;
       const stat = fs.statSync(file, { bigint: true });
       const snap = JSON.parse(fs.readFileSync(file, 'utf8'));
-      // BOARDIDLE0318: the health check reads the times from this parse instead of parsing the file again.
-      rememberWatchSnapshot(config, stat, snap);
       if (snap?.version !== 1 || !Number.isFinite(snap.at) || !Array.isArray(snap.rows)) return undefined;
+      const times = snapshotTimes(snap);
+      rememberWatchSnapshot(config, stat, times);
       const disk = snap.disk ?? snap.capacity?.disk;
-      this.value = { at: snap.at, rows: snap.rows, live: Array.isArray(snap.live) ? snap.live : [], ...(disk && Array.isArray(disk.volumes) ? { disk } : {}) };
+      this.value = { ...times, at: snap.at, rows: snap.rows, live: Array.isArray(snap.live) ? snap.live : [], ...(disk && Array.isArray(disk.volumes) ? { disk } : {}) };
     } catch {
       // In the middle of a replace or not JSON: the next reload reads it again.
       this.stamp = '';
@@ -269,7 +270,7 @@ export class BoardSource {
     this.stats.loads++;
     const now = ctx.runner.now();
     const watch = this.snapshots.read(ctx.config);
-    const health = watchHealth(ctx.config, now);
+    const health = watchHealth(ctx.config, now, watch);
     const fresh = watch !== undefined && health.dataFresh;
     // BOARDIDLE0318: a watch that still publishes (degraded: its data is old, the stale marker shows it) is trusted at start too. The
     // board's own collection (current + archive, tokens from transcripts) kept a core busy for minutes on a loaded host while it only

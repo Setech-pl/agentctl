@@ -118,3 +118,33 @@ it('BOARDIDLE0318: an idle board with a stale but publishing watch does near-zer
   assert.ok(metrics.holdReads <= metrics.reloads + 1, `provider-holds reads ${metrics.holdReads} for ${metrics.reloads} reloads`);
   assert.ok(metrics.allReads / SECONDS <= 5, `file reads per second ${metrics.allReads / SECONDS}`);
 });
+
+it('BOARDDEAD0319: a frozen skipped step cannot hide the dead-watch banner', async t => {
+  const clock = new Clock();
+  t.mock.method(globalThis, 'setTimeout', (fn: () => void, ms = 0) => clock.set(fn, ms));
+  t.mock.method(globalThis, 'clearTimeout', (id: unknown) => clock.clear(id));
+  const config = makeConfig(scratch.sub('dead'), 'board: {window_title: false}\n');
+  const { ctx } = makeContext(config, { respond: new FakeTmux().respond });
+  const at = ctx.runner.now() - 10 * 60_000;
+  fs.mkdirSync(config.stateDir, { recursive: true });
+  fs.writeFileSync(path.join(config.stateDir, 'mcp-state-snapshot.json'), JSON.stringify({ version: 1, at, rows: [] }));
+  fs.writeFileSync(path.join(config.stateDir, 'watch-heartbeat.json'), JSON.stringify({ at, skipped: { 'status collection': at } }));
+
+  const term = new Terminal(), keys = new Keyboard(), stop = new AbortController();
+  let output = '';
+  const write = term.write.bind(term);
+  term.write = (chunk, ...args) => { output += chunk; return write(chunk, ...args); };
+  const done = runBoardApp(ctx, false, { stdout: term as unknown as NodeJS.WriteStream, stdin: keys as unknown as NodeJS.ReadStream, signal: stop.signal }, undefined, { clock, now: () => clock.now });
+  try {
+    for (let n = 0; n < 100 && !/watch nie odpowiada|Watch: pominięty etap/.test(output); n++) {
+      clock.advance(20);
+      await turn();
+    }
+    assert.ok(output.includes('watch nie odpowiada od 10 min'), 'the board renders the age of the last publication');
+  } finally {
+    stop.abort();
+    await turn();
+    clock.advance(100);
+    await done;
+  }
+});

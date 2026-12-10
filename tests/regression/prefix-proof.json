@@ -203,6 +203,16 @@
       "tests/boardcpu0292.test.ts"
     ]
   },
+  "BOARDDEAD0319": {
+    "rev": "v0.27.13",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "BOARDDEAD0319: a frozen skipped step cannot hide the dead-watch banner",
+      "BOARDDEAD0319: a frozen skipped step cannot hide the dead-watch banner"
+    ]
+  },
   "BOARDIDLE0318": {
     "rev": "v0.27.10",
     "outcome": "FAILS",

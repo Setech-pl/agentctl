@@ -228,10 +228,9 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
     const updateDiagnostics = () => {
       if (diagnosticTimer !== undefined) timers.clear(diagnosticTimer);
       diagnosticTimer = undefined;
-      // BOARDIDLE0318: parse a new snapshot once, through the board's cache (it hands the times to the health check).
-      source.current.snapshots.read(ctx.config);
-      const now = ctx.runner.now(), health = watchHealth(ctx.config, now), at = health.dataAt;
-      const warning = health.stepWarning ?? health.warning ?? health.dataNote;
+      const snapshot = source.current.snapshots.read(ctx.config);
+      const now = ctx.runner.now(), health = watchHealth(ctx.config, now, snapshot), at = health.dataAt;
+      const warning = health.warning ?? health.dataNote ?? health.stepWarning;
       const label = warning ?? (health.dataAgeMs === undefined ? '' : `Stan watch sprzed ${Math.floor(health.dataAgeMs / 1000)} s`);
       if (label !== diagnostics) {
         diagnostics = label;
