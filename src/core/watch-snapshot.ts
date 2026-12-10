@@ -40,7 +40,8 @@ export function watchSnapshotWarning(at: number, now: number): string | undefine
 interface SnapshotTimes { at: number | undefined; publishedAt: number | undefined; degraded: string | undefined }
 const cached = new Map<string, SnapshotTimes & { version: string }>();
 
-function watchSnapshotTimes(config: GlobalConfig): SnapshotTimes | undefined {
+/** BOARDIDLE0318: the three times from one read; a caller that needs more than one asks once (a racy-recent file is not cached). */
+export function watchSnapshotTimes(config: GlobalConfig): SnapshotTimes | undefined {
   const file = watchSnapshotPath(config);
   try {
     const version = fileVersion(fs.statSync(file, { bigint: true }));

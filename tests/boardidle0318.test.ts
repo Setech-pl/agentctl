@@ -43,6 +43,7 @@ class Keyboard extends PassThrough { isTTY = true; setRawMode(): this { return t
 const turn = (): Promise<void> => new Promise(resolve => setImmediate(resolve));
 
 it('BOARDIDLE0318: an idle board with a stale but publishing watch does near-zero work per second', async t => {
+  const realNow = Date.now;
   const clock = new Clock();
   t.mock.method(globalThis, 'setTimeout', (fn: () => void, ms = 0) => clock.set(fn, ms));
   t.mock.method(globalThis, 'clearTimeout', (id: unknown) => clock.clear(id));
@@ -62,8 +63,12 @@ it('BOARDIDLE0318: an idle board with a stale but publishing watch does near-zer
   const snapshotFile = path.join(config.stateDir, 'mcp-state-snapshot.json'), heartbeatFile = path.join(config.stateDir, 'watch-heartbeat.json');
   const dataAt = clock.now - 30 * 60_000;
   // The incident: data 30 min old, the watch still republishing it as degraded and writing its step heartbeat.
-  const publish = () => fs.writeFileSync(snapshotFile, JSON.stringify({ version: 1, at: dataAt, degraded: 'status collection', degraded_at: clock.now, rows, live }));
-  const heartbeat = () => fs.writeFileSync(heartbeatFile, JSON.stringify({ pid: 1, at: clock.now, skipped: { 'status collection': dataAt }, running: { 'status collection': dataAt } }));
+  // Atomic replace, as the watch writes both files: a reader never sees a half-written file.
+  const replace = (file: string, text: string) => { fs.writeFileSync(`${file}.tmp`, text); fs.renameSync(`${file}.tmp`, file); };
+  const publish = () => replace(snapshotFile, JSON.stringify({ version: 1, at: dataAt, degraded: 'status collection', degraded_at: clock.now, rows, live }));
+  const heartbeat = () => replace(heartbeatFile, JSON.stringify({ pid: 1, at: clock.now, skipped: { 'status collection': dataAt }, running: { 'status collection': dataAt } }));
+  // The setup took real time: the virtual clock starts after it, so a file just written is never newer than "now".
+  clock.now = Math.max(clock.now, realNow()) + 1000;
   publish(); heartbeat();
   const reads = new Map<string, number>();
   const readFileSync = fs.readFileSync;
