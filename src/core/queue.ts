@@ -29,7 +29,7 @@ import { missingLinkTargets, checkLinkTargets, withoutLocationMemo } from './lin
 import type { OutputVerdict } from './outputs.ts';
 import { redactQueue } from './mcp-redact.ts';
 import { checkRetryWorktrees, interruptedWorktreeVolume, recoverInterruptedWorktrees } from './git.ts';
-import { missingWorktreeVolume, WorktreeVolumeError } from './worktree-volume.ts';
+import { missingWorktreeVolume, volumeMounted, WorktreeVolumeError } from './worktree-volume.ts';
 import { collectCapacity, capacitySnapshot, snapshotLines } from './capacity.ts';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -1314,6 +1314,10 @@ async function recoverInterruptedStart(ctx: Context, entry: QueueEntry): Promise
   await withStartLock(ctx, async () => {
     const fresh = readQueue(config).find(e => e.seq === entry.seq && e.task === entry.task);
     if (fresh?.status !== 'starting' || fresh.startingPid !== startingPid || fresh.startingAt !== startingAt) return;
+    // TICKBLOCK0322-RESIDUE: the starter died (a restarted watch) inside `git worktree add`. A checkout our receipt proves is this start's
+    // loses Git's initializing lock and stale index.lock and gets its tracked files back, so the retry reuses it instead of failing as
+    // "unsafe start residue". Anything not proven ours stays untouched for the retry's own checks.
+    if (!entry.host && !entry.placement) await recoverInterruptedWorktrees(ctx.runner, entryWorktrees(config, entry)).catch(() => undefined);
     clearSetupProgress(config, entry.task);
     await writeEntry(ctx, { ...queued, status: 'queued', reuse: true });
   }, entry.task);
@@ -1366,7 +1370,11 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
     const record = readTaskRecordById(config, entry.task);
     if (!entry.host && !entry.placement && !record) {
       const repos = entryWorktrees(config, entry);
-      const mount = missingWorktreeVolume(repos) ?? await interruptedWorktreeVolume(ctx.runner, repos).catch(() => undefined);
+      // TICKBLOCK0322-RESIDUE: a checkout receipt on a mounted volume is a starter killed mid-checkout (a restarted watch), not a missing
+      // volume: recoverInterruptedStart repairs that checkout. Only a volume that is really missing blocks the entry.
+      const missing = missingWorktreeVolume(repos);
+      const interrupted = missing ? undefined : await interruptedWorktreeVolume(ctx.runner, repos).catch(() => undefined);
+      const mount = missing ?? (interrupted && !volumeMounted(interrupted) ? interrupted : undefined);
       if (mount) {
         await recoverInterruptedWorktrees(ctx.runner, repos, { missingOnly: true }).catch(() => undefined);
         await blockEntryVolume(ctx, entry, mount, notifier, opts.self);
@@ -1740,6 +1748,8 @@ async function notifyPlain(ctx: Context, notifier: Notifier, task: string, text:
 /** Explicit OS/network failures only; spec/path/branch failures are permanent by default. */
 export function transientStartError(error: string): boolean {
   if (/^(?:codex not found or not working|.+ CLI version check failed)/i.test(error)) return true;
+  // TICKBLOCK0322-RESIDUE: a git process left by a killed starter still finishing in the checkout ends on its own: retry later.
+  if (/unsafe start residue: .*: task\/git process still running/.test(error)) return true;
   if (/ENOENT|not (?:exist|found)|invalid spec|branch.*(?:exists|conflict)|already checked out/i.test(error)) return false;
   return /\b(?:ETIMEDOUT|EAGAIN|ECONNRESET|ECONNREFUSED|ENETUNREACH|EAI_AGAIN)\b|lock.*(?:busy|temporar)|timed out waiting for .*lock|network.*(?:timeout|temporar)/i.test(error);
 }

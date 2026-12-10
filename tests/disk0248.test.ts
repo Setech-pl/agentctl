@@ -2,8 +2,8 @@ import { defaultDeps } from '../src/cli.ts';
 import os from 'node:os';
 import { pathToFileURL } from 'node:url';
 import assert from 'node:assert/strict';
-import { execFileSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { execFileSync, spawn } from 'node:child_process';
+import { createHash, randomBytes } from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { it, type TestContext } from 'node:test';
@@ -16,7 +16,7 @@ import { applyGc, planGc } from '../src/core/gc.ts';
 import { readJournal, recordJournal } from '../src/core/journal.ts';
 import { readTaskRecord, taskDir } from '../src/core/taskstore.ts';
 import { newTasks } from '../src/core/new.ts';
-import { applyAcceptedWrites, describeQueue, describeQueueAdd, QueueMemory, queueTick, readQueue, registerDirectStart, retryEntry, unblockEntry } from '../src/core/queue.ts';
+import { applyAcceptedWrites, describeQueue, describeQueueAdd, QueueMemory, queueTick, readQueue, registerDirectStart, retryEntry, saveEntry, unblockEntry } from '../src/core/queue.ts';
 import { RealRunner, type ExecOptions } from '../src/core/runner.ts';
 import { resolveSpec, splitSpecs } from '../src/core/spec.ts';
 import { DiskRunner, FakeTmux, fakeWatcher, makeConfig, runCli, seedTask, useScratch } from './helpers.ts';
@@ -540,6 +540,39 @@ it('DISK0248-LOCK: interrupted checkout clears only its initializing locks and p
 // Git 2.x pl.po: msgid "initializing" → msgstr "inicjowanie" (builtin/worktree.c). In 0.27.6 the lock stayed, the registration was
 // never set aside and the retry failed with "missing but locked worktree".
 it('LOCALE0278-WORKTREE: an interrupted checkout under a Polish locale (lock "inicjowanie") is recovered like an English one', t => interruptedCheckout(t, 'lock-pl', 'inicjowanie'));
+
+// TICKBLOCK0322-RESIDUE: an external watchdog killed the watch inside `git worktree add` of a queued start (start.lock held). The
+// restarted watch reported the mounted volume as missing, and a retry found Git's initializing lock, index.lock and a half-written
+// checkout: "failed: unsafe start residue". The receipt proves the checkout is that start's, so it is repaired and the start retried.
+it('TICKBLOCK0322-RESIDUE: a start killed inside git worktree add is repaired and retried on a mounted volume', async t => {
+  const w = world('killed-launch');
+  const mount = path.join(w.root, 'mount');
+  fs.mkdirSync(mount);
+  Object.assign(w.config, { worktreeRoot: path.join(mount, 'checkouts'), worktreeMount: mount });
+  fakeMount(t, mount);
+  const item = w.spec('KILLED', false), wt = path.resolve(item.spec.repos[0]!.worktree);
+  await registerDirectStart(w.ctx, [item], { noAgent: true });
+  // What the killed watch left: its receipt, a registered checkout still locked "initializing", index.lock and missing tracked files.
+  git(w.repo, 'worktree', 'add', '--detach', wt);
+  const admin = fs.realpathSync(path.join(w.repo, '.git')), registration = path.join(admin, 'worktrees', path.basename(wt));
+  fs.writeFileSync(path.join(registration, 'locked'), 'initializing\n');
+  fs.writeFileSync(path.join(registration, 'index.lock'), '');
+  fs.rmSync(path.join(wt, 'package.json'));
+  fs.writeFileSync(path.join(admin, `agentctl-checkout-${createHash('sha256').update(wt).digest('hex')}.json`), JSON.stringify({ worktree: wt, mount }));
+  const dead = await new Promise<number>(resolve => { const child = spawn(process.execPath, ['-e', '0'], { stdio: 'ignore' }); child.once('exit', () => resolve(child.pid!)); });
+  const [entry] = readQueue(w.config);
+  await saveEntry(w.ctx, { ...entry!, status: 'starting', startingPid: dead, startingAt: new Date().toISOString() });
+  const memory = new QueueMemory();
+  await queueTick(w.ctx, memory, w.notifier);
+  await memory.idle();
+  if (readQueue(w.config).length) await queueTick(w.ctx, memory, w.notifier);
+  await memory.idle();
+  assert.deepEqual(readQueue(w.config).map(e => `${e.task} ${e.status} ${e.volumeBlock ?? ''} ${e.error ?? ''}`), []);
+  const journal = readJournal(w.config).map(e => e.text);
+  assert.ok(journal.some(text => /^KILLED: start przerwany/.test(text)) && journal.some(text => /^Przygotowano KILLED/.test(text)), JSON.stringify(journal));
+  assert.ok(fs.existsSync(path.join(wt, 'package.json')), 'tracked files restored from HEAD');
+  assert.ok(!fs.existsSync(path.join(registration, 'locked')) && !fs.existsSync(path.join(registration, 'index.lock')));
+});
 
 it('W102-VOLUME: external checkout uses its own floor and close/GC keep data safe across volumes', async t => {
   const w = world('second-volume', () => 'disk: {min_free_start_gb: 30}\n');

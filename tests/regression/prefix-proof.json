@@ -2920,6 +2920,26 @@
       "TICKBLOCK0322-PUBLISH: with 1300 records a background tick publishes a complete snapshot and reads each TASK.md at most once"
     ]
   },
+  "TICKBLOCK0322-LOCK": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "TICKBLOCK0322-LOCK: start.lock of a dead or recycled holder PID is reclaimed at once, not after start_lock_stale_s",
+      "TICKBLOCK0322-LOCK: start.lock of a dead or recycled holder PID is reclaimed at once, not after start_lock_stale_s"
+    ]
+  },
+  "TICKBLOCK0322-RESIDUE": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "TICKBLOCK0322-RESIDUE: a start killed inside git worktree add is repaired and retried on a mounted volume",
+      "TICKBLOCK0322-RESIDUE: a start killed inside git worktree add is repaired and retried on a mounted volume"
+    ]
+  },
   "TMUXSNAP0294": {
     "rev": "v0.27.10",
     "outcome": "FAILS",
