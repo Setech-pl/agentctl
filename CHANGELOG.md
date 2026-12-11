@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.27.16] - 2026-12-11
+
 - QUEUEVOLUME0326: Queue previews show missing worktree volumes even when a project link cannot resolve. Placement reads current worktree settings on every refresh. Link ownership and validation are checked at launch. / Podgląd kolejki pokazuje brak woluminu worktree także wtedy, gdy nie można rozwiązać linku projektu. Wybór hosta czyta bieżące ustawienia worktree przy każdym odświeżeniu. Własność i poprawność linków są sprawdzane przy uruchomieniu.
 
 - FIFOHANDOFF0326: A withdrawn draft cannot be submitted with `send --enter-only`. The FIFO waits for an idle, readable, empty composer before advancing past a withdrawn or unconfirmed delivery. Exact transcript enqueues stay pending until injection or withdrawal. / Wycofanej wklejki nie można zatwierdzić przez `send --enter-only`. Kolejka czeka na bezczynne, czytelne i puste pole przed przejściem dalej po wycofanej lub niepotwierdzonej dostawie. Dokładne wpisy kolejki z transkryptu pozostają oczekujące do wstrzyknięcia lub wycofania.
