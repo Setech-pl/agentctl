@@ -865,6 +865,16 @@
       "FIELD0268-REPORTS: events_since names the same 15 unpulled reports as the board"
     ]
   },
+  "FIFOHANDOFF0326": {
+    "rev": "v0.27.15",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "FIFOHANDOFF0326: a withdrawn draft gets no manual Enter and holds the FIFO until the composer is safely empty",
+      "FIFOHANDOFF0326: a withdrawn draft gets no manual Enter and holds the FIFO until the composer is safely empty"
+    ]
+  },
   "FIX-331D4A3": {
     "rev": "bf115b61891277afd3c99824fb596367b723f434",
     "outcome": "FAILS",

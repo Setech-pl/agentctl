@@ -3,7 +3,7 @@ import fs from 'node:fs';
 import { describe, it } from 'node:test';
 import { Context } from '../src/core/context.ts';
 import { readJournal } from '../src/core/journal.ts';
-import { deliverPendingPrompt, queuePrompt } from '../src/core/prompt-delivery.ts';
+import { deliverPendingPrompt, queuePrompt, submitDraft } from '../src/core/prompt-delivery.ts';
 import { drainPromptQueue, enqueuePrompt, readPromptQueue, withdrawPrompt } from '../src/core/prompt-queue.ts';
 import { readTaskRecord, setHeaderFields, taskFile } from '../src/core/taskstore.ts';
 import { composerFixture } from './composer-fixture.ts';
@@ -131,4 +131,39 @@ it('SLASHPROOF0326: a slash command needs an owned draft, a successful Enter and
     assert.equal(await deliverPendingPrompt(w.ctx, 't1'), 'sent');
     assert.equal(w.record().deliverySource, 'slash-screen');
   }
+});
+
+it('FIFOHANDOFF0326: a withdrawn draft gets no manual Enter and holds the FIFO until the composer is safely empty', async () => {
+  const w = world('withdraw-draft', text => typed(text));
+  await queuePrompt(w.ctx, w.record(), 'first message', 'pending', { kind: 'followup' });
+  assert.equal(await deliverPendingPrompt(w.ctx, 't1'), 'confirming');
+  const preview = await submitDraft(w.ctx, 't1');
+  assert.equal(preview.outcome, 'ready');
+  await enqueuePrompt(w.ctx, 't1', 'second message');
+  await enqueuePrompt(w.ctx, 't1', 'third message');
+  assert.equal((await withdrawPrompt(w.ctx, 't1', w.record().deliveryId!)).outcome, 'stale');
+
+  const enters = w.seen.enters;
+  assert.equal((await submitDraft(w.ctx, 't1', { token: preview.token })).outcome, 'refused');
+  await drainPromptQueue(w.ctx, 't1');
+  assert.equal(w.seen.enters, enters);
+  assert.deepEqual(readPromptQueue(w.ctx, 't1').map(item => item.text), ['second message', 'third message']);
+
+  w.show('unreadable composer');
+  await drainPromptQueue(w.ctx, 't1');
+  assert.equal(w.record().pendingPrompt, 'first message');
+  w.show(idle);
+  await drainPromptQueue(w.ctx, 't1');
+  assert.deepEqual(w.seen.pastes.map(text => text.trim()), ['first message', 'second message']);
+  assert.deepEqual(readPromptQueue(w.ctx, 't1').map(item => item.text), ['third message']);
+});
+
+it('FIFOHANDOFF0326: an exact enqueue holds the next message until injection or withdrawal', async () => {
+  const w = world('exact-enqueue', () => idle);
+  await unconfirmed(w, 'first message');
+  await setHeaderFields(w.runner, taskFile(w.config, 't1'), { delivery_result: 'queued-in-agent-confirmed' });
+  await enqueuePrompt(w.ctx, 't1', 'second message');
+  await drainPromptQueue(w.ctx, 't1');
+  assert.equal(w.record().pendingPrompt, 'first message');
+  assert.deepEqual(w.seen.pastes, []);
 });

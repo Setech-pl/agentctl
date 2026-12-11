@@ -14,7 +14,7 @@ import type { Context } from './context.ts';
 import { taskLock, withFileLock } from './file-lock.ts';
 import { readTaskRecord, setHeaderFields, taskFile } from './taskstore.ts';
 import type { TaskRecord } from './taskstore.ts';
-import { codexBackgroundComposer, queuePrompt, deliverPendingPrompt } from './prompt-delivery.ts';
+import { codexBackgroundComposer, codexQueuedEcho, queueSignShown, queuePrompt, deliverPendingPrompt } from './prompt-delivery.ts';
 import { recordJournal } from './journal.ts';
 import { AgentctlError } from './util.ts';
 
@@ -70,7 +70,8 @@ export function fifoRelease(ctx: Context, record: TaskRecord, now: number): 'sta
   if (record.deliveryResult === 'stale') return 'stale';
   if (record.promptKind !== 'followup' || (record.deliveryEnters ?? 0) < 1 || !['confirming', 'needs-attention'].includes(record.promptDelivery ?? '')) return undefined;
   const since = Date.parse(record.deliveryEnterAt ?? record.deliveryStartedAt);
-  const queued = record.deliveryResult === 'queued-in-agent' || record.deliveryResult === 'queued-in-agent-confirmed';
+  if (record.deliveryResult === 'queued-in-agent-confirmed') return undefined;
+  const queued = record.deliveryResult === 'queued-in-agent';
   return Number.isFinite(since) && now - since >= (queued ? UNCONFIRMED_QUEUED_HOLD_MS : ctx.config.deliveryConfirmS * 1000) ? 'unconfirmed' : undefined;
 }
 
@@ -83,7 +84,7 @@ async function releaseDelivery(ctx: Context, window: string, record: TaskRecord,
     : `${record.task}: dostarczenie niepotwierdzone (brak hooka i transkryptu po ostatnim Enter) – wiadomość oznaczona jako niepotwierdzona, kolejka idzie dalej [dostawa ${id.slice(0, 8)}]` });
 }
 
-/** Durable FIFO. Only a stalled Kimi start can yield to a follow-up in a verified empty pane. */
+/** Durable FIFO. Inspect the pane before letting an unconfirmed or withdrawn delivery yield to a follow-up. */
 export async function drainPromptQueue(ctx: Context, window: string, turnState?: TaskState): Promise<void> {
   if (ctx.runner.dryRun) return;
   await withPromptQueueLock(ctx, window, async () => {
@@ -91,16 +92,22 @@ export async function drainPromptQueue(ctx: Context, window: string, turnState?:
     if (!record || record.closed || record.cancelled || stateWriteFailure(taskFile(ctx.config, window))) return;
     let queue = readPromptQueue(ctx, window);
     let stalledStart = false;
+    let release: 'stale' | 'unconfirmed' | undefined;
     if (record.pendingPrompt && record.promptDelivery !== 'sent') {
       if (record.promptDelivery === 'launching') return;
       const outcome = await deliverPendingPrompt(ctx, window);
-      stalledStart = outcome === 'needs-attention' && record.agent === 'kimi' && record.promptKind !== 'followup';
+      const current = readTaskRecord(ctx.config, window);
+      if (!current) return;
+      stalledStart = outcome === 'needs-attention' && current.agent === 'kimi' && current.promptKind !== 'followup' && current.deliveryResult !== 'stale';
       if (outcome !== 'sent' && !stalledStart) {
-        // ACTL-0321: the FIFO never waits forever behind a withdrawn or long-unconfirmed delivery.
-        const current = readTaskRecord(ctx.config, window);
-        const why = queue.length && current ? fifoRelease(ctx, current, ctx.runner.now()) : undefined;
-        if (!why || !current) return;
-        await releaseDelivery(ctx, window, current, why);
+        release = queue.length ? fifoRelease(ctx, current, ctx.runner.now()) : undefined;
+        if (!release || current.agent === 'unknown') return;
+        const pane = await ctx.tmux.capture(window, undefined, undefined, current.windowId, true);
+        const settings = ctx.config.agents[current.agent], field = inspectField(pane.stdout, current.agent);
+        // Keep the previous delivery until there is room for the next one. An unreadable pane or a live agent queue can hide the old message.
+        if (pane.code !== 0 || !field.readable || field.area.length || startupDialogShown(pane.stdout, settings)
+            || classifyScreen(pane.stdout, settings) !== 'idle' || queueSignShown(current.agent, pane.stdout, pane.dimInput)
+            || (current.agent === 'codex' && codexQueuedEcho(pane.stdout, current.pendingPrompt))) return;
       }
     }
     while (queue.length) {
@@ -145,7 +152,20 @@ export async function drainPromptQueue(ctx: Context, window: string, turnState?:
       }
       const item = queue[0]!;
       if (stalledStart && !await replaceStalledKimiStart(ctx, window, item)) return;
-      if (!stalledStart && record.deliveryId !== item.id) await queuePrompt(ctx, record, item.text, 'pending', { kind: 'followup', id: item.id });
+      if (!stalledStart && record.deliveryId !== item.id) {
+        const transferred = await withFileLock(taskLock(taskFile(ctx.config, window)), async () => {
+          const latest = readTaskRecord(ctx.config, window);
+          if (!latest || latest.closed || latest.cancelled || latest.deliveryId !== record.deliveryId) return false;
+          const releasing = release && latest.promptDelivery !== 'sent';
+          if (releasing && fifoRelease(ctx, latest, ctx.runner.now()) !== release) return false;
+          await queuePrompt(ctx, latest, item.text, 'pending', { kind: 'followup', id: item.id });
+          if (readTaskRecord(ctx.config, window)?.deliveryId !== item.id) return false;
+          if (releasing) await releaseDelivery(ctx, window, latest, release);
+          return true;
+        });
+        if (!transferred) return;
+        release = undefined;
+      }
       // Transfer persisted before the item leaves the FIFO. Recovery sees the same delivery ID.
       queue = queue.slice(1);
       await ctx.runner.writeFile(queueFile(ctx, window), JSON.stringify(queue));
@@ -187,7 +207,7 @@ export interface WithdrawResult {
  * instead: the delivery machinery finishes its confirmation, and status, peek and the journal say the user withdrew it.
  */
 export async function withdrawPrompt(ctx: Context, window: string, idPrefix: string): Promise<WithdrawResult> {
-  return withPromptQueueLock(ctx, window, async () => {
+  return withPromptQueueLock(ctx, window, () => withFileLock(taskLock(taskFile(ctx.config, window)), async () => {
     const record = readTaskRecord(ctx.config, window);
     if (!record) throw new AgentctlError(`no task state for window ${window}`);
     const now = new Date(ctx.runner.now()).toISOString();
@@ -235,5 +255,5 @@ export async function withdrawPrompt(ctx: Context, window: string, idPrefix: str
     await note(entry.id);
     await recordJournal(ctx, { kind: 'delivery', task: record.task, text: `${record.task}: wycofano wiadomość z kolejki (${entry.id.slice(0, 8)})` });
     return { outcome: 'withdrawn', id: entry.id, message: `${record.task}: wycofano wiadomość z kolejki (${entry.id.slice(0, 8)}) – nie zostanie wysłana` };
-  });
+  }));
 }

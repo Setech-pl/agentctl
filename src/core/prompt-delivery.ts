@@ -583,7 +583,7 @@ async function deliverOnce(ctx: Context, window: string): Promise<'sent' | 'pend
           return attention('the input changed since our paste', true);
         }
         // The paste left the field after an Enter of ours (an Enter taken late on a loaded machine): it is no longer "in the input".
-        if (record.deliveryResult === 'not-delivered-in-field' && record.promptDelivery !== 'needs-attention' && (record.deliveryEnters ?? 0) > 0 && inspectField(text, record.agent).readable && !area.length) {
+        if (record.deliveryResult === 'not-delivered-in-field' && !/Enter[^:]* failed:/i.test(record.promptError ?? '') && record.promptDelivery !== 'needs-attention' && (record.deliveryEnters ?? 0) > 0 && inspectField(text, record.agent).readable && !area.length) {
           record.deliveryResult = undefined;
           await setHeaderFields(ctx.runner, file, { delivery_result: null, prompt_error: `${DELIVERY_WARNING}: the paste left the input after an Enter of agentctl; awaiting hook or transcript` });
         }
@@ -715,6 +715,7 @@ async function submitOnce(ctx: Context, window: string, options: { preview?: boo
     const field = inspectField(screen.stdout, record.agent), area = field.area;
     if (!field.readable) return refused(`${field.reason} – nie wciskam Enter; sprawdź attach`, record);
     if (!area.length) return refused('pole wpisywania jest puste – nie ma czego zatwierdzić', record);
+    if (record.deliveryResult === 'stale') return refused('wiadomość została wycofana – nie wciskam Enter', record, area);
     if (record.deliveryResult === 'queued-in-agent-confirmed') return refused('wiadomość jest już w kolejce agenta – potwierdzone; czekam na wstrzyknięcie albo hook, nie wysyłam kolejnego Enter', record, area);
     if (record.promptDelivery === 'sent' || !record.deliveryId || (!record.deliveryField && !(record.deliveryStartedAt && record.deliveryResult === 'not-delivered-in-field' && record.pendingPrompt))) return refused('agentctl nie wkleił w to pole tekstu żadnej oczekującej wiadomości (brak śladu wklejki dla tej dostawy) – nie zatwierdzam; sprawdź peek albo attach', record, area);
     if (!holdsOurPaste(record, area)) return refused(`pole wpisywania różni się od tego, co agentctl wkleił i zapisał po wklejce („${fieldText(area).replace(/\s+/g, ' ').slice(0, 60)}”) – nie zatwierdzam; sprawdź peek albo attach i wciśnij Enter w oknie, jeśli to ma pójść`, record, area);
