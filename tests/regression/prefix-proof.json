@@ -2890,6 +2890,16 @@
       "SENDREMOTE0309: send --enter-only for the incident record (local window): our exact text stands in the scrolled field, Enter is pressed"
     ]
   },
+  "SLASHPROOF0326": {
+    "rev": "v0.27.15",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "SLASHPROOF0326: a slash command needs an owned draft, a successful Enter and fresh output",
+      "SLASHPROOF0326: a slash command needs an owned draft, a successful Enter and fresh output"
+    ]
+  },
   "SNAP0247": {
     "rev": "v0.23.2",
     "outcome": "FAILS",

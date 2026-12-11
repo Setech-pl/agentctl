@@ -21,16 +21,16 @@ const idle = composerFixture('● Done earlier.\n\n❯ \n');
 const typed = (text: string) => composerFixture(`● Done earlier.\n\n❯ ${text}\n`);
 const cleared = composerFixture(`${BANNER}❯ \n`);
 
-function world(name: string, afterEnter: (text: string) => string) {
+function world(name: string, afterEnter: (text: string) => string, options: { before?: string; afterPaste?: (text: string) => string; failedEnter?: boolean } = {}) {
   const config = makeConfig(scratch.sub(name), 'capacity: {snapshot: false, codex_refresh: false}\n');
-  let screen = idle, payload = '';
+  let screen = options.before ?? idle, payload = '';
   const seen = { pastes: [] as string[], enters: 0 };
   const respond = (cmd: string, args: string[], opts?: ExecOptions): Partial<ExecResult> | undefined => {
     if (cmd !== 'tmux') return undefined;
     if (args[0] === 'list-windows') return { stdout: '@1\tt1\ttask' };
     if (args[0] === 'load-buffer') { payload = opts?.input ?? ''; return {}; }
-    if (args[0] === 'paste-buffer') { seen.pastes.push(payload); screen = typed(payload.trim()); return {}; }
-    if (args[0] === 'send-keys' && args.at(-1) === 'Enter') { seen.enters++; screen = afterEnter(payload.trim()); return {}; }
+    if (args[0] === 'paste-buffer') { seen.pastes.push(payload); screen = (options.afterPaste ?? typed)(payload.trim()); return {}; }
+    if (args[0] === 'send-keys' && args.at(-1) === 'Enter') { seen.enters++; screen = afterEnter(payload.trim()); return options.failedEnter ? { code: 1 } : {}; }
     if (args[0] === 'capture-pane') return { stdout: screen };
     return {};
   };
@@ -38,7 +38,7 @@ function world(name: string, afterEnter: (text: string) => string) {
   const ctx = new Context(runner, config, () => {});
   seedTask(config, 'T1', { agent: 'claude', windowId: '@1' });
   const record = () => readTaskRecord(config, 't1')!;
-  return { config, runner, ctx, seen, record };
+  return { config, runner, ctx, seen, record, show: (text: string) => { screen = text; } };
 }
 
 /** An earlier follow-up whose Enter went in long ago and that nothing confirmed: the state that held the FIFO. */
@@ -106,4 +106,29 @@ describe('SENDCLEAR0321: agentctl-825, a slash command and the FIFO behind an un
     assert.deepEqual(w.seen.pastes, []);
     assert.equal(readPromptQueue(w.ctx, 't1').length, 1);
   });
+});
+
+it('SLASHPROOF0326: a slash command needs an owned draft, a successful Enter and fresh output', async () => {
+  const oldBanner = world('old-banner', () => cleared, { before: cleared, afterPaste: text => composerFixture(`${BANNER}❯ ${text}\n`) });
+  await queuePrompt(oldBanner.ctx, oldBanner.record(), '/clear', 'pending', { kind: 'followup' });
+  assert.equal(await deliverPendingPrompt(oldBanner.ctx, 't1'), 'confirming');
+  assert.equal(await deliverPendingPrompt(oldBanner.ctx, 't1'), 'confirming');
+
+  const empty = world('empty-before-enter', () => cleared, { afterPaste: () => idle });
+  await queuePrompt(empty.ctx, empty.record(), '/clear', 'pending', { kind: 'followup' });
+  await deliverPendingPrompt(empty.ctx, 't1');
+  assert.equal(empty.seen.enters, 0);
+  assert.notEqual(empty.record().promptDelivery, 'sent');
+
+  const failed = world('failed-enter', () => cleared, { failedEnter: true });
+  await queuePrompt(failed.ctx, failed.record(), '/clear', 'pending', { kind: 'followup' });
+  await deliverPendingPrompt(failed.ctx, 't1');
+  assert.equal(await deliverPendingPrompt(failed.ctx, 't1'), 'confirming');
+
+  for (const [command, screen] of [['/clear', cleared], ['/cost', composerFixture('❯ /cost\n  ⎿  Total cost: $0.01\n\n❯ \n')]] as const) {
+    const w = world(`fresh-${command.slice(1)}`, () => screen);
+    await queuePrompt(w.ctx, w.record(), command, 'pending', { kind: 'followup' });
+    assert.equal(await deliverPendingPrompt(w.ctx, 't1'), 'sent');
+    assert.equal(w.record().deliverySource, 'slash-screen');
+  }
 });

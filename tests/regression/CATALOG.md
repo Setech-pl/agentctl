@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| SLASHPROOF0326 | Claude slash delivery could confirm an old banner or press Enter into an empty composer. | `tests/sendclear0321.test.ts` (`^SLASHPROOF0326:`) | 0.27.16 | fails on v0.27.15 (1 failing of 1) |
 | SENDCLEAR0321 | `send "/clear"` to Claude stayed confirming forever (no hook, no transcript) and held every later message; withdrawing it only marked it stale. | `tests/sendclear0321.test.ts` (`^SENDCLEAR0321:`) | 0.27.16 | fails on v0.27.10 (3 failing of 6) |
 | USAGEHOST0321 | `agentctl usage` showed Claude tasks on another host as 0 sessions/n/d without saying their logs were not read from that host. | `tests/usagehost0321.test.ts` (`^USAGEHOST0321:`) | 0.27.16 | fails on v0.27.10 (1 failing of 1) |
 | RECORD0323 | Record scans could miss edits to the target of a symlinked TASK.md. | `tests/tickblock0322.test.ts` (`^RECORD0323:`) | 0.27.15 | fails on d761baf64d36bfce408c20a5f867c7498a5cae69 (1 failing of 1) |

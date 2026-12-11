@@ -12,7 +12,7 @@ import { withFileLock } from './file-lock.ts';
 import { commandStageRemaining } from './command-stage.ts';
 import { kimiSettledView, kimiWelcomeShown } from './ready.ts';
 import { classifyScreen, inputVisible, startupDialogShown } from './state.ts';
-import { codexQueueKey, areaKey, fieldArea, fieldText, inspectField, pasteImage, readsAs, readsAsNormalised, showsPrompt } from './input-field.ts';
+import { codexQueueKey, areaKey, fieldArea, fieldText, inspectField, pasteImage, plainScreen, readsAs, readsAsNormalised, showsPrompt } from './input-field.ts';
 import { eol } from './paste-wrapper.ts';
 import type { DeliveryAgent } from './paste-wrapper.ts';
 import { recordJournal } from './journal.ts';
@@ -32,7 +32,7 @@ function ownsField(record: TaskRecord, area: string[]): boolean {
 
 /** Persist before waiting for trust, so a watcher can finish the same delivery after new returns. */
 export async function queuePrompt(ctx: Context, record: TaskRecord, text: string, delivery: 'launching' | 'pending' = 'pending', options: { kind?: 'followup'; id?: string } = {}): Promise<void> {
-  await setHeaderFields(ctx.runner, taskFile(ctx.config, record.window), { pending_prompt: text, prompt_delivery: delivery, prompt_error: null, prompt_sent_at: null, delivery_id: options.id ?? randomUUID(), prompt_kind: options.kind ?? 'initial', delivery_was_busy: null, delivery_started_at: null, delivery_report_baseline: reportFingerprint(record.report), delivery_result: null, delivery_field: null, delivery_source: null, delivery_enters: null, delivery_enter_at: null, delivery_echo_baseline: null, delivery_queue_sign: null });
+  await setHeaderFields(ctx.runner, taskFile(ctx.config, record.window), { pending_prompt: text, prompt_delivery: delivery, prompt_error: null, prompt_sent_at: null, delivery_id: options.id ?? randomUUID(), prompt_kind: options.kind ?? 'initial', delivery_was_busy: null, delivery_started_at: null, delivery_report_baseline: reportFingerprint(record.report), delivery_result: null, delivery_field: null, delivery_source: null, delivery_enters: null, delivery_enter_at: null, delivery_echo_baseline: null, delivery_queue_sign: null, delivery_slash_baseline: null });
 }
 
 const outputFingerprint = (screen: string, pattern: string) => createHash('sha256').update(screen.split('\n').filter(line => new RegExp(pattern, PATTERN_FLAGS).test(line)).join('\n')).digest('hex');
@@ -191,15 +191,38 @@ const SLASH_COMMANDS: Partial<Record<TaskRecord['agent'], ReadonlySet<string>>> 
   claude: new Set(['clear', 'compact', 'model', 'effort', 'cost', 'context', 'status', 'memory', 'permissions', 'config', 'help', 'init', 'reset', 'new']),
 };
 export function slashCommand(agent: TaskRecord['agent'], text: string | undefined): string | undefined {
-  const match = /^\/([a-z][a-z-]*)(?:[ \t]+[^\n]*)?$/.exec((text ?? '').trim());
+  const match = /^\/([a-z][a-z-]*)(?:[ \t]+[^\n]*)?$/.exec(eol(text ?? '').trim());
   return match && SLASH_COMMANDS[agent]?.has(match[1]!) ? match[1] : undefined;
 }
 
-/** The screen evidence for a known slash command: an Enter of ours went in, the agent is idle again and its input field is readable and empty. */
+const SESSION_RESET = new Set(['clear', 'new', 'reset']);
+const CLAUDE_BANNER = /^\s*▐▛███[▜▛][▌█]\s+Claude Code v[\d.]+[^\n]*(?:\n[^\n]*[▝▜▀][^\n]*){0,2}\s*$/u;
+const screenDigest = (text: string) => createHash('sha256').update(text).digest('hex');
+
+/** Compare the output above the composer. Autocomplete and composer/footer redraws are not command output. */
+function slashOutput(screen: string): string {
+  const { top } = inspectField(screen, 'claude');
+  return top === undefined ? '' : plainScreen(screen).split('\n').slice(0, top).map(line => line.trimEnd()).join('\n').trimEnd();
+}
+
+function slashBaseline(record: TaskRecord, screen: string, command: string): string {
+  const output = slashOutput(screen);
+  if (SESSION_RESET.has(command)) return screenDigest(output);
+  const echo = `❯ ${record.pendingPrompt!.trim()}`;
+  return String(output.split('\n').filter(line => line.trim() === echo).length);
+}
+
+/** Only a successful key for the owned draft can establish a baseline for fresh command output. */
 function slashCommandTaken(ctx: Context, record: TaskRecord, screen: string): boolean {
-  if (record.agent === 'unknown' || !record.deliveryStartedAt || (record.deliveryEnters ?? 0) < 1 || !slashCommand(record.agent, record.pendingPrompt)) return false;
-  const field = inspectField(screen, record.agent);
-  return field.readable && field.area.length === 0 && classifyScreen(screen, ctx.config.agents[record.agent]) === 'idle';
+  const command = slashCommand(record.agent, record.pendingPrompt);
+  if (!command || !record.deliveryStartedAt || !record.deliverySlashBaseline) return false;
+  const settings = ctx.config.agents.claude;
+  const field = inspectField(screen, 'claude');
+  if (!field.readable || field.area.length || startupDialogShown(screen, settings) || classifyScreen(screen, settings) !== 'idle') return false;
+  const baseline = slashBaseline(record, screen, command);
+  return SESSION_RESET.has(command)
+    ? CLAUDE_BANNER.test(slashOutput(screen)) && baseline !== record.deliverySlashBaseline
+    : Number(baseline) > Number(record.deliverySlashBaseline);
 }
 
 function proofSource(ctx: Context, record: TaskRecord, screen: string): string | null {
@@ -219,7 +242,7 @@ function proofSource(ctx: Context, record: TaskRecord, screen: string): string |
   }
   // Follow-ups require current hook/wire evidence or exact user transcript injection.
   // Reports and screen queues describe the running turn; neither proves this message was taken.
-  if (record.promptKind === 'followup') return null;
+  if (record.promptKind === 'followup' || slashCommand(record.agent, record.pendingPrompt)) return null;
   // Initial-prompt compatibility only.
   if (record.deliveryResult === 'queued-in-agent-confirmed') return null;
   const report = inspectReport(ctx.config, record, ctx.runner.now(), false);
@@ -271,7 +294,7 @@ function deliveryScreenState(screen: string, record: Pick<TaskRecord, 'agent' | 
   return field && (!requireEmpty || field.area.length === 0) ? 'idle' : 'needs-input';
 }
 
-const SOURCES: Record<string, string> = { hook: 'hook UserPromptSubmit', transcript: 'transkrypt sesji', 'transcript-queue': 'transkrypt sesji: agent zapisał wiadomość w swojej kolejce', screen: 'agent bezczynny zaczął turę', report: 'zmieniony raport', 'slash-screen': 'polecenie / wykonane: puste pole wpisywania po Enter' };
+const SOURCES: Record<string, string> = { hook: 'hook UserPromptSubmit', transcript: 'transkrypt sesji', 'transcript-queue': 'transkrypt sesji: agent zapisał wiadomość w swojej kolejce', screen: 'agent bezczynny zaczął turę', report: 'zmieniony raport', 'slash-screen': 'polecenie / wykonane: nowy wynik na ekranie po Enter' };
 
 /** What `send` says when the delivery is not simply done. */
 export function deliveryNote(record: TaskRecord | undefined): string | undefined {
@@ -314,13 +337,19 @@ async function recordDelivery(ctx: Context, window: string, before: { id?: strin
  * was already on the screen is recorded: then it classifies nothing later.
  */
 async function pressEnterAfter(ctx: Context, record: TaskRecord, file: string, window: string, last: Capture): Promise<Awaited<ReturnType<Context['tmux']['pressEnter']>>> {
+  const command = slashCommand(record.agent, record.pendingPrompt);
+  const slashBefore = command ? slashBaseline(record, last.stdout, command) : undefined;
+  if (command) record.deliverySlashBaseline = undefined;
   record.deliveryEnters = (record.deliveryEnters ?? 0) + 1;
   record.deliveryQueueSign = queueSignShown(record.agent, last.stdout, last.dimInput);
-  await setHeaderFields(ctx.runner, file, { delivery_enters: record.deliveryEnters, delivery_enter_at: new Date(ctx.runner.now()).toISOString(), delivery_queue_sign: record.deliveryQueueSign });
+  await setHeaderFields(ctx.runner, file, { delivery_enters: record.deliveryEnters, delivery_enter_at: new Date(ctx.runner.now()).toISOString(), delivery_queue_sign: record.deliveryQueueSign, ...(command ? { delivery_slash_baseline: null } : {}) });
   if (record.agent === 'codex' && record.promptKind === 'followup' && record.deliveryWasBusy && ['working', 'background'].includes(classifyScreen(last.stdout, ctx.config.agents.codex)) && codexQueueKey(last.stdout) === 'Tab') return ctx.tmux.sendKey(window, 'Tab');
-  return record.agent === 'kimi'
-    ? ctx.tmux.sendKey(window, 'C-m')
-    : ctx.tmux.pressEnter(window);
+  const pressed = await (record.agent === 'kimi' ? ctx.tmux.sendKey(window, 'C-m') : ctx.tmux.pressEnter(window));
+  if (pressed.code === 0 && slashBefore !== undefined) {
+    await setHeaderFields(ctx.runner, file, { delivery_slash_baseline: slashBefore });
+    record.deliverySlashBaseline = slashBefore;
+  }
+  return pressed;
 }
 
 /** Initial prompts and resume instructions are pasted once and get their Enters in that call. Later agentctl only looks (hook, transcript, screen) and never presses Enter by itself. */
@@ -405,6 +434,10 @@ async function deliverOnce(ctx: Context, window: string): Promise<'sent' | 'pend
             record.deliveryField = areaKey(area);
             await setHeaderFields(ctx.runner, file, { delivery_field: record.deliveryField });
           } else if (areaKey(area) !== areaKey(image) && !(record.agent === 'codex' && pasteImage(area, text, 'codex'))) return notDelivered('the input changed since our paste; no Enter was sent');
+        }
+        if (slashCommand(record.agent, text) && (!exactlyOurs(record, area) || startupDialogShown(ready.stdout, settings))) {
+          if (!lastLook && noEnterYet) continue;
+          return notDelivered('the slash command is not verified in the input; no Enter was sent');
         }
         if (!mayPressEnter(currentState, record, settings)) return notDelivered(`the agent shows ${currentState}; no Enter was sent`);
         if (profile.stablePaste) {
