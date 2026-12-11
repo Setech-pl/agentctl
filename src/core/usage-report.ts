@@ -44,6 +44,8 @@ export interface TaskUsageRow {
   known: boolean;
   observed?: TaskUsage['observed'];
   warning?: string;
+  /** ACTL-0321 (agentctl-823): the session logs live on this host and were not read: the tokens are unknown, not 0. */
+  unreadHost?: string;
 }
 
 export interface CohortUsage {
@@ -98,7 +100,7 @@ export interface UsageParts {
   providers: AgentName[];
   plans: ProviderValues<PlanState>;
   records: readonly Pick<TaskRecord, 'task' | 'agent' | 'model' | 'cohort'>[];
-  usage: ReadonlyMap<string, Pick<TaskUsage, 'buckets' | 'sessions' | 'observed' | 'warning'>>;
+  usage: ReadonlyMap<string, Pick<TaskUsage, 'buckets' | 'sessions' | 'observed' | 'warning' | 'unreadHost'>>;
   rows: ReadonlyMap<string, Pick<StatusRow, 'state' | 'closed' | 'cancelled' | 'window'>>;
 }
 
@@ -133,7 +135,7 @@ export function buildUsageReport(input: UsageParts): UsageReport {
     // A task that neither worked in the window nor holds a window of its own is not listed.
     const active = row ? ACTIVE.has(row.state) && !row.closed && !row.cancelled && row.window === 'alive' : false;
     if (known && freshTokens(inWindow) === 0 && !active) continue;
-    tasks.push({ task: record.task, agent: record.agent, model: record.model, cohort: record.cohort ?? null, state, active, sessions: u.sessions, tokens: inWindow, fresh: freshTokens(inWindow), known, ...(u.observed ? { observed: u.observed } : {}), ...(u.warning ? { warning: u.warning } : {}) });
+    tasks.push({ task: record.task, agent: record.agent, model: record.model, cohort: record.cohort ?? null, state, active, sessions: u.sessions, tokens: inWindow, fresh: freshTokens(inWindow), known, ...(u.observed ? { observed: u.observed } : {}), ...(u.warning ? { warning: u.warning } : {}), ...(u.unreadHost ? { unreadHost: u.unreadHost } : {}) });
     if (record.cohort !== undefined && known) {
       const c = cohorts.get(cohortKey(record.cohort)) ?? { cohort: record.cohort, tasks: 0, tokens: zeroTokens(), fresh: 0 };
       c.tasks++;
@@ -193,16 +195,17 @@ export function renderUsage(report: UsageReport): string[] {
   }
   lines.push('Tokens = input + output + cache writes of the tasks agentctl started (cache reads are not counted; see "agentctl usage --json").');
 
+  for (const t of report.tasks) if (t.unreadHost) lines.push(`Usage of ${t.task} not read from host ${t.unreadHost}: its session logs are on that host.`);
   for (const t of report.tasks) if (t.warning) lines.push(`Warning ${t.task}: ${t.warning}; observed ${t.observed?.model}/${t.observed?.effort}`);
   const active = report.tasks.filter((t) => t.active);
   if (active.length > 0) {
     lines.push('', 'Active tasks:');
-    lines.push(...table(['TASK', 'AGENT/MODEL', 'STATE', 'TOKENS', 'SINCE'], active.map((t) => [t.task, `${t.agent}/${t.model}`, t.state, t.known ? formatTokens(t.fresh) : 'n/d', report.since])));
+    lines.push(...table(['TASK', 'AGENT/MODEL', 'STATE', 'TOKENS', 'SINCE'], active.map((t) => [t.task, `${t.agent}/${t.model}`, t.state, tokenCell(t), report.since])));
   }
   const rest = report.tasks.filter((t) => !t.active);
   if (rest.length > 0) {
     lines.push('', `Other tasks with tokens since ${report.sinceDay}:`);
-    lines.push(...table(['TASK', 'AGENT/MODEL', 'STATE', 'TOKENS'], rest.map((t) => [t.task, `${t.agent}/${t.model}`, t.state, t.known ? formatTokens(t.fresh) : 'n/d'])));
+    lines.push(...table(['TASK', 'AGENT/MODEL', 'STATE', 'TOKENS'], rest.map((t) => [t.task, `${t.agent}/${t.model}`, t.state, tokenCell(t)])));
   }
   if (report.cohorts.length > 0) {
     lines.push('', 'Cohorts:');
@@ -216,13 +219,16 @@ export function renderUsage(report: UsageReport): string[] {
   return lines;
 }
 
+/** Tokens of a task row: n/d names the host whose logs were not read. */
+const tokenCell = (t: TaskUsageRow): string => t.known ? formatTokens(t.fresh) : t.unreadHost ? `n/d (host ${t.unreadHost})` : 'n/d';
+
 /** Markdown for `usage --clip`. */
 export function usageMarkdown(report: UsageReport): string {
   const lines = ['| provider | 5h limit | week limit | today | ' + report.since + ' |', '|---|---|---|---|---|'];
   for (const p of (Object.keys(report.plans) as AgentName[])) lines.push(`| ${p} | ${windowText(providerValue(report.plans, p), 'session', report.now)} | ${windowText(providerValue(report.plans, p), 'week', report.now)} | ${fresh(report.providers[p].today)} | ${fresh(report.providers[p].window)} |`);
   if (report.tasks.length > 0) {
     lines.push('', '| task | agent/model | state | tokens |', '|---|---|---|---|');
-    for (const t of report.tasks) lines.push(`| ${t.task} | ${t.agent}/${t.model} | ${t.state} | ${t.known ? formatTokens(t.fresh) : 'n/d'} |`);
+    for (const t of report.tasks) lines.push(`| ${t.task} | ${t.agent}/${t.model} | ${t.state} | ${tokenCell(t)} |`);
   }
   if (report.cohorts.length > 0) {
     lines.push('', '| cohort | tasks | tokens |', '|---|---|---|');

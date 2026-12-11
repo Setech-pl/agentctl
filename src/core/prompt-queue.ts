@@ -13,6 +13,7 @@ import { randomUUID } from 'node:crypto';
 import type { Context } from './context.ts';
 import { taskLock, withFileLock } from './file-lock.ts';
 import { readTaskRecord, setHeaderFields, taskFile } from './taskstore.ts';
+import type { TaskRecord } from './taskstore.ts';
 import { codexBackgroundComposer, queuePrompt, deliverPendingPrompt } from './prompt-delivery.ts';
 import { recordJournal } from './journal.ts';
 import { AgentctlError } from './util.ts';
@@ -54,6 +55,34 @@ async function replaceStalledKimiStart(ctx: Context, window: string, next: Queue
   });
 }
 
+/**
+ * ACTL-0321 (agentctl-825): how long a follow-up that the agent shows in its own queue may hold the FIFO without a proof. Any other
+ * Enter-taken, unconfirmed follow-up holds it for delivery_confirm_s.
+ */
+export const UNCONFIRMED_QUEUED_HOLD_MS = 60 * 60_000;
+
+/**
+ * Why the active delivery no longer holds the FIFO, or undefined while it does. Never a paste that still stands in the input field (the next
+ * paste would land on it) and never a delivery that got no Enter of ours: those keep needing the owner, as before.
+ */
+export function fifoRelease(ctx: Context, record: TaskRecord, now: number): 'stale' | 'unconfirmed' | undefined {
+  if (!record.pendingPrompt || !record.deliveryStartedAt || record.promptDelivery === 'sent' || record.deliveryResult === 'not-delivered-in-field') return undefined;
+  if (record.deliveryResult === 'stale') return 'stale';
+  if (record.promptKind !== 'followup' || (record.deliveryEnters ?? 0) < 1 || !['confirming', 'needs-attention'].includes(record.promptDelivery ?? '')) return undefined;
+  const since = Date.parse(record.deliveryEnterAt ?? record.deliveryStartedAt);
+  const queued = record.deliveryResult === 'queued-in-agent' || record.deliveryResult === 'queued-in-agent-confirmed';
+  return Number.isFinite(since) && now - since >= (queued ? UNCONFIRMED_QUEUED_HOLD_MS : ctx.config.deliveryConfirmS * 1000) ? 'unconfirmed' : undefined;
+}
+
+/** The FIFO moves past the active delivery: one note in TASK.md and one journal event, then the next message replaces it. */
+async function releaseDelivery(ctx: Context, window: string, record: TaskRecord, why: 'stale' | 'unconfirmed'): Promise<void> {
+  const id = record.deliveryId ?? 'legacy', now = new Date(ctx.runner.now()).toISOString();
+  await ctx.runner.appendFile(taskFile(ctx.config, window), `\n\n## Follow-up ${why === 'stale' ? 'withdrawn, released' : 'unconfirmed, released'} ${now} (${id})\n`);
+  await recordJournal(ctx, { kind: 'delivery', task: record.task, text: why === 'stale'
+    ? `${record.task}: wycofana wiadomość nie blokuje już kolejki – nie zostanie wklejona ponownie, następna wiadomość idzie dalej [dostawa ${id.slice(0, 8)}]`
+    : `${record.task}: dostarczenie niepotwierdzone (brak hooka i transkryptu po ostatnim Enter) – wiadomość oznaczona jako niepotwierdzona, kolejka idzie dalej [dostawa ${id.slice(0, 8)}]` });
+}
+
 /** Durable FIFO. Only a stalled Kimi start can yield to a follow-up in a verified empty pane. */
 export async function drainPromptQueue(ctx: Context, window: string, turnState?: TaskState): Promise<void> {
   if (ctx.runner.dryRun) return;
@@ -66,7 +95,13 @@ export async function drainPromptQueue(ctx: Context, window: string, turnState?:
       if (record.promptDelivery === 'launching') return;
       const outcome = await deliverPendingPrompt(ctx, window);
       stalledStart = outcome === 'needs-attention' && record.agent === 'kimi' && record.promptKind !== 'followup';
-      if (outcome !== 'sent' && !stalledStart) return;
+      if (outcome !== 'sent' && !stalledStart) {
+        // ACTL-0321: the FIFO never waits forever behind a withdrawn or long-unconfirmed delivery.
+        const current = readTaskRecord(ctx.config, window);
+        const why = queue.length && current ? fifoRelease(ctx, current, ctx.runner.now()) : undefined;
+        if (!why || !current) return;
+        await releaseDelivery(ctx, window, current, why);
+      }
     }
     while (queue.length) {
       record = readTaskRecord(ctx.config, window)!;

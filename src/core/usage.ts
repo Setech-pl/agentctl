@@ -141,6 +141,8 @@ export function readTaskSessions(config: Pick<GlobalConfig, 'stateDir'>, window:
 export interface TaskUsage {
   observed?: { model: string; effort: string; cliVersion: string };
   warning?: string;
+  /** ACTL-0321 (agentctl-823): the task runs on this host and no session log of it was readable here: its tokens are unknown, not 0. */
+  unreadHost?: string;
   task: string;
   window: string;
   agent: string;
@@ -263,6 +265,10 @@ function* taskUsageSteps(config: GlobalConfig, reader: UsageReader, records: rea
       if (stats.lastAt !== null) u.lastAt = u.lastAt === null ? stats.lastAt : Math.max(u.lastAt, stats.lastAt);
     }
     if (counted) u.sessions++;
+  }
+  for (const record of records) {
+    const u = usage.get(record.task)!;
+    if (record.host && u.sessions === 0) u.unreadHost = record.host;
   }
   return usage;
 }
