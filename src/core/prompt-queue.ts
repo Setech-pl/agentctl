@@ -153,14 +153,15 @@ export async function drainPromptQueue(ctx: Context, window: string, turnState?:
       const item = queue[0]!;
       if (stalledStart && !await replaceStalledKimiStart(ctx, window, item)) return;
       if (!stalledStart && record.deliveryId !== item.id) {
+        const expectedId = record.deliveryId;
         const transferred = await withFileLock(taskLock(taskFile(ctx.config, window)), async () => {
           const latest = readTaskRecord(ctx.config, window);
-          if (!latest || latest.closed || latest.cancelled || latest.deliveryId !== record.deliveryId) return false;
-          const releasing = release && latest.promptDelivery !== 'sent';
-          if (releasing && fifoRelease(ctx, latest, ctx.runner.now()) !== release) return false;
+          if (!latest || latest.closed || latest.cancelled || latest.deliveryId !== expectedId) return false;
+          const releasing = latest.promptDelivery === 'sent' ? undefined : release;
+          if (releasing && fifoRelease(ctx, latest, ctx.runner.now()) !== releasing) return false;
           await queuePrompt(ctx, latest, item.text, 'pending', { kind: 'followup', id: item.id });
           if (readTaskRecord(ctx.config, window)?.deliveryId !== item.id) return false;
-          if (releasing) await releaseDelivery(ctx, window, latest, release);
+          if (releasing) await releaseDelivery(ctx, window, latest, releasing);
           return true;
         });
         if (!transferred) return;
