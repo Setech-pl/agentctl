@@ -8,7 +8,7 @@ import { it, type TestContext } from 'node:test';
 import { runBoardApp } from '../src/board/app.ts';
 import type { RefreshClock } from '../src/board/refresh-scheduler.ts';
 import { Context } from '../src/core/context.ts';
-import { describeQueue, readQueue, saveEntry } from '../src/core/queue.ts';
+import { describeQueue, readQueue, saveEntry, type QueueEntry } from '../src/core/queue.ts';
 import { archiveDir } from '../src/core/taskstore.ts';
 import { DiskRunner, FakeTmux, makeConfig, seedTask, useScratch } from './helpers.ts';
 
@@ -75,6 +75,27 @@ it('BOARDHANG0325-QUEUE: a board refresh describes queued specs without re-listi
   }
   t.diagnostic(`per refresh: realpath ${realpath.calls / refreshes}, open ${opened.calls / refreshes}, longest ${longest.toFixed(1)} ms`);
   assert.ok(opened.calls / refreshes <= 2 * 12 + 10, `files opened per refresh: ${opened.calls / refreshes}`);
+});
+
+it('QUEUEVOLUME0326: queue descriptions report a missing worktree volume even when a project link cannot resolve', async () => {
+  const root = scratch.sub('queue-volume');
+  const config = makeConfig(root);
+  const repo = path.join(root, 'repo');
+  const mount = path.join(root, 'offline-volume');
+  const project = path.join(repo, '.agentctl.yaml');
+  fs.mkdirSync(repo);
+  fs.writeFileSync(project, "links: [{from: vendor/shared, to: '{worktree:missing}'}]\n");
+  config.worktreeRoot = path.join(mount, 'worktrees');
+  config.worktreeMount = mount;
+  const entry: QueueEntry = {
+    seq: 1, order: 1, task: 'QUEUED-1', status: 'queued', priority: 'normal', agent: 'claude', model: 'opus', effort: 'high',
+    after: [], queuedAt: new Date().toISOString(),
+    spec: `---\ntask: QUEUED-1\nagent: claude\nrepos: [{path: ${repo}}]\n---\nQueued.\n`,
+  };
+  const now = Date.now();
+  assert.match(describeQueue(config, [entry], [], [], now)[0]!.condition.text, /volume missing:.*offline-volume/);
+  fs.writeFileSync(project, `worktrees: {root: ${root}/mounted}\nlinks: []\n`);
+  assert.doesNotMatch(describeQueue(config, [entry], [], [], now)[0]!.condition.text, /volume missing/);
 });
 
 /** Every JS deadline (board, scheduler, Ink throttle) runs on this clock. */
@@ -173,6 +194,6 @@ it('BOARDHANG0325-SOAK: 1500 board refreshes with resizes, clock jumps and keys 
     assert.ok(sample.listeners <= first.listeners + 2, `listeners grew: ${JSON.stringify(samples)}`);
     assert.ok(sample.keyMs <= 50, `a key rendered after ${sample.keyMs} virtual ms`);
   }
-  // A shared scope lives one virtual minute: the 1500 refreshes (with 30-minute jumps) resolve each worktree about once a minute, not per spec.
+  // Placement resolves only the worktree and affinity fields; it does not scan project link ownership.
   assert.ok(samples.at(-1)!.realpath / 1500 <= 60, `realpath per refresh ${samples.at(-1)!.realpath / 1500}`);
 });

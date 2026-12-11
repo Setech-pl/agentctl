@@ -515,6 +515,8 @@ Two tasks that change the same files in the same repository will meet in a merge
 ## Board
 
 `agentctl board` is a full-screen overview of all tasks, refreshed every 2 seconds (every 5 seconds when nothing is running any more). Since 0.27.11 (BOARDSNAP0297) the rows come from the watch snapshot, the file MCP `status` reads: while it is fresh the board runs no status collection and no Git for the list. Git progress is asked for the selected row only and again only after its Git files change; tokens and plans come from the watch usage snapshot; archived tasks are listed (`a`) on demand. Your own board actions (close, cancel, hide, pull) show at once; agent state changes show with the next watch snapshot. A snapshot older than two minutes keeps the stale line (`watch nie odpowiada od N min`); the board then collects once at start and after a board action at most every 30 s, never in a loop. `agentctl board --tmux` opens it in window `board` of the agentctl session
+
+Queue placement reads worktree paths and mount settings on each refresh. Before launch, the full spec resolution checks project links against current task records.
 (created if missing, never twice); the board and watch windows are not tasks.
 
 ```

@@ -515,6 +515,8 @@ Dwa zadania zmieniające te same pliki w tym samym repozytorium spotkają się w
 ## Board
 
 `agentctl board` to pełnoekranowy przegląd wszystkich zadań, odświeżany co 2 sekundy (co 5 sekund, gdy nic już nie działa). Od 0.27.11 (BOARDSNAP0297) wiersze pochodzą z migawki watch, tego samego pliku, który czyta MCP `status`: póki jest świeża, board nie zbiera stanu i nie uruchamia Gita dla listy. Postęp Git jest pobierany tylko dla zaznaczonego wiersza i ponownie dopiero po zmianie jego plików Git; tokeny i plany pochodzą z migawki zużycia watch; zarchiwizowane zadania są wczytywane na żądanie (`a`). Własne akcje na boardzie (zamknięcie, anulowanie, ukrycie, pobranie) widać od razu; zmiany stanu agentów widać z następną migawką watch. Migawka starsza niż dwie minuty zostawia linię `watch nie odpowiada od N min`; board zbiera wtedy stan raz na starcie i po akcji na boardzie najwyżej co 30 s, nigdy w pętli. `agentctl board --tmux` otwiera go w oknie `board` sesji agentctl
+
+Wybór hosta dla kolejki odczytuje ścieżki worktree i ustawienia woluminów przy każdym odświeżeniu. Przed startem pełne rozwiązywanie specyfikacji sprawdza linki projektu według bieżących rekordów zadań.
 (tworzonym, jeśli go brak, nigdy dwukrotnie); okna boardu i watcha nie są zadaniami.
 
 ```

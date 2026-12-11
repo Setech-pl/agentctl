@@ -1995,6 +1995,16 @@
       "QUEUEHOLD0279: queue retry (CLI and MCP) accepts a held queued task and clears its hold"
     ]
   },
+  "QUEUEVOLUME0326": {
+    "rev": "v0.27.15",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "QUEUEVOLUME0326: queue descriptions report a missing worktree volume even when a project link cannot resolve",
+      "QUEUEVOLUME0326: queue descriptions report a missing worktree volume even when a project link cannot resolve"
+    ]
+  },
   "QUOTA0250-CEILINGS": {
     "rev": "v0.24.0",
     "outcome": "FAILS",

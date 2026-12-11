@@ -41,19 +41,6 @@ interface LocationScope { locations: Map<string, string>; records: Map<string, {
 const locationMemo = new AsyncLocalStorage<LocationScope>();
 export const withLocationMemo = <T>(run: () => T): T => locationMemo.run({ locations: new Map(), records: new Map() }, run);
 export const withoutLocationMemo = <T>(run: () => T): T => locationMemo.exit(run);
-/** How long repeated descriptions outside a tick (board refreshes) reuse one scope: new records and moved worktrees show within it. */
-export const SHARED_LOCATION_TTL_MS = 60_000;
-let shared: { at: number; scope: LocationScope } | undefined;
-/**
- * BOARDHANG0325: the caller's scope when there is one (a watch tick); otherwise one scope shared by the calls of the last minute (the
- * board describes the queue every few seconds for hours). A clock step backwards starts a new scope.
- */
-export function inLocationMemo<T>(run: () => T, now = Date.now()): T {
-  if (locationMemo.getStore()) return run();
-  if (!shared || now < shared.at || now - shared.at >= SHARED_LOCATION_TTL_MS) shared = { at: now, scope: { locations: new Map(), records: new Map() } };
-  return locationMemo.run(shared.scope, run);
-}
-
 /** Current and archived records for link ownership: listed once per scope (the archive only changes by hourly retention). */
 function ownershipRecords(config: GlobalConfig): { current: TaskRecord[]; archived: TaskRecord[] } {
   const scope = locationMemo.getStore();

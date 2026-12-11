@@ -294,6 +294,19 @@ export function legacyLocalTarget(raw: RawSpec, config: Pick<GlobalConfig, 'host
 
 /** Validate a raw spec and merge global config < project config < spec. */
 export function resolveSpec(raw: RawSpec, ctx: ResolveContext): ResolvedSpec {
+  return resolveSpecIn(raw, ctx, false);
+}
+
+type PlacementSpec = Pick<ResolvedSpec, 'repos' | 'setupFromTask' | 'reuseWorktree' | 'reviewOfAll' | 'review' | 'reviewMode' | 'mergeBaseCheck'>;
+
+/** Queue placement reads current worktree and affinity settings. Launch resolves and checks the full spec. */
+export function resolveSpecForPlacement(raw: RawSpec, ctx: ResolveContext): PlacementSpec {
+  return resolveSpecIn(raw, ctx, true);
+}
+
+function resolveSpecIn(raw: RawSpec, ctx: ResolveContext, placementOnly: false): ResolvedSpec;
+function resolveSpecIn(raw: RawSpec, ctx: ResolveContext, placementOnly: true): PlacementSpec;
+function resolveSpecIn(raw: RawSpec, ctx: ResolveContext, placementOnly: boolean): ResolvedSpec | PlacementSpec {
   const { config } = ctx;
   const requestedHost = specHost(raw, config, ctx.owner);
   const effectiveHost = requestedHost === 'auto' ? ctx.placedHost : requestedHost;
@@ -595,6 +608,16 @@ export function resolveSpec(raw: RawSpec, ctx: ResolveContext): ResolvedSpec {
     if (!reviewMode && !h.reuse_worktree && r.worktree === r.path) p.add(`repos[${i}]: the worktree must differ from the repository itself (${r.path})`);
   }
   p.throwIfAny(`${label(raw)} is invalid:`, 'Run "agentctl spec example" to see the format.');
+
+  if (placementOnly) return {
+    repos: reviewMode ? repos.map(({ path, worktree }) => ({ path, worktree })) : repos,
+    ...(setupFromTask && h.read_only !== true ? { setupFromTask } : {}),
+    ...(typeof h.reuse_worktree === 'string' ? { reuseWorktree: h.reuse_worktree } : {}),
+    ...(reviewOfList.length ? { reviewOfAll: reviewOfList } : {}),
+    ...(review ? { review } : {}),
+    ...(reviewMode ? { reviewMode } : {}),
+    ...(mergeBaseCheck ? { mergeBaseCheck } : {}),
+  };
 
   const basicFill = fill;
   fill = (text: string, allowMissingClosed = false): string => basicFill(text.replace(/\{worktree:([^{}|]+)(?:\|((?:[^{}]|\{task:[^{}]+\})+))?\}/g, (_match, name: string, fallback: string | undefined) => {
