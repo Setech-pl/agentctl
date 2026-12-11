@@ -213,6 +213,28 @@
       "BOARDDEAD0319: a frozen skipped step cannot hide the dead-watch banner"
     ]
   },
+  "BOARDHANG0325": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "BOARDHANG0325-QUEUE: a board refresh describes queued specs without re-listing records or realpath-ing every worktree",
+      "BOARDHANG0325-SOAK: 1500 board refreshes with resizes, clock jumps and keys keep keys answered and per-refresh work flat",
+      "BOARDHANG0325-QUEUE: a board refresh describes queued specs without re-listing records or realpath-ing every worktree",
+      "BOARDHANG0325-SOAK: 1500 board refreshes with resizes, clock jumps and keys keep keys answered and per-refresh work flat"
+    ]
+  },
+  "BOARDHANG0325-CWD": {
+    "rev": "v0.27.10",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "BOARDHANG0325-CWD: from a deleted cwd the bin moves to $HOME with one notice line, and Ink's stack-utils still loads",
+      "BOARDHANG0325-CWD: from a deleted cwd the bin moves to $HOME with one notice line, and Ink's stack-utils still loads"
+    ]
+  },
   "BOARDIDLE0318": {
     "rev": "v0.27.13",
     "outcome": "FAILS",
