@@ -458,6 +458,11 @@ export function archiveDir(config: GlobalConfig): string {
   return path.join(path.dirname(config.stateDir), 'archive');
 }
 
+/**
+ * TICKBLOCK0322: the synchronous listing reuses the per-file versioned cache of `scanRecordsIn`. Before, every call parsed every TASK.md
+ * header again once more than 512 records existed (the header cache is bounded): 1300 archived records were YAML-parsed several times per
+ * queue spec in every watch tick. Callers may change what they get, so the cached record is cloned.
+ */
 function recordsIn(dir: string): TaskRecord[] {
   let entries: string[];
   try {
@@ -465,11 +470,34 @@ function recordsIn(dir: string): TaskRecord[] {
   } catch {
     return [];
   }
+  let files = recordScanCache.get(dir);
+  if (!files) recordScanCache.set(dir, files = new Map());
+  const prefix = `${dir}${path.sep}`;
+  const seen = new Set<string>();
   const records: TaskRecord[] = [];
   for (const name of entries.sort()) {
-    const record = readRecordFile(path.join(dir, name, 'TASK.md'));
-    if (record) records.push(record);
+    const file = path.join(dir, name, 'TASK.md');
+    seen.add(file);
+    let st: fs.BigIntStats | undefined;
+    try {
+      st = fs.lstatSync(file, { bigint: true });
+      if (st.isSymbolicLink()) st = fs.statSync(file, { bigint: true, throwIfNoEntry: false });
+    } catch { st = undefined; }
+    if (!st) {
+      files.delete(file);
+      continue;
+    }
+    const version = fileVersion(st);
+    const hit = files.get(file);
+    if (version !== undefined && hit?.version === version) {
+      if (hit.record) records.push(structuredClone(hit.record));
+      continue;
+    }
+    const record = readRecordFile(file);
+    files.set(file, { version, record });
+    if (record) records.push(structuredClone(record));
   }
+  for (const key of files.keys()) if (key.startsWith(prefix) && !seen.has(key)) files.delete(key);
   return records;
 }
 
@@ -549,7 +577,9 @@ export async function scanRecordsIn(dir: string, asyncIO: boolean): Promise<Task
     let st: fs.BigIntStats | undefined;
     try {
       st = asyncIO ? await fs.promises.lstat(file, { bigint: true }) : fs.lstatSync(file, { bigint: true });
+      if (st.isSymbolicLink()) st = asyncIO ? await fs.promises.stat(file, { bigint: true }) : fs.statSync(file, { bigint: true });
     } catch {
+      st = undefined;
       files.delete(file);
     }
     if (st) {
@@ -663,7 +693,8 @@ export class TaskRecordIndex {
     const refreshRecord = async (window: string) => {
       const added = !this.records.has(window);
       const file = path.join(root, window, 'TASK.md');
-      const stat = await fs.promises.lstat(file, {bigint: true}).catch(() => undefined);
+      let stat = await fs.promises.lstat(file, {bigint: true}).catch(() => undefined);
+      if (stat?.isSymbolicLink()) stat = await fs.promises.stat(file, {bigint: true}).catch(() => undefined);
       const version = stat && fileVersion(stat);
       const files = recordScanCache.get(root);
       const cached = files?.get(file);

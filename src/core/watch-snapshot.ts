@@ -28,34 +28,70 @@ export function readWatchProgress(config: GlobalConfig): WatchProgress | undefin
 }
 
 export function watchStepWarning(config: GlobalConfig, now = Date.now()): string | undefined {
-  try {
-    const heartbeat = JSON.parse(fs.readFileSync(watchHeartbeatPath(config), 'utf8'));
-    const skipped = Object.entries(heartbeat.skipped ?? {}).flatMap(([step, since]) =>
-      typeof since === 'number' && Number.isFinite(since) ? [`${step} od ${new Date(since).toISOString()} (${Math.max(0, Math.floor((now - since) / 1000))} s)`] : []);
-    if (skipped.length) return `Watch: pominięty etap – ${skipped.join(', ')}.`;
-  } catch { /* missing, legacy or in the middle of a heartbeat write */ }
+  const skipped = readWatchHeartbeatFile(config).skipped.map(({ step, since }) =>
+    `${step} od ${new Date(since).toISOString()} (${Math.max(0, Math.floor((now - since) / 1000))} s)`);
+  if (skipped.length) return `Watch: pominięty etap – ${skipped.join(', ')}.`;
 }
 
 export function watchSnapshotWarning(at: number, now: number): string | undefined {
   if (now - at > WATCH_STALE_MS) return `watch nie odpowiada od ${Math.floor((now - at) / 60_000)} min – agentctl watch --tmux --restart`;
 }
 
-const cached = new Map<string, { version: string; at: number | undefined; publishedAt: number | undefined }>();
+export interface SnapshotTimes { at: number | undefined; publishedAt: number | undefined; degraded: string | undefined }
+const cached = new Map<string, SnapshotTimes & { version: string }>();
 
-function watchSnapshotTimes(config: GlobalConfig): {at: number | undefined; publishedAt: number | undefined} | undefined {
+/** BOARDIDLE0318: the three times from one read; a caller that needs more than one asks once (a racy-recent file is not cached). */
+export function watchSnapshotTimes(config: GlobalConfig): SnapshotTimes | undefined {
   const file = watchSnapshotPath(config);
   try {
     const version = fileVersion(fs.statSync(file, { bigint: true }));
     const known = cached.get(file);
     if (known && known.version === version) return known;
     const snap = JSON.parse(fs.readFileSync(file, 'utf8'));
-    const at = snap.version === 1 && Number.isFinite(snap.at) ? snap.at as number : undefined;
-    const publishedAt = at !== undefined && Number.isFinite(snap.degraded_at) ? Math.max(at, snap.degraded_at) : at;
-    if (version) cached.set(file, { version, at, publishedAt });
-    return { at, publishedAt };
+    const times = snapshotTimes(snap);
+    if (version) cached.set(file, { version, ...times });
+    return times;
   } catch { return undefined; }
+}
+
+/** A reader that already holds the rows can judge freshness from the same publication. */
+export function snapshotTimes(snap: Record<string, unknown> | null): SnapshotTimes {
+  const at = snap?.version === 1 && Number.isFinite(snap.at) ? snap.at as number : undefined;
+  const publishedAt = at !== undefined && snap && Number.isFinite(snap.degraded_at) ? Math.max(at, snap.degraded_at as number) : at;
+  const degraded = at !== undefined && snap && typeof snap.degraded === 'string' ? snap.degraded : undefined;
+  return { at, publishedAt, degraded };
+}
+
+/** Share a board parse with readers that only need the times. */
+export function rememberWatchSnapshot(config: GlobalConfig, stat: fs.BigIntStats, times: SnapshotTimes): void {
+  const version = fileVersion(stat);
+  if (version) cached.set(watchSnapshotPath(config), { version, ...times });
 }
 
 /** Time of the status data and time of the last publication serve different diagnostics. */
 export const watchSnapshotTime = (config: GlobalConfig): number | undefined => watchSnapshotTimes(config)?.at;
 export const watchPublicationTime = (config: GlobalConfig): number | undefined => watchSnapshotTimes(config)?.publishedAt;
+export const watchSnapshotDegraded = (config: GlobalConfig): string | undefined => watchSnapshotTimes(config)?.degraded;
+
+/** The step heartbeat file: stages skipped by the watch and the last sleep it noticed (WATCHHEALTH0305). */
+export interface WatchHeartbeatFile { skipped: Array<{ step: string; since: number }>; resumedAt?: number; sleptMs?: number }
+const heartbeats = new Map<string, { version: string; value: WatchHeartbeatFile }>();
+/** BOARDIDLE0318: the watch rewrites this file every second; readers parse it again only when it changed. */
+export function readWatchHeartbeatFile(config: GlobalConfig): WatchHeartbeatFile {
+  const file = watchHeartbeatPath(config);
+  let version: string | undefined;
+  try { version = fileVersion(fs.statSync(file, { bigint: true })); } catch { return { skipped: [] }; }
+  const known = version ? heartbeats.get(file) : undefined;
+  if (known && known.version === version) return { ...known.value, skipped: [...known.value.skipped] };
+  const value = parseWatchHeartbeatFile(file);
+  if (version) heartbeats.set(file, { version, value });
+  return value;
+}
+function parseWatchHeartbeatFile(file: string): WatchHeartbeatFile {
+  try {
+    const heartbeat = JSON.parse(fs.readFileSync(file, 'utf8'));
+    const skipped = Object.entries(heartbeat.skipped ?? {}).flatMap(([step, since]) =>
+      typeof since === 'number' && Number.isFinite(new Date(since).getTime()) ? [{ step, since }] : []);
+    return { skipped, ...(Number.isFinite(heartbeat.resumedAt) ? { resumedAt: heartbeat.resumedAt, sleptMs: Number.isFinite(heartbeat.sleptMs) ? heartbeat.sleptMs : 0 } : {}) };
+  } catch { return { skipped: [] }; /* missing, legacy or in the middle of a heartbeat write */ }
+}

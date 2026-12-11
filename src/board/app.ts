@@ -1,9 +1,9 @@
 import { BoardDisk, BoardLimits } from './header.ts';
-import { providerHolds } from '../core/provider-hold.ts';
+import { providerHoldFile, readProviderHoldState } from '../core/provider-hold.ts';
 import type { RefreshClock } from './refresh-scheduler.ts';
 import { RefreshScheduler } from './refresh-scheduler.ts';
 import { collectDisk, refreshDiskFreeSpace } from '../core/disk.ts';
-import { watchSnapshotTime, watchSnapshotWarning, watchStepWarning } from '../core/watch-snapshot.ts';
+import { watchHealth } from '../core/watch-health.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import React, { useEffect, useRef, useState } from 'react';
@@ -65,7 +65,7 @@ import { packageVersion } from '../core/version.ts';
 import { wallBadgeDue, wallUnread, wallView } from '../core/board-wall.ts';
 import { loadWallBoard, markRead, ownerThreadLines } from '../core/wall.ts';
 import { selectionColorDepth, selectionStyle, selectionText } from './selection.ts';
-import { BoardSource } from './snapshot-source.ts';
+import { BoardSource, fileStamp } from './snapshot-source.ts';
 
 /*
  * The Ink front of `agentctl board`: draws a BoardState and forwards keys to handleKey. No JSX: the project runs on Node's
@@ -211,6 +211,7 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
   /** BOARDCPU0292: when a key was last pressed and how long the last refresh took. */
   const lastKeyAt = useRef(Date.now());
   const lastRefreshMs = useRef(0);
+  const holdsRead = useRef<{ stamp: string; path: string; holds: ReturnType<typeof readProviderHoldState>['holds'] } | null>(null);
   useEffect(() => {
     mounted.current = true;
     return () => { mounted.current = false; pendingView.current = null; if (noticeTimer.current !== undefined) timers.clear(noticeTimer.current); };
@@ -227,9 +228,10 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
     const updateDiagnostics = () => {
       if (diagnosticTimer !== undefined) timers.clear(diagnosticTimer);
       diagnosticTimer = undefined;
-      const now = ctx.runner.now(), at = watchSnapshotTime(ctx.config);
-      const warning = watchStepWarning(ctx.config, now) ?? (at === undefined ? undefined : watchSnapshotWarning(at, now));
-      const label = warning ?? (at === undefined ? '' : `Stan watch sprzed ${Math.max(0, Math.floor((now - at) / 1000))} s`);
+      const snapshot = source.current.snapshots.read(ctx.config);
+      const now = ctx.runner.now(), health = watchHealth(ctx.config, now, snapshot), at = health.dataAt;
+      const warning = health.warning ?? health.dataNote ?? health.stepWarning;
+      const label = warning ?? (health.dataAgeMs === undefined ? '' : `Stan watch sprzed ${Math.floor(health.dataAgeMs / 1000)} s`);
       if (label !== diagnostics) {
         diagnostics = label;
         setWatchAge(label ? {text: label, stale: Boolean(warning)} : null);
@@ -385,7 +387,11 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
   const layout = boardLayout(state.width, ctx.config.board.listWidth);
   const active = state.rows.filter((r) => !r.closed && !r.finished && !r.hidden).length;
   const hiddenCount = state.showHidden ? 0 : state.rows.filter((r) => r.hidden).length + archivedHidden;
-  const panel = usagePanel(state.plans, ctx.config.usage, Date.now(), providerHolds(ctx.config, Date.now()), ctx.config);
+  // BOARDIDLE0318: the provider holds file is read again only when it changed (a stat per frame, not a read and parse).
+  const holdStamp = fileStamp(providerHoldFile(ctx.config));
+  if (holdsRead.current?.stamp !== holdStamp || holdsRead.current.path !== ctx.config.path) holdsRead.current = { stamp: holdStamp, path: ctx.config.path, holds: readProviderHoldState(ctx.config).holds };
+  const now = Date.now();
+  const panel = usagePanel(state.plans, ctx.config.usage, now, Object.fromEntries(Object.entries(holdsRead.current.holds).filter(([, hold]) => hold && Date.parse(hold.until) > now)), ctx.config);
   const mline = managerLine(state, ctx.config.manager.autostart || ctx.config.manager.project !== null);
   const limitBanner = state.limitPending ? h(Text, { color: 'yellow', bold: true, wrap: 'truncate-end' }, `Zmiany limitów do decyzji: ${state.limitPending} (L)`) : null;
   const configWarning = ctx.config.reloadWarning;

@@ -40,7 +40,13 @@ export function applyWithLiveHosts<T>(write: () => Promise<T>): Promise<T> {
   return liveHostRequest.run('confirm', write);
 }
 
-interface Connection { unreachable: boolean; failures: number; retryAt: number; detail: string; reachabilityState?: HostState; windows: WindowInfo[]; screens?: Record<string, Capture> }
+export interface HostTaskSample {
+  at: number;
+  identity: string;
+  window?: WindowInfo;
+  screen?: Capture;
+}
+interface Connection { unreachable: boolean; failures: number; retryAt: number; detail: string; reachabilityState?: HostState; windows: WindowInfo[]; screens?: Record<string, Capture>; sample?: { endpoint: string; tasks: Record<string, HostTaskSample> } }
 
 /** Per-context clients, with durable backoff so a watcher restart cannot flood an offline host. */
 export class HostRuntime {
@@ -110,11 +116,34 @@ export class HostRuntime {
     (this.connection(name).screens ??= {})[window] = { ...screen, stdout: screen.stdout.slice(-256 * 1024) };
     await this.persist(name);
   }
+  private sampleEndpoint(name: string): string | undefined {
+    const host = this.config.hosts[name];
+    if (host) return createHash('sha256').update(JSON.stringify([host.ssh, host.port, host.identityFile, host.workDir])).digest('hex');
+  }
+  sampledTasks(name: string): Record<string, HostTaskSample> | undefined {
+    const sample = this.connection(name).sample;
+    return sample && sample.endpoint === this.sampleEndpoint(name) ? sample.tasks : undefined;
+  }
+  /** Publish each complete task observation, keeping earlier observations for tasks whose read failed. */
+  async markSampled(name: string, open: readonly TaskRecord[], updates: Map<string, HostTaskSample>): Promise<void> {
+    const endpoint = this.sampleEndpoint(name);
+    if (!endpoint) return;
+    const connection = this.connection(name);
+    const previous = this.sampledTasks(name);
+    const sampled = open.flatMap(record => {
+      const task = updates.get(record.window) ?? previous?.[record.window];
+      return task ? [[record.window, task] as const] : [];
+    });
+    connection.sample = { endpoint, tasks: Object.fromEntries(sampled) };
+    connection.windows = sampled.flatMap(([, task]) => task.window ? [task.window] : []);
+    connection.screens = Object.fromEntries(sampled.flatMap(([window, task]) => task.screen ? [[window, task.screen]] : []));
+    await this.persist(name);
+  }
   /** REMOTEPEEK0279: the windows of one host read now, also inside a cached (MCP) request: peek and send must not trust a stale listing. */
   async windowsOf(name: string): Promise<WindowInfo[]> {
     return this.windows(false, undefined, name);
   }
-  async windows(cachedOnly = false, current?: readonly TaskRecord[], only?: string): Promise<WindowInfo[]> {
+  async windows(cachedOnly = false, current?: readonly TaskRecord[], only?: string, forSample = false): Promise<WindowInfo[]> {
     if (!this.hasTrackedHosts()) return [];
     const records = (current ?? listTaskRecords(this.config)).filter(r => r.host && !r.closed && !r.cancelled && (only === undefined || r.host === only));
     const names = [...new Set(records.map(r => r.host!))];
@@ -126,20 +155,22 @@ export class HostRuntime {
         if (c.retryAt) return c.windows;
       }
       try {
-        const discovered = await this.tmux(name).windows();
-        c.windows = [];
+        const discovered = await this.tmux(name).windows(forSample);
+        const windows: WindowInfo[] = [];
         for (const record of records.filter(r => r.host === name)) {
           const matches = discovered.filter(w => w.role === record.window || w.plain === record.window);
           // REMOTEPEEK0279: a leftover window of an earlier attempt made the identity ambiguous and hid the task's own window; the
           // window ID the record holds settles it. Without that ID an ambiguous identity is still never adopted.
           const found = matches.length === 1 ? matches[0] : matches.find(w => record.windowId !== undefined && w.id === record.windowId);
           if (!found) continue;
-          c.windows.push({ ...found, plain: record.window, host: name });
+          windows.push({ ...found, plain: record.window, host: name });
           if (!observing() && found.id && found.id !== record.windowId) await setHeaderField(this.runner, taskFile(this.config, record.window), 'window_id', found.id);
         }
+        if (forSample) return windows;
+        c.windows = windows;
       }
       catch (error) {
-        if (!(error instanceof HostUnreachable)) throw error;
+        if (forSample || !(error instanceof HostUnreachable)) throw error;
       }
       await this.persist(name);
       return c.windows;
@@ -234,13 +265,13 @@ async function syncRemoteReport(ctx: Context, record: TaskRecord, text: string |
 /** WATCHHOST0279: how long a status collection waits for the remote mirrors, and a single capture for its task's mirror. */
 export const REMOTE_SYNC_BUDGET_MS = 8000;
 export const CAPTURE_SYNC_BUDGET_MS = 2000;
-const remoteSyncs = new Map<string, Promise<unknown>>();
+const remoteSyncs = new Map<string, Promise<boolean>>();
 /** One remote mirror read per task at a time: a caller joins a read still in flight instead of starting another. */
-export function syncRemoteOnce(ctx: Context, record: TaskRecord): Promise<unknown> {
-  const key = `${ctx.config.stateDir}\0${record.window}`;
+export function syncRemoteOnce(ctx: Context, record: TaskRecord): Promise<boolean> {
+  const key = `${ctx.config.stateDir}\0${record.window}\0${record.attemptId ?? record.started}`;
   let running = remoteSyncs.get(key);
   if (!running) {
-    running = syncRemoteFiles(ctx, record).catch(() => false).finally(() => remoteSyncs.delete(key));
+    running = syncRemoteFiles(ctx, record, false, true).then(() => true, () => false).finally(() => remoteSyncs.delete(key));
     remoteSyncs.set(key, running);
   }
   return running;
@@ -252,16 +283,24 @@ async function withinBudget(work: Promise<unknown>, ms: number): Promise<void> {
 }
 
 /** Canonical report mirror and hook receipts. Missing files are normal; SSH loss is never a missing window. */
-export async function syncRemoteFiles(ctx: Context, record: TaskRecord, closing = false): Promise<boolean> {
+export async function syncRemoteFiles(ctx: Context, record: TaskRecord, closing = false, requireRead = false): Promise<boolean> {
   if (!record.host || !record.remoteReport || !record.remoteDir || ctx.runner.dryRun || cachedRequest()) return false;
   const connection = ctx.hosts.connection(record.host);
-  if (ctx.runner.now() < connection.retryAt) return false;
+  if (ctx.runner.now() < connection.retryAt) {
+    if (requireRead) throw new HostUnreachable(record.host, connection.detail);
+    return false;
+  }
   const remote = ctx.hosts.forHost(record.host);
   // Read one bounded JSON envelope; files use a rename on the host, so partial transfers cannot replace the mirror.
   const script = remoteMirrorScript(record);
   try {
     const r = await remote.checked('node', ['-e', script], { readOnly: true });
     const data = JSON.parse(r.stdout) as { report?: string; receipt?: string; transcript?: string; wire?: string };
+    const current = readTaskRecord(ctx.config, record.window);
+    if (!closing && (!current || current.attemptId !== record.attemptId || current.started !== record.started || current.host !== record.host || current.remoteDir !== record.remoteDir)) {
+      if (requireRead) throw new Error('Remote task changed during mirror read');
+      return false;
+    }
     const changed = typeof data.report === 'string' || closing ? await syncRemoteReport(ctx, record, data.report, closing) : false;
     if (typeof data.receipt === 'string') {
       const receipt = JSON.parse(data.receipt);
@@ -294,7 +333,7 @@ export async function syncRemoteFiles(ctx: Context, record: TaskRecord, closing 
       }
     }
     return changed;
-  } catch (error) { if (error instanceof HostUnreachable) return false; throw error; }
+  } catch (error) { if (!requireRead && error instanceof HostUnreachable) return false; throw error; }
 }
 
 export async function prepareRemoteDelivery(ctx: Context, record: TaskRecord): Promise<void> {

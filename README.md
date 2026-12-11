@@ -49,7 +49,7 @@ npm run build
 agentctl doctor
 ~~~
 
-`agentctl-update` accepts a tag, branch or SHA and fails early when the ref is missing on origin. `./bin/agentctl-dev-update v0.27.12` rebuilds a dev copy with its own home (`--status`, `--rollback`, `--no-restart`, `--skip-ci`). [Release safety and rollback](docs/en/release-safety.md) · [0.27.12 release notes](docs/release-notes/0.27.12.en.md) · [upgrading from 0.27.8 and older](docs/release-notes/0.27.8.md#upgrade-notes-configuration).
+`agentctl-update` accepts a tag, branch or SHA and fails early when the ref is missing on origin. `./bin/agentctl-dev-update v0.27.15` rebuilds a dev copy with its own home (`--status`, `--rollback`, `--no-restart`, `--skip-ci`). [Release safety and rollback](docs/en/release-safety.md) · [0.27.15 release notes](docs/release-notes/0.27.15.en.md) · [upgrading from 0.27.8 and older](docs/release-notes/0.27.8.md#upgrade-notes-configuration).
 
 ## Boundaries
 

@@ -9,7 +9,8 @@ import { readQueue } from './queue.ts';
 import { openReader, readPlans } from './usage.ts';
 import { planStatusLine } from './usage-report.ts';
 import type { TaskState } from './state.ts';
-import { WATCH_STALE_MS, watchSnapshotPath } from './watch-snapshot.ts';
+import { watchSnapshotPath } from './watch-snapshot.ts';
+import { watchHealth } from './watch-health.ts';
 
 /** The queue in the line: "3⧗" is three tasks waiting for a free window or for another task. */
 export const QUEUE_ICON = '⧗';
@@ -49,7 +50,7 @@ export async function statusTmuxLine(ctx: Context): Promise<string> {
     if (snapshot?.version === 1 && Number.isFinite(snapshot.at) && snapshot.at <= now
       && Array.isArray(snapshot.rows) && snapshot.rows.every((row: StatusRow | null) => typeof row?.state === 'string')) {
       rows = snapshot.rows;
-      stale = now - snapshot.at > WATCH_STALE_MS;
+      stale = !watchHealth(ctx.config, now).dataFresh;
     }
   } catch { /* watch has not published a readable snapshot */ }
   // Waiting and starting entries count; a failed one is waiting for a human, not for a window.

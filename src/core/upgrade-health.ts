@@ -5,6 +5,7 @@ import { canaryCacheDir, canaryRead, MCP_HEALTH_READS, renderCanaryHeader, runIs
 import { queueTick, queueViews, QueueMemory, saveEntry } from './queue.ts';
 import { packageVersion } from './version.ts';
 import { readWatchProgress, watchSnapshotPath } from './watch-snapshot.ts';
+import { watchHealth } from './watch-health.ts';
 import { type DiskReport } from './disk.ts';
 
 async function admittedNoop(root: string) {
@@ -37,7 +38,9 @@ export async function verifyUpgrade(ctx: Context, expect: string, since: number)
       const sample = JSON.parse(fs.readFileSync(watchSnapshotPath(ctx.config), 'utf8'));
       assert.ok(sample.version === 1 && Array.isArray(sample.rows) && sample.capacity?.disk && !sample.degraded,
         `no complete snapshot: ${sample.degraded ?? 'missing data'}`);
-      assert.ok(sample.at >= progress.startedAt && ctx.runner.now() - sample.at < 60_000, 'watch snapshot is stale');
+      const now = ctx.runner.now();
+      assert.ok(sample.at >= progress.startedAt && sample.at <= now, 'snapshot is outside the candidate watch lifetime');
+      assert.ok(!watchHealth(ctx.config, now).restart, 'candidate watch health requests restart');
       snapshot = sample;
       tick = progress.tick;
       break;

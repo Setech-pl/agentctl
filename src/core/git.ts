@@ -54,6 +54,36 @@ function registrations(dir: string, worktree: string): string[] {
 const INITIALIZING_LOCKS = new Set(['initializing', 'inicjowanie']);
 const initializingLock = (file: string): boolean => INITIALIZING_LOCKS.has(fs.readFileSync(file, 'utf8').trim());
 
+/** Restore absent index entries without overwriting existing files, resetting HEAD or replacing a staged index. */
+async function completeCheckout(runner: Runner, worktree: string, registration: string): Promise<void> {
+  const marker = path.join(worktree, '.git');
+  const gitdir = statEntry(worktree)?.isDirectory() && statEntry(marker)?.isFile()
+    ? /^gitdir: (.+)$/.exec(fs.readFileSync(marker, 'utf8').trimEnd())?.[1] : undefined;
+  if (!gitdir || fs.realpathSync(path.resolve(worktree, gitdir)) !== registration) {
+    throw new AgentctlError(`cannot verify interrupted checkout registration for ${worktree}`);
+  }
+  const index = path.join(registration, 'index');
+  const existing = statEntry(index);
+  if (existing && !existing.isFile()) throw new AgentctlError(`unexpected index for ${worktree}; inspect it before retrying`);
+  const temporary = existing ? undefined : path.join(registration, `agentctl-recovery-index-${randomUUID()}`);
+  const opts = { timeoutMs: 600_000, ...(temporary ? { env: { ...process.env, GIT_INDEX_FILE: temporary } } : {}) };
+  try {
+    if (temporary) {
+      const read = await runner.exec('git', ['-C', worktree, 'read-tree', 'HEAD'], opts);
+      if (read.code !== 0) throw gitFailure(`cannot read interrupted checkout HEAD for ${worktree}`, read.stderr);
+    }
+    const missing = await runner.exec('git', ['-C', worktree, 'ls-files', '--deleted', '-z'], { ...opts, readOnly: true });
+    if (missing.code !== 0) throw gitFailure(`cannot list missing checkout files for ${worktree}`, missing.stderr);
+    if (missing.stdout) {
+      const checkout = await runner.exec('git', ['-C', worktree, 'checkout-index', '--stdin', '-z'], { ...opts, input: missing.stdout });
+      if (checkout.code !== 0) throw gitFailure(`cannot complete interrupted checkout ${worktree}`, checkout.stderr);
+    }
+    if (temporary) fs.linkSync(temporary, index);
+  } finally {
+    if (temporary && statEntry(temporary)) fs.unlinkSync(temporary);
+  }
+}
+
 /** Only a newly created registration named by our receipt may lose Git's initializing locks. */
 async function recoverCheckout(runner: Runner, dir: string, repo: ResolvedRepo, mounted: boolean): Promise<void> {
   const worktree = path.resolve(repo.worktree), receipt = checkoutReceipt(dir, worktree);
@@ -67,13 +97,19 @@ async function recoverCheckout(runner: Runner, dir: string, repo: ResolvedRepo, 
     const locked = path.join(registration, 'locked'), indexLock = path.join(registration, 'index.lock');
     const initializing = statEntry(locked)?.isFile() && initializingLock(locked);
     const index = statEntry(indexLock);
+    if (initializing && mounted && statEntry(worktree)) await assertCheckoutIdle(runner, [worktree]);
     if (index && (initializing || !mounted)) {
       if (!index.isFile()) throw new AgentctlError(`unexpected index.lock for ${worktree}; inspect it before retrying`);
       const open = await runner.exec(process.platform === 'darwin' ? '/usr/sbin/lsof' : 'lsof', ['-t', '--', indexLock], { readOnly: true });
       if (open.code !== 1 || open.stdout.trim() || open.stderr.trim()) throw new AgentctlError(`cannot verify that index.lock is unused for ${worktree}`);
       if (statEntry(indexLock)?.ino === index.ino) fs.unlinkSync(indexLock);
     }
-    if (initializing && initializingLock(locked)) fs.unlinkSync(locked);
+    if (initializing && initializingLock(locked)) {
+      if (mounted && statEntry(worktree)) {
+        await completeCheckout(runner, worktree, registration);
+      }
+      if (initializingLock(locked)) fs.unlinkSync(locked);
+    }
     if (mounted && !statEntry(worktree) && !statEntry(locked) && !statEntry(indexLock)) {
       // Preserve the exact vanished registration for inspection. No repository-wide prune.
       const saved = path.join(dir, 'agentctl-interrupted-worktrees');
@@ -133,7 +169,11 @@ export async function checkRetryWorktrees(runner: Runner, repos: ResolvedRepo[])
     if (repo.branch ? branch.code !== 0 || branch.stdout.trim() !== repo.branch : branch.code === 0) unsafe('branch/detached state differs from spec');
     reused.push(path.resolve(repo.worktree));
   }
-  if (!reused.length) return;
+  if (reused.length) await assertCheckoutIdle(runner, reused);
+}
+
+async function assertCheckoutIdle(runner: Runner, reused: string[]): Promise<void> {
+  const opts = { readOnly: true, timeoutMs: 5000 } as const;
   const unsafe = (worktree: string, reason: string): never => { throw new AgentctlError(`unsafe start residue: ${worktree}: ${reason}`, 'Preserve the checkout and retry after the relevant agent/git processes have exited.'); };
   const processes = await runner.exec('ps', ['-axo', 'pid=,args='], opts);
   if (processes.code !== 0) unsafe(reused[0]!, 'cannot inspect task processes');

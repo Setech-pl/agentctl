@@ -203,6 +203,26 @@
       "tests/boardcpu0292.test.ts"
     ]
   },
+  "BOARDDEAD0319": {
+    "rev": "v0.27.13",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "BOARDDEAD0319: a frozen skipped step cannot hide the dead-watch banner",
+      "BOARDDEAD0319: a frozen skipped step cannot hide the dead-watch banner"
+    ]
+  },
+  "BOARDIDLE0318": {
+    "rev": "v0.27.13",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "BOARDIDLE0318: an idle board with a stale but publishing watch does near-zero work per second",
+      "BOARDIDLE0318: an idle board with a stale but publishing watch does near-zero work per second"
+    ]
+  },
   "BOARDSNAP0297": {
     "rev": "v0.27.10",
     "outcome": "FAILS",
@@ -1152,6 +1172,16 @@
       "HOSTCLI0278-VERSION: the CLI version probe never reports a tag line as the version"
     ]
   },
+  "HOSTGCRECOVER0319": {
+    "rev": "v0.27.13",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "HOSTGCRECOVER0319: GC follows the current probe even with an older offline task connection",
+      "HOSTGCRECOVER0319: GC follows the current probe even with an older offline task connection"
+    ]
+  },
   "HOTFIX0263-DISK": {
     "rev": "v0.26.0",
     "outcome": "FAILS",
@@ -1867,6 +1897,16 @@
       "PERF0279: the perf holder is shown with its state, said once after holder_wait_max, freed by its report; exclusive: false shares the host"
     ]
   },
+  "PIDLOCK0323": {
+    "rev": "d761baf64d36bfce408c20a5f867c7498a5cae69",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "PIDLOCK0323: a recycled holder PID can now belong to the lock contender",
+      "PIDLOCK0323: a recycled holder PID can now belong to the lock contender"
+    ]
+  },
   "PLANWAIT0279": {
     "rev": "v0.27.8",
     "outcome": "IMPORT-ERROR",
@@ -2089,6 +2129,26 @@
       "READY0263-RETRY: a task left in needs-attention by \"did not become ready\" is re-armed once its window shows the ready frame",
       "READY0263-RETRY: a readiness timeout of a queued start is transient: one more wait in the same window",
       "READY0263-RETRY: the agent becomes ready after the first 60 s window → the prompt is delivered, no needs-attention"
+    ]
+  },
+  "RECORD0323": {
+    "rev": "d761baf64d36bfce408c20a5f867c7498a5cae69",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "RECORD0323: a scan follows changes to a symlinked TASK.md target",
+      "RECORD0323: a scan follows changes to a symlinked TASK.md target"
+    ]
+  },
+  "RECOVER0323": {
+    "rev": "d761baf64d36bfce408c20a5f867c7498a5cae69",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "RECOVER0323: interrupted checkout restores missing files and preserves edits, the index and local commits",
+      "RECOVER0323: interrupted checkout restores missing files and preserves edits, the index and local commits"
     ]
   },
   "REL0243-DISK": {
@@ -2782,6 +2842,19 @@
       "SENDENTER0300: an Enter that never takes: 7 keys in all with backoff, then one needs-attention naming send --enter-only, one journal line"
     ]
   },
+  "SENDREMOTE0309": {
+    "rev": "v0.27.12",
+    "outcome": "FAILS",
+    "failed": 9,
+    "passed": 0,
+    "failing": [
+      "SENDREMOTE0309: the scrolled Claude composer at 80 columns is a readable field that shows exactly our message",
+      "SENDREMOTE0309: the scrolled Claude composer at 60 columns is a readable field that shows exactly our message",
+      "SENDREMOTE0309: an unreadable Claude composer is refused in Claude's name, never by the Codex footer rules",
+      "SENDREMOTE0309: send of the 611-character follow-up to an idle Claude (local window, 80 columns) records our paste and presses Enter",
+      "SENDREMOTE0309: send --enter-only for the incident record (local window): our exact text stands in the scrolled field, Enter is pressed"
+    ]
+  },
   "SNAP0247": {
     "rev": "v0.23.2",
     "outcome": "FAILS",
@@ -2865,6 +2938,38 @@
       "tests/watch-snapshot.test.ts"
     ]
   },
+  "TICKBLOCK0322": {
+    "rev": "d761baf64d36bfce408c20a5f867c7498a5cae69",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "TICKBLOCK0322-LINKS: one watch tick resolves each path once, independent of queued specs × link references × records",
+      "TICKBLOCK0322-PUBLISH: with 1300 records a background tick publishes a complete snapshot and reads each TASK.md at most once",
+      "TICKBLOCK0322-LINKS: one watch tick resolves each path once, independent of queued specs × link references × records",
+      "TICKBLOCK0322-PUBLISH: with 1300 records a background tick publishes a complete snapshot and reads each TASK.md at most once"
+    ]
+  },
+  "TICKBLOCK0322-LOCK": {
+    "rev": "d761baf64d36bfce408c20a5f867c7498a5cae69",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "TICKBLOCK0322-LOCK: start.lock of a dead or recycled holder PID is reclaimed at once, not after start_lock_stale_s",
+      "TICKBLOCK0322-LOCK: start.lock of a dead or recycled holder PID is reclaimed at once, not after start_lock_stale_s"
+    ]
+  },
+  "TICKBLOCK0322-RESIDUE": {
+    "rev": "d761baf64d36bfce408c20a5f867c7498a5cae69",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "TICKBLOCK0322-RESIDUE: a start killed inside git worktree add is repaired and retried on a mounted volume",
+      "TICKBLOCK0322-RESIDUE: a start killed inside git worktree add is repaired and retried on a mounted volume"
+    ]
+  },
   "TMUXSNAP0294": {
     "rev": "v0.27.10",
     "outcome": "FAILS",
@@ -2900,6 +3005,17 @@
       "UPDATE0278-REF: a ref missing on origin after fetch fails early with \"push it first\", before any checkout or npm step"
     ]
   },
+  "UPDATEBACKUP0304": {
+    "rev": "v0.27.12",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "UPDATEBACKUP0304: rotates marked backups while preserving the newest three and the relative .previous target",
+      "agentctl-update: release safety",
+      "UPDATEBACKUP0304: rotates marked backups while preserving the newest three and the relative .previous target"
+    ]
+  },
   "UPDATEDRY0296": {
     "rev": "ca516b09eb8d370c01313d2887e0998eeb10d1df",
     "outcome": "FAILS",
@@ -2911,6 +3027,19 @@
       "UPDATEDRY0296: the branch lookup of --ref <branch> is printed, not run"
     ]
   },
+  "UPDATEHEALTH0304": {
+    "rev": "v0.27.12",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "UPDATEHEALTH0304: a stalled watch restores the previous SHA and config, restarts both roles, and notifies the owner",
+      "UPDATEHEALTH0304: the post-restart window extends only while ticks advance, up to 5 minutes",
+      "agentctl-update: release safety",
+      "UPDATEHEALTH0304: a stalled watch restores the previous SHA and config, restarts both roles, and notifies the owner",
+      "UPDATEHEALTH0304: the post-restart window extends only while ticks advance, up to 5 minutes"
+    ]
+  },
   "UPDATEREF0291": {
     "rev": "v0.27.10",
     "outcome": "FAILS",
@@ -2920,6 +3049,41 @@
       "UPDATEREF0291: a branch name deploys the fetched origin/<branch>, a tag or the default origin/main stays as given",
       "agentctl-update: paths",
       "UPDATEREF0291: a branch name deploys the fetched origin/<branch>, a tag or the default origin/main stays as given"
+    ]
+  },
+  "UPDATEREF0304": {
+    "rev": "v0.27.12",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "UPDATEREF0304: resolves remote-only branches and tags and accepts positional refs",
+      "UPDATEREF0304: pruning rejects a deleted branch even with a same-named local branch",
+      "agentctl-update: paths",
+      "UPDATEREF0304: resolves remote-only branches and tags and accepts positional refs",
+      "UPDATEREF0304: pruning rejects a deleted branch even with a same-named local branch"
+    ]
+  },
+  "UPDATETAG02713": {
+    "rev": "v0.27.12",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "UPDATETAG02713: a divergent local tag cannot block the pinned origin tag",
+      "agentctl-update: paths",
+      "UPDATETAG02713: a divergent local tag cannot block the pinned origin tag"
+    ]
+  },
+  "UPDATEVERDICT02713": {
+    "rev": "v0.27.12",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "UPDATEVERDICT02713: the shared restart verdict controls post-update health",
+      "agentctl-update: release safety",
+      "UPDATEVERDICT02713: the shared restart verdict controls post-update health"
     ]
   },
   "UPGRADE0272": {
@@ -3190,6 +3354,16 @@
       "tests/watch-snapshot.test.ts"
     ]
   },
+  "WATCHDATE0310": {
+    "rev": "v0.27.12",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WATCHDATE0310: out-of-range skipped-step timestamps do not hide a valid warning",
+      "WATCHDATE0310: out-of-range skipped-step timestamps do not hide a valid warning"
+    ]
+  },
   "WATCHDEAD0279": {
     "rev": "v0.27.8",
     "outcome": "IMPORT-ERROR",
@@ -3200,6 +3374,16 @@
       "tests/watch-snapshot.test.ts"
     ]
   },
+  "WATCHHEALTH0305": {
+    "rev": "v0.27.12",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WATCHHEALTH0305-SLEEP: a watch that reported waking from sleep is not a dead watch (alarm, status line)",
+      "WATCHHEALTH0305-SLEEP: a watch that reported waking from sleep is not a dead watch (alarm, status line)"
+    ]
+  },
   "WATCHHOST0279": {
     "rev": "v0.27.8",
     "outcome": "FAILS",
@@ -3208,6 +3392,26 @@
     "failing": [
       "WATCHHOST0279: a hung remote mirror does not hold status collection; a hung host probe does not block the next sample",
       "WATCHHOST0279: a hung remote mirror does not hold status collection; a hung host probe does not block the next sample"
+    ]
+  },
+  "WATCHPEER0319": {
+    "rev": "v0.27.13",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WATCHPEER0319: a failed pane read leaves other tasks on the same host fresh",
+      "WATCHPEER0319: a failed pane read leaves other tasks on the same host fresh"
+    ]
+  },
+  "WATCHSAMPLE0319": {
+    "rev": "v0.27.13",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WATCHSAMPLE0319: failed remote capture cannot refresh a sample; recovery mirrors the report",
+      "WATCHSAMPLE0319: failed remote capture cannot refresh a sample; recovery mirrors the report"
     ]
   },
   "WATCHSTALL0278": {
@@ -3234,6 +3438,16 @@
       "WATCHSTALL0286: low-disk kicks reuse the persisted plan cooldown across watcher starts",
       "WATCHSTALL0286: publish on budget with 2500 tasks and blocked Git and du",
       "WATCHSTALL0286: the third worker starts in safe mode after two slow stall restarts"
+    ]
+  },
+  "WATCHSTALL0318": {
+    "rev": "v0.27.13",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WATCHSTALL0318: a hanging or flapping host never holds snapshot publication; remote rows keep the last sample, marked stale",
+      "WATCHSTALL0318: a hanging or flapping host never holds snapshot publication; remote rows keep the last sample, marked stale"
     ]
   },
   "WORKTREE0278-ERROR": {

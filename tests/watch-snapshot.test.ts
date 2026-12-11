@@ -9,6 +9,7 @@ import { collectDisk } from '../src/core/disk.ts';
 import { MCP_TOOLS, publishDegradedMcpSnapshot, publishMcpSnapshot } from '../src/core/mcp-tools.ts';
 import { snapshotRecords, TaskRecordIndex } from '../src/core/taskstore.ts';
 import { runWatch, WatchMemory, watchLogPath, watchTick } from '../src/core/watch.ts';
+import { watchHeartbeatPath, watchStepWarning } from '../src/core/watch-snapshot.ts';
 import { windowDir } from '../src/core/stable-cwd.ts';
 import { automaticProviderHold } from '../src/core/provider-hold.ts';
 import { saveEntry } from '../src/core/queue.ts';
@@ -413,4 +414,15 @@ it('STATUSFIT0279: status from the snapshot does not list a task closed after it
   const paged = /^\{"truncated":true/.test(detail) ? JSON.parse(detail) as {total_bytes: number} : undefined;
   if (paged) assert.ok(paged.total_bytes > 8192, 'detail: true lists every report (in pages)');
   else assert.equal(JSON.parse(detail.replace(/^[^[]*/, '')).length, 90);
+});
+
+it('WATCHDATE0310: out-of-range skipped-step timestamps do not hide a valid warning', () => {
+  const config = makeConfig(scratch.sub('heartbeat'));
+  const now = Date.UTC(2026, 11, 9);
+  fs.mkdirSync(config.stateDir, { recursive: true });
+  fs.writeFileSync(watchHeartbeatPath(config), JSON.stringify({
+    skipped: { gc: 9e15, archive: -9e15, status: now - 1000 },
+  }));
+
+  assert.equal(watchStepWarning(config, now), 'Watch: pominięty etap – status od 2026-12-08T23:59:59.000Z (1 s).');
 });

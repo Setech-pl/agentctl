@@ -334,6 +334,9 @@ export async function confirmDiskStart(ctx: Context, yes = false): Promise<boole
 const hostRefreshing = new Set<string>();
 const hostRefreshed = new Map<string, number>();
 const remoteGcPlanning = new Set<string>();
+const remoteGcPlannedAt = new Map<string, number>();
+/** WATCHSTALL0318: how often the watch measures remote GC candidates of one host. */
+export const REMOTE_GC_PLAN_EVERY_MS = 10 * 60_000;
 /** WATCHHOST0279: one host sample may take this long; after it the next sample is allowed even if a probe still hangs. */
 export const HOST_SAMPLE_BUDGET_MS = 30_000;
 /**
@@ -350,17 +353,25 @@ export async function refreshHostHealth(ctx: Context, forceSample = false, budge
   hostRefreshing.add(key);
   hostRefreshed.set(key, now);
   let timer: NodeJS.Timeout | undefined;
+  let probed: string[] | undefined;
   const sample = (async () => {
     const [local, remote] = await Promise.all([probeLocalHost(ctx.runner, ctx.config), probeHosts(ctx.runner, ctx.config.hosts, ctx.config, { timeoutMs: 5000 })]);
+    // Reachability shown in the UI tolerates a failed ping. A GC scan requires a successful ping this round.
+    probed = remote.filter(host => host.state === 'reachable' && host.reachabilityFailures === 0).map(host => host.name);
     await writeHostsCache(ctx.runner, [local, ...remote]);
   })();
   try {
     await Promise.race([sample, new Promise<void>(resolve => { timer = setTimeout(resolve, budgetMs); timer.unref?.(); })]);
   } finally { clearTimeout(timer); hostRefreshing.delete(key); }
   void sample.catch(() => undefined);
-  if (!remoteGcPlanning.has(key)) {
+  // WATCHSTALL0318: the remote GC measurement (an SSH `node -e` walking the host's work dir, plus a synchronous read of every task's
+  // report here) ran after every 30 s sample, also against a host that had just failed its probe. It runs for the hosts this sample
+  // found reachable, at most once per REMOTE_GC_PLAN_EVERY_MS each; gc previews accept its cache for REMOTE_GC_CACHE_MAX_AGE_MS.
+  const due = (probed ?? []).filter(host => now - (remoteGcPlannedAt.get(`${key}\0${host}`) ?? -Infinity) >= REMOTE_GC_PLAN_EVERY_MS);
+  if (due.length && !remoteGcPlanning.has(key)) {
     remoteGcPlanning.add(key);
-    void planRemoteGc(ctx, {}, 7 * 86400_000).catch(() => undefined).finally(() => remoteGcPlanning.delete(key));
+    for (const host of due) remoteGcPlannedAt.set(`${key}\0${host}`, now);
+    void planRemoteGc(ctx, {}, 7 * 86400_000, undefined, due).catch(() => undefined).finally(() => remoteGcPlanning.delete(key));
   }
 }
 interface StartVolume { target: string; floor: number; label: string }

@@ -1,4 +1,5 @@
 import type { ResolvedRepo } from './spec.ts';
+import { AsyncLocalStorage } from 'node:async_hooks';
 import fs from 'node:fs';
 import path from 'node:path';
 import { loadProjectConfig } from './config.ts';
@@ -30,19 +31,73 @@ function isWholeSegmentStar(p: string): boolean {
   return path.basename(p) === '*' && !path.dirname(p).includes('*');
 }
 
-/** Resolve existing parents too, so aliases cannot hide recursive links before creation. */
-function resolvedLocation(file: string): string {
-  const absolute = path.resolve(file);
-  try { return fs.realpathSync(absolute); } catch {
-    const parent = path.dirname(absolute);
-    return parent === absolute ? absolute : path.join(resolvedLocation(parent), path.basename(absolute));
+/**
+ * TICKBLOCK0322: one watch tick (and one maintenance child job) resolves each path once. Without it every queue spec resolution
+ * realpath'ed every known worktree (current and archived records) once per project link, several times per tick: about a million
+ * synchronous lstat walks per tick with 1300 records, which kept the watch's main thread busy for minutes and stopped publication.
+ * Outside such a scope every call gets its own memo, so a CLI command still sees the filesystem as it is now.
+ */
+interface LocationScope { locations: Map<string, string>; records: Map<string, { current: TaskRecord[]; archived: TaskRecord[] }> }
+const locationMemo = new AsyncLocalStorage<LocationScope>();
+export const withLocationMemo = <T>(run: () => T): T => locationMemo.run({ locations: new Map(), records: new Map() }, run);
+export const withoutLocationMemo = <T>(run: () => T): T => locationMemo.exit(run);
+
+/** Current and archived records for link ownership: listed once per scope (the archive only changes by hourly retention). */
+function ownershipRecords(config: GlobalConfig): { current: TaskRecord[]; archived: TaskRecord[] } {
+  const scope = locationMemo.getStore();
+  const known = scope?.records.get(config.stateDir);
+  if (known) return known;
+  const listed = { current: listTaskRecords(config), archived: listArchivedRecords(config) };
+  scope?.records.set(config.stateDir, listed);
+  return listed;
+}
+
+/**
+ * Resolve existing parents too, so aliases cannot hide recursive links before creation. With the scope's memo, parents shared by many
+ * worktrees are resolved once as well.
+ */
+function memoLocator(): (file: string) => string {
+  const memo = locationMemo.getStore()?.locations ?? new Map<string, string>();
+  const locate = (file: string): string => {
+    const absolute = path.resolve(file);
+    const known = memo.get(absolute);
+    if (known !== undefined) return known;
+    let real: string;
+    try { real = fs.realpathSync(absolute); } catch {
+      const parent = path.dirname(absolute);
+      real = parent === absolute ? absolute : path.join(locate(parent), path.basename(absolute));
+    }
+    memo.set(absolute, real);
+    return real;
+  };
+  return locate;
+}
+
+/** Same answer as `records.filter(r => r.repos.some(repo => inside(target, loc(repo.worktree))))`, by one index lookup per ancestor of target. */
+function ownersIndex<R extends Pick<TaskRecord, 'repos'>>(records: R[], loc: (file: string) => string, sep: string, dirname: (p: string) => string): (target: string) => R[] {
+  const byRoot = new Map<string, Set<R>>();
+  for (const record of records) for (const repo of record.repos) {
+    const root = loc(repo.worktree);
+    const users = byRoot.get(root);
+    if (users) users.add(record);
+    else byRoot.set(root, new Set([record]));
   }
+  return (target: string) => {
+    const found = new Set<R>();
+    for (let dir = target; ; dir = dirname(dir)) {
+      if (dir === target || target.startsWith(`${dir}${sep}`)) for (const record of byRoot.get(dir) ?? []) found.add(record);
+      if (dirname(dir) === dir) break;
+    }
+    return found.size ? records.filter(r => found.has(r)) : [];
+  };
 }
 
 export function validateLink(from: string, to: string, worktree: string): void {
+  // Inside a watch tick the tick's memo applies (a start leaves that scope and resolves afresh); elsewhere every call resolves anew.
+  const locate = memoLocator();
   const absoluteSource = path.resolve(worktree, from);
-  const source = path.join(resolvedLocation(path.dirname(absoluteSource)), path.basename(absoluteSource));
-  const target = resolvedLocation(to);
+  const source = path.join(locate(path.dirname(absoluteSource)), path.basename(absoluteSource));
+  const target = locate(to);
   const inside = (child: string, parent: string): boolean => child === parent || child.startsWith(`${parent}${path.sep}`);
   if (inside(source, target) || inside(target, source)) {
     throw new AgentctlError(`links: recursive self-link ${source} -> ${target}`, 'Choose a target outside the link and its ancestors. Nothing was started.');
@@ -171,15 +226,14 @@ export function fillTaskLinkTargets(text: string, config: GlobalConfig, opts: { 
 /** Preview inherited project defaults explicitly: retained closed worktrees are stale too. */
 export function staleProjectLinkWarnings(links: Link[], config: GlobalConfig): string[] {
   if (!links.length) return [];
-  const current = listTaskRecords(config);
-  const records = [...current, ...listArchivedRecords(config).filter(r => !current.some(c => c.task === r.task)).map(r => ({ ...r, closed: true }))];
+  const { current, archived } = ownershipRecords(config);
+  const currentTasks = new Set(current.map(c => c.task));
+  const records = [...current, ...archived.filter(r => !currentTasks.has(r.task)).map(r => ({ ...r, closed: true }))];
+  const loc = memoLocator();
+  const ownersOf = ownersIndex(records.filter(r => r.closed || r.cancelled), loc, path.sep, path.dirname);
   return links.flatMap(({ from, to }) => {
     const target = to.endsWith('/*') ? path.dirname(to) : to;
-    const resolved = resolvedLocation(target);
-    const owners = records.filter(r => (r.closed || r.cancelled) && r.repos.some(repo => {
-      const root = resolvedLocation(repo.worktree);
-      return resolved === root || resolved.startsWith(`${root}${path.sep}`);
-    }));
+    const owners = ownersOf(loc(target));
     const reasons = [...(!fs.existsSync(target) ? ['target does not exist'] : []), ...owners.map(r => `target belongs to closed task ${r.task}`)];
     return reasons.length ? [`stale project link ${from} -> ${to}: ${reasons.join('; ')}. Set links explicitly using {task:TASK-ID,repo:REPO-NAME}/sub/path or {worktree:repo|fallback}; check the target before starting.`] : [];
   });
@@ -188,13 +242,16 @@ export function staleProjectLinkWarnings(links: Link[], config: GlobalConfig): s
 /** Inherited links to a supplied repository are redundant. Other closed-task defaults are errors, never silently skipped. */
 export function projectDefaultLinkPolicy(links: Link[], config: GlobalConfig, repos: ResolvedRepo[], _project: string, _now = Date.now(), intentionalWorktrees = new Set<string>(), host?: string): { links: Link[]; notices: string[] } {
   if (!links.length) return {links, notices: []};
-  const loc = host ? path.posix.resolve : resolvedLocation;
-  const current = listTaskRecords(config).filter(r => r.host === host);
-  const records = [...current, ...listArchivedRecords(config).filter(r => r.host === host).filter(r => !current.some(c => c.task === r.task)).map(r => ({...r, closed: true}))];
+  const loc = host ? (file: string) => path.posix.resolve(file) : memoLocator();
+  const listed = ownershipRecords(config);
+  const current = listed.current.filter(r => r.host === host);
+  const currentTasks = new Set(current.map(c => c.task));
+  const records = [...current, ...listed.archived.filter(r => r.host === host).filter(r => !currentTasks.has(r.task)).map(r => ({...r, closed: true}))];
   const inside = (child: string, parent: string) => child === parent || child.startsWith(`${parent}${path.sep}`);
+  const ownersOf = ownersIndex(records, loc, path.sep, host ? path.posix.dirname : path.dirname);
   const kept = links.filter(link => {
     const target = loc(link.to.endsWith('/*') ? path.dirname(link.to) : link.to);
-    const owners = records.filter(r => r.repos.some(repo => inside(target, loc(repo.worktree))));
+    const owners = ownersOf(target);
     const supplied = repos.some(repo => inside(target, loc(repo.path)) || inside(target, loc(repo.worktree)) || owners.some(owner => owner.repos.some(r => inside(target, loc(r.worktree)) && loc(r.path) === loc(repo.path))));
     if (supplied && !intentionalWorktrees.has(link.from)) return false;
     const stale = owners.filter(r => r.closed || r.cancelled);
@@ -268,13 +325,24 @@ export function knownLinkReferences(config: GlobalConfig, inventory?: RecordScan
   return refs;
 }
 
-export function linkUsers(worktree: string, refs: ReturnType<typeof knownLinkReferences>): string[] {
+type LinkRefs = ReturnType<typeof knownLinkReferences>;
+/** TICKBLOCK0322: each reference list is resolved once (GC asks about every worktree with the same list), never per worktree × reference. */
+const resolvedRefs = new WeakMap<LinkRefs, { source: string; any: boolean; paths: string[] }[]>();
+
+export function linkUsers(worktree: string, refs: LinkRefs): string[] {
   const root = path.resolve(worktree);
   const real = (file: string) => { try { return fs.realpathSync(file); } catch { return path.resolve(file); } };
   const roots = [root, real(root)];
-  return [...new Set(refs.filter(ref => {
-    if (ref.target === '*') return true;
-    const target = ref.target.endsWith('/*') ? path.dirname(ref.target) : ref.target;
-    return [path.resolve(target), real(target)].some(p => roots.some(w => p === w || p.startsWith(`${w}${path.sep}`)));
-  }).map(ref => ref.source))];
+  let resolved = resolvedRefs.get(refs);
+  if (!resolved || resolved.length !== refs.length) {
+    const memo = new Map<string, string>();
+    const once = (file: string) => { let known = memo.get(file); if (known === undefined) memo.set(file, known = real(file)); return known; };
+    resolved = refs.map(ref => {
+      if (ref.target === '*') return { source: ref.source, any: true, paths: [] };
+      const target = ref.target.endsWith('/*') ? path.dirname(ref.target) : ref.target;
+      return { source: ref.source, any: false, paths: [path.resolve(target), once(target)] };
+    });
+    resolvedRefs.set(refs, resolved);
+  }
+  return [...new Set(resolved.filter(ref => ref.any || ref.paths.some(p => roots.some(w => p === w || p.startsWith(`${w}${path.sep}`)))).map(ref => ref.source))];
 }

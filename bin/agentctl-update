@@ -5,7 +5,7 @@ set -euo pipefail
 
 usage() {
   cat <<'EOF'
-Usage: agentctl-update [--ref <ref>] [--dry-run] [--no-watch] [--no-link] [--no-rollback] [--help]
+Usage: agentctl-update [<ref> | --ref <ref>] [--dry-run] [--no-watch] [--no-link] [--no-rollback] [--help]
 
 For an npm installation: npm install -g @setech-pl/agentctl@latest (no tmux restart).
 Clone-only options --ref, --no-watch, --no-link and --no-rollback are rejected in npm mode.
@@ -13,13 +13,14 @@ Clone-only options --ref, --no-watch, --no-link and --no-rollback are rejected i
 Updates the stable copy of agentctl (a detached git worktree of the repo) and makes the global
 `agentctl` and `agentctl-update` commands run from it:
 
-  1. git fetch origin (in the repo)
-  2. no stable copy yet: git worktree add --detach <stable> <ref>
-     stable copy exists: refuse if it has local changes, else git checkout --detach <ref>
+  1. fetch and prune origin, then resolve the requested ref to one commit SHA
+  2. no stable copy yet: git worktree add --detach <stable> <sha>
+     stable copy exists: refuse if it has local changes, else git checkout --detach <sha>
   3. retain the previous worktree, built executable, dependencies and config backup
   4. npm ci, npm run build, npm link, then agentctl doctor
-  5. restart watch and the existing board, and check the candidate for up to three minutes
+  5. restart watch and the existing board, then check health (3 minutes, up to 5 with progress)
   6. on failure, restore the stable copy and config, restart the services and post a WALL info
+  7. retain the three newest backups and the target of .previous
 
 Options:
   --ref <ref>   what to install (default: origin/main)
@@ -59,17 +60,18 @@ run_in() {
 # Directory of this script with symlinks resolved (npm link makes a symlink; macOS has no readlink -f everywhere).
 script_dir() {
   local src="${BASH_SOURCE[0]}" dir
+  case "$src" in */*) ;; *) src="./$src" ;; esac
   while [ -L "$src" ]; do
-    dir="$(cd -P "$(dirname "$src")" && pwd)"
+    dir="$(cd -P -- "${src%/*}" && pwd -P)"
     src="$(readlink "$src")"
     case "$src" in /*) ;; *) src="$dir/$src" ;; esac
   done
-  cd -P "$(dirname "$src")" && pwd
+  cd -P -- "${src%/*}" && pwd -P
 }
 
 commit_of() { git -C "$1" log -1 --format='%h %s' "${2:-HEAD}" 2>/dev/null || echo '(none)'; }
 
-# TypeScript owns the health checks. Retain built artifacts because rebuilding the previous
+# Retain built artifacts because rebuilding the previous
 # commit during recovery could need the same network, package registry or disk space that failed.
 backup_runtime() {
   node -e '
@@ -125,18 +127,193 @@ role_target() {
     END { if (tagged != "") print tagged; else if (fallback != "") print fallback }'
 }
 
+# Use the candidate's canary primitives. The standalone upgrade-health command
+# couples its deadline to the earliest valid watch launch time.
+upgrade_health() {
+  local stable="$1" version="$2" since="$3"
+  if [ "$DRY_RUN" -eq 1 ]; then
+    echo 'Would check candidate health after service restart (3 minutes, up to 5 with progress).'
+    return
+  fi
+  node --input-type=module - "$stable" "$version" "$since" <<'JS'
+import assert from 'node:assert/strict';
+import fs from 'node:fs/promises';
+import path from 'node:path';
+import {pathToFileURL} from 'node:url';
+
+const [stable, expect, since] = process.argv.slice(2);
+const corePath = name => path.resolve(stable, 'dist/src/core', name + '.js');
+const core = name => import(pathToFileURL(corePath(name)).href);
+const expire = () => {
+  console.error('Upgrade health check: candidate did not become healthy before the deadline');
+  process.exit(1);
+};
+const hardTimer = setTimeout(expire, 300_000);
+let checkTimer = setTimeout(expire, 180_000);
+// Pinned releases predating WATCHHEALTH0305 still use the original freshness check.
+const hasWatchHealth = await fs.access(corePath('watch-health')).then(() => true, error => {
+  if (error.code === 'ENOENT') return false;
+  throw error;
+});
+const watchHealth = hasWatchHealth ? (await core('watch-health')).watchHealth : undefined;
+const [{loadGlobalConfig}, {Context}, {RealRunner}, {packageVersion},
+  {readWatchProgress, watchSnapshotPath},
+  {canaryCacheDir, canaryRead, MCP_HEALTH_READS, renderCanaryHeader, runIsolatedCanary},
+  {queueTick, queueViews, QueueMemory, saveEntry}] = await Promise.all([
+  core('config'), core('context'), core('runner'), core('version'), core('watch-snapshot'), core('canary'), core('queue'),
+]);
+const ctx = new Context(new RealRunner(), loadGlobalConfig(), () => {});
+const now = () => ctx.runner.now();
+const started = now();
+const cap = started + 300_000;
+let deadline = started + 180_000;
+let last;
+let snapshot;
+let reason = 'watch has not published progress';
+try {
+  assert.equal(packageVersion(), expect, 'installed candidate version mismatch');
+  while (now() < deadline) {
+    try {
+      const progress = readWatchProgress(ctx.config);
+      assert.ok(progress && progress.version === expect && progress.startedAt >= Number(since) &&
+        progress.pid > 0 && progress.tick >= 1 && progress.at >= progress.startedAt &&
+        progress.at <= now(), 'candidate watch has not published a completed tick');
+      process.kill(progress.pid, 0);
+      // Repeated heartbeats, unchanged ticks and replacement PIDs cannot buy grace.
+      if (!last || (last.pid === progress.pid && last.startedAt === progress.startedAt &&
+          progress.tick > last.tick && progress.at > last.at)) {
+        last = progress;
+        if (progress.tick > 1 && progress.at + 60_000 > deadline) {
+          deadline = Math.min(cap, progress.at + 60_000);
+          clearTimeout(checkTimer);
+          checkTimer = setTimeout(expire, deadline - now());
+        }
+      }
+      assert.ok(progress.tick >= 2, 'candidate watch has not completed two ticks');
+      const sample = JSON.parse(await fs.readFile(watchSnapshotPath(ctx.config), 'utf8'));
+      assert.ok(sample.version === 1 && Array.isArray(sample.rows) && sample.capacity?.disk && !sample.degraded,
+        `no complete snapshot: ${sample.degraded ?? 'missing data'}`);
+      const observedAt = now();
+      assert.ok(sample.at >= progress.startedAt && sample.at <= observedAt, 'snapshot is outside the candidate watch lifetime');
+      if (watchHealth) {
+        assert.ok(!watchHealth(ctx.config, observedAt).restart, 'candidate watch health requests restart');
+      } else {
+        assert.ok(observedAt - sample.at < 60_000, 'watch snapshot is stale');
+      }
+      snapshot = {sample, tick: progress.tick};
+      break;
+    } catch (error) {
+      reason = error.message;
+    }
+    await ctx.runner.sleep(Math.min(1000, Math.max(0, deadline - now())));
+  }
+  assert.ok(snapshot && now() < deadline, `watch stalled or remained unhealthy: ${reason}`);
+  const deps = {context: () => ctx, notify: async () => {}};
+  const mcpMs = {};
+  for (const [tool, args] of MCP_HEALTH_READS) {
+    const data = await canaryRead(deps, tool, tool === 'status' ? {...args, limit: 10} : args);
+    mcpMs[tool] = Math.round(data.ms);
+    if (tool === 'queue_list') {
+      const queue = JSON.parse(data.text);
+      assert.ok(Array.isArray(queue) && queue.every(row => typeof row.task === 'string' &&
+        typeof row.startCondition === 'string' && row.startCondition.trim() &&
+        !/opóźnienie watch|response budget/i.test(row.startCondition)), 'queue_list contains invalid admission reasons');
+    }
+  }
+  await renderCanaryHeader(ctx.config, snapshot.sample.capacity.disk);
+  await runIsolatedCanary(canaryCacheDir([ctx.config.stateDir, ctx.config.cache]), () => {}, async world => {
+    const task = 'UPGRADE-NOOP';
+    await saveEntry(world.ctx, {task, seq: 1, order: 1, status: 'queued', agent: 'claude', model: 'opus',
+      priority: 'normal', effort: 'high', after: [], spec: world.order(task, 'claude'),
+      queuedAt: new Date(world.runner.now()).toISOString()});
+    const reasons = await queueViews(world.ctx);
+    assert.equal(reasons[0]?.condition.kind, 'ready', reasons[0]?.condition.text ?? 'missing queue reason');
+    const memory = new QueueMemory();
+    await queueTick(world.ctx, memory, {notify: async () => {}});
+    await memory.idle();
+    assert.ok(world.runner.launches.has(task.toLowerCase()), 'Fake provider failed to admit the no-op task');
+  });
+  assert.ok(now() < deadline, 'remaining time expired during candidate checks');
+  console.log(JSON.stringify({version: expect, watchTick: snapshot.tick,
+    tasks: snapshot.sample.rows.length, mcpMs, admission: 'PASS', board: 'PASS'}));
+} catch (error) {
+  console.error(`Upgrade health check: ${error.message}`);
+  process.exitCode = 1;
+} finally {
+  clearTimeout(hardTimer);
+  clearTimeout(checkTimer);
+}
+JS
+}
+
+resolve_candidate() {
+  local repo="$1" ref="$2" branch="$3" tag="$4" object='' sha release=''
+  if [[ ! "$ref" =~ ^([[:xdigit:]]{40}|[[:xdigit:]]{64})$ ]]; then
+    if [ -n "$branch" ]; then object="$(git -C "$repo" show-ref --verify --hash "$branch" 2>/dev/null)" || object=''; fi
+    if [ -z "$object" ] && [ -n "$tag" ]; then
+      object="$(git -C "$repo" show-ref --verify --hash "$tag" 2>/dev/null)" || object=''
+      release="${tag#refs/agentctl/origin-tags/}"
+    fi
+  fi
+  if [ -z "$object" ] && [[ "$ref" =~ ^[[:xdigit:]]{4,64}$ ]]; then
+    object="$(git -C "$repo" rev-parse --disambiguate="$ref")" || return 1
+  fi
+  [[ "$object" =~ ^([[:xdigit:]]{40}|[[:xdigit:]]{64})$ ]] || return 1
+  sha="$(git -C "$repo" rev-parse --verify --quiet --end-of-options "$object^{commit}")" || return 1
+  [[ "$sha" =~ ^([[:xdigit:]]{40}|[[:xdigit:]]{64})$ ]] || return 1
+  printf '%s %s\n' "$sha" "$release"
+}
+
+rotate_backups() {
+  local repo="$1" stable="$2" active="$3" root suffix marked first='' second='' third='' previous='' physical
+  local preview_replacement=0
+  local -a backups=()
+  if [ "$DRY_RUN" -eq 1 ] && [ -e "$stable" ]; then preview_replacement=1; fi
+  if [ -d "$stable.previous" ]; then previous="$(cd -P -- "$stable.previous" && pwd -P)"; fi
+  for root in "$stable".backup.*; do
+    suffix="${root#"$stable.backup."}"
+    [[ "$suffix" =~ ^[a-zA-Z0-9]{8}$ && -d "$root/tree" && ! -L "$root" && ! -L "$root/tree" &&
+       -f "$root/stable-path" && ! -L "$root/stable-path" ]] || continue
+    IFS= read -r marked < "$root/stable-path" || continue
+    [ "$marked" = "$stable" ] || continue
+    backups+=("$root")
+    if [[ -z "$first" || "$root" -nt "$first" ]]; then
+      third="$second" second="$first" first="$root"
+    elif [[ -z "$second" || "$root" -nt "$second" ]]; then
+      third="$second" second="$root"
+    elif [[ -z "$third" || "$root" -nt "$third" ]]; then
+      third="$root"
+    fi
+  done
+  for root in "${backups[@]+"${backups[@]}"}"; do
+    physical="$(cd -P -- "$root" && pwd -P)" || continue
+    if [[ "$root" == "$first" || "$root" == "$second" || "$root" == "$active" ]]; then continue; fi
+    if [ "$preview_replacement" -eq 0 ] &&
+       [[ "$root" == "$third" || "$previous" == "$physical" || "$previous" == "$physical/"* ]]; then continue; fi
+    if [ "$DRY_RUN" -eq 1 ]; then
+      printf 'Would remove backup: %s\n' "$root"
+    elif run git -C "$repo" worktree remove --force "$root/tree"; then
+      node -e 'require("node:fs").rmSync(process.argv[1], {recursive:true, force:true})' "$root" ||
+        printf 'agentctl-update: could not finish removing backup %s\n' "$root" >&2
+    else
+      printf 'agentctl-update: could not remove backup %s\n' "$root" >&2
+    fi
+  done
+}
+
 main() {
-  local ref='origin/main' watch=1 link=1 rollback=1 clone_options=0
+  local ref='origin/main' ref_given=0 watch=1 link=1 rollback=1 clone_options=0
   while [ $# -gt 0 ]; do
     case "$1" in
-      --ref) [ $# -ge 2 ] || { echo "agentctl-update: --ref needs a value" >&2; return 2; }; clone_options=1; ref="$2"; shift 2 ;;
-      --ref=*) clone_options=1; ref="${1#--ref=}"; shift ;;
+      --ref) [ $# -ge 2 ] && [[ "$2" != -* ]] || { echo "agentctl-update: --ref needs a value" >&2; return 2; }; set -- "--ref=$2" "${@:3}"; continue ;;
+      --ref=*) [ "$ref_given" -eq 0 ] || { echo 'agentctl-update: supply only one ref (see --help)' >&2; return 2; }; clone_options=1; ref_given=1; ref="${1#--ref=}"; shift ;;
       --dry-run) DRY_RUN=1; shift ;;
       --no-watch) clone_options=1; watch=0; shift ;;
       --no-link) clone_options=1; link=0; shift ;;
       --no-rollback) clone_options=1; rollback=0; shift ;;
       -h|--help) usage; return 0 ;;
-      *) echo "agentctl-update: unknown argument: $1 (see --help)" >&2; return 2 ;;
+      -*) echo "agentctl-update: unknown argument: $1 (see --help)" >&2; return 2 ;;
+      *) set -- "--ref=$1" "${@:2}"; continue ;;
     esac
   done
 
@@ -145,7 +322,8 @@ main() {
   if [ -z "${AGENTCTL_REPO:-}" ] && [ ! -e "$repo/.git" ]; then
     [ "$clone_options" -eq 0 ] || { echo 'agentctl-update: clone options require a clone' >&2; return 2; }
     local package_name
-    package_name="$(node -p 'require(process.argv[1]).name' "$repo/package.json")"
+    package_name='@setech-pl/agentctl'
+    if [ "$DRY_RUN" -eq 0 ]; then package_name="$(node -p 'require(process.argv[1]).name' "$repo/package.json")"; fi
     run npm install -g "$package_name@latest"
     return 0
   fi
@@ -156,7 +334,7 @@ main() {
   echo "stable: $stable"
   echo "ref:    $ref"
 
-  local before='(none)' before_sha='' backup='' old='' version='candidate-version'
+  local before='(none)' before_sha='' backup='' version='candidate-version'
   local state_home="${AGENTCTL_HOME:-$HOME/.agentctl}" config
   case "$state_home" in '~/'*) state_home="$HOME/${state_home#\~/}";; esac
   config="$state_home/config.yaml"
@@ -164,14 +342,6 @@ main() {
   local tmux_locale="${LC_ALL:-${LC_CTYPE:-${LANG:-}}}"
   case "$tmux_locale" in *UTF-8*|*utf8*|*utf-8*) ;; *) tmux_locale=en_US.UTF-8 ;; esac
 
-  if [ -e "$stable" ]; then
-    before="$(commit_of "$stable")"
-    if [ -n "$(git -C "$stable" status --porcelain)" ]; then
-      echo "agentctl-update: $stable has local changes; refusing to touch it (commit, stash or discard them first):" >&2
-      git -C "$stable" status --short >&2
-      return 1
-    fi
-  fi
   if [ "$DRY_RUN" -eq 0 ]; then
     update_lock="$stable.updating"
     mkdir -p "$(dirname "$stable")"
@@ -180,19 +350,44 @@ main() {
       return 1
     fi
     trap 'rmdir "$update_lock"' EXIT
+    if [ -e "$stable" ]; then
+      before="$(commit_of "$stable")"
+      local status
+      status="$(git -C "$stable" status --porcelain)"
+      if [ -n "$status" ]; then
+        echo "agentctl-update: $stable has local changes; refusing to touch it (commit, stash or discard them first):" >&2
+        git -C "$stable" status --short >&2
+        return 1
+      fi
+    fi
     if [ -e "$stable.previous" ] && [ ! -L "$stable.previous" ]; then
       echo "agentctl-update: $stable.previous already exists and is not a backup symlink" >&2
       return 1
     fi
   fi
 
-  run git -C "$repo" fetch origin
-  # UPDATE0278-REF: a ref that origin does not have fails here, before any backup, checkout or npm step.
-  if [ "$DRY_RUN" -eq 0 ] && ! git -C "$repo" rev-parse --verify --quiet "$ref^{commit}" >/dev/null 2>&1; then
+  local branch_ref="refs/remotes/origin/$ref" tag_ref="refs/agentctl/origin-tags/$ref"
+  local resolved candidate='candidate-sha' release=''
+  case "$ref" in
+    origin/*) branch_ref="refs/remotes/$ref"; tag_ref='' ;;
+    refs/remotes/origin/*) branch_ref="$ref"; tag_ref='' ;;
+    refs/heads/*) branch_ref="refs/remotes/origin/${ref#refs/heads/}"; tag_ref='' ;;
+    refs/tags/*) branch_ref=''; tag_ref="refs/agentctl/origin-tags/${ref#refs/tags/}" ;;
+  esac
+  # Keep a pruned copy of origin's tags without pruning the user's local tags.
+  run git -C "$repo" fetch --prune --no-tags origin '+refs/heads/*:refs/remotes/origin/*' '+refs/tags/*:refs/agentctl/origin-tags/*'
+  if [ "$DRY_RUN" -eq 1 ]; then
+    [ -z "$branch_ref" ] || show git -C "$repo" show-ref --verify --hash "$branch_ref"
+    [ -z "$tag_ref" ] || show git -C "$repo" show-ref --verify --hash "$tag_ref"
+    printf 'Would resolve %s to a commit SHA after fetching origin.\n' "$ref"
+  elif resolved="$(resolve_candidate "$repo" "$ref" "$branch_ref" "$tag_ref")"; then
+    read -r candidate release <<< "$resolved"
+    printf 'ref resolved to %s\n' "$candidate"
+  else
     echo "agentctl-update: ref $ref not found on origin – push it first (git push origin ${ref#origin/})" >&2
     return 1
   fi
-  if [ "$watch" -eq 1 ] && LC_ALL="$tmux_locale" tmux has-session -t "=$session" 2>/dev/null; then
+  if [ "$DRY_RUN" -eq 0 ] && [ "$watch" -eq 1 ] && LC_ALL="$tmux_locale" tmux has-session -t "=$session" 2>/dev/null; then
     inventory="$(LC_ALL="$tmux_locale" tmux list-windows -t "=$session" -F $'#{window_id}\t#{window_name}\t#{@agentctl-role}' 2>/dev/null || true)"
     watch_target="$(role_target watch)"
     board_target="$(role_target board)"
@@ -207,25 +402,16 @@ main() {
       config="$(node -p 'require("node:fs").realpathSync(process.argv[1])' "$config")"
       cp -p "$config" "$backup/config.yaml"
     fi
-    if [ -L "$stable.previous" ]; then old="$(readlink "$stable.previous")"; fi
   elif [ "$DRY_RUN" -eq 1 ] && [ -e "$stable" ]; then
+    before='(dry run) current stable checkout'
     echo 'Would retain the current stable worktree, its runtime and config before checkout.'
   fi
 
   local failed='' touched_watch=0 health_since
-  # RETAIN0291: a branch name means the fetched remote branch, never a stale local branch of the same name.
-  # UPDATEDRY0296: a dry run only prints the lookup; it runs no git command.
-  if [ "$DRY_RUN" -eq 1 ]; then
-    echo "+ git -C $repo rev-parse --verify -q refs/remotes/origin/$ref"
-    echo "(dry run: if origin has a branch $ref, origin/$ref is deployed instead of $ref)"
-  elif git -C "$repo" rev-parse --verify -q "refs/remotes/origin/$ref" >/dev/null 2>&1; then
-    ref="origin/$ref"
-    echo "ref resolved to $ref ($(git -C "$repo" rev-parse --short "$ref"))"
-  fi
   if [ -e "$stable" ]; then
-    run git -C "$stable" checkout --detach "$ref" || failed='candidate checkout'
+    run git -C "$stable" checkout --detach "$candidate" || failed='candidate checkout'
   else
-    run git -C "$repo" worktree add --detach "$stable" "$ref" || failed='candidate checkout'
+    run git -C "$repo" worktree add --detach "$stable" "$candidate" || failed='candidate checkout'
   fi
   if [ -z "$failed" ]; then run_in "$stable" npm ci || failed='npm ci'; fi
   if [ -z "$failed" ]; then run_in "$stable" npm run build || failed='build'; fi
@@ -243,11 +429,11 @@ main() {
     watch_result='no (upgrade failed before watch restart)'
     board_result="no (no window "board" in session "$session")"
     if [ -z "$failed" ]; then
-      health_since='upgrade-start-ms'
+      health_since=''
       if [ "$DRY_RUN" -eq 0 ]; then
         version="$(node -p 'require(process.argv[1]).version' "$stable/package.json")" || failed='candidate version'
-        health_since="$(node -p 'Date.now()')"
-        if [[ "$ref" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "$version" != "${ref#v}" ]; then failed="version $version does not match $ref"; fi
+        if [[ "$release" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] && [ "$version" != "${release#v}" ]; then failed="version $version does not match $ref"; fi
+        health_since="$(node -p 'Date.now()')" || failed='watch launch timestamp'
       fi
       if [ -z "$failed" ]; then
         touched_watch=1
@@ -261,7 +447,7 @@ main() {
         [ "$DRY_RUN" -eq 1 ] && board_result='yes (dry run: would be)'
       fi
       if [ -z "$failed" ]; then
-        run "$stable/dist/bin/agentctl.js" upgrade-health --expect "$version" --since "$health_since" || failed='post-upgrade health check'
+        upgrade_health "$stable" "$version" "$health_since" || failed='post-upgrade health check'
       fi
     fi
   fi
@@ -286,6 +472,7 @@ main() {
     elif [ "$rollback" -eq 0 ]; then
       echo "agentctl-update: --no-rollback; retained backup: ${backup:-none}" >&2
     fi
+    if [ -n "$backup" ]; then rotate_backups "$repo" "$stable" "$backup"; fi
     return 1
   fi
 
@@ -297,16 +484,9 @@ main() {
       fs.symlinkSync(path.resolve(backup, "tree"), temp);
       fs.renameSync(temp, link);
     ' "$backup" "$stable.previous"
-    # Restrict retirement to a real, marked backup created next to this stable checkout.
-    local old_root="${old%/tree}"
-    local suffix="${old_root#"$stable.backup."}"
-    if [[ "$old" == "$stable".backup.*/tree && "$suffix" =~ ^[a-zA-Z0-9]{8}$ ]] && [ ! -L "$old_root" ] && [ ! -L "$old" ] &&
-       [ -f "$old_root/stable-path" ] && [ "$(cat "$old_root/stable-path")" = "$stable" ] &&
-       git -C "$repo" worktree remove --force "$old"; then
-      node -e 'require("node:fs").rmSync(process.argv[1], {recursive:true, force:true})' "$old_root"
-    fi
     echo "retained previous stable copy: $stable.previous"
   fi
+  rotate_backups "$repo" "$stable" "$backup"
   run "$stable/dist/bin/agentctl.js" mcp check || true
   echo
   echo "previous: $before"

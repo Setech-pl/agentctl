@@ -33,7 +33,8 @@ import { readUsageSnapshot, usageSnapshotPath, USAGE_REFRESH_MS } from '../core/
 import { freshTokens } from '../core/usage-parse.ts';
 import type { Tokens } from '../core/usage-parse.ts';
 import type { ProviderValues } from '../core/providers/registry.ts';
-import { WATCH_STALE_MS, watchSnapshotPath } from '../core/watch-snapshot.ts';
+import { WATCH_STALE_MS, rememberWatchSnapshot, snapshotTimes, watchSnapshotPath, type SnapshotTimes } from '../core/watch-snapshot.ts';
+import { watchHealth } from '../core/watch-health.ts';
 import { cohortKey, errorMessage } from '../core/util.ts';
 
 /*
@@ -59,7 +60,7 @@ export function fileStamp(file: string): string {
 }
 
 /** The parts of the watch snapshot the board renders. */
-export interface WatchBoardData {
+export interface WatchBoardData extends SnapshotTimes {
   at: number;
   rows: StatusRow[];
   live: LiveWindow[];
@@ -74,17 +75,21 @@ export class WatchSnapshotCache {
   parses = 0;
   read(config: GlobalConfig): WatchBoardData | undefined {
     const file = watchSnapshotPath(config);
-    const stamp = fileStamp(file);
+    const identity = fileStamp(file);
+    const stamp = `${file}\0${identity}`;
     if (stamp === this.stamp) return this.value;
     this.stamp = stamp;
     this.value = undefined;
-    if (stamp === '-') return undefined;
+    if (identity === '-') return undefined;
     try {
       this.parses++;
+      const stat = fs.statSync(file, { bigint: true });
       const snap = JSON.parse(fs.readFileSync(file, 'utf8'));
       if (snap?.version !== 1 || !Number.isFinite(snap.at) || !Array.isArray(snap.rows)) return undefined;
+      const times = snapshotTimes(snap);
+      rememberWatchSnapshot(config, stat, times);
       const disk = snap.disk ?? snap.capacity?.disk;
-      this.value = { at: snap.at, rows: snap.rows, live: Array.isArray(snap.live) ? snap.live : [], ...(disk && Array.isArray(disk.volumes) ? { disk } : {}) };
+      this.value = { ...times, at: snap.at, rows: snap.rows, live: Array.isArray(snap.live) ? snap.live : [], ...(disk && Array.isArray(disk.volumes) ? { disk } : {}) };
     } catch {
       // In the middle of a replace or not JSON: the next reload reads it again.
       this.stamp = '';
@@ -94,7 +99,7 @@ export class WatchSnapshotCache {
 }
 
 /** Fresh: no stale marker (watchSnapshotWarning) would be shown for this snapshot. */
-export const snapshotFresh = (data: Pick<WatchBoardData, 'at'> | undefined, now: number): boolean => data !== undefined && now - data.at <= WATCH_STALE_MS;
+export const snapshotFresh = (config: GlobalConfig, data: Pick<WatchBoardData, 'at'> | undefined, now: number): boolean => data !== undefined && watchHealth(config, now).dataFresh;
 
 /** A task record per window, parsed again only when its TASK.md changes. */
 class RecordCache {
@@ -265,13 +270,18 @@ export class BoardSource {
     this.stats.loads++;
     const now = ctx.runner.now();
     const watch = this.snapshots.read(ctx.config);
-    const fresh = snapshotFresh(watch, now);
+    const health = watchHealth(ctx.config, now, watch);
+    const fresh = watch !== undefined && health.dataFresh;
+    // BOARDIDLE0318: a watch that still publishes (degraded: its data is old, the stale marker shows it) is trusted at start too. The
+    // board's own collection (current + archive, tokens from transcripts) kept a core busy for minutes on a loaded host while it only
+    // repeated what the watch was already working on; it remains for a missing or dead watch and for a board action.
+    const publishing = watch !== undefined && health.publicationAgeMs !== undefined && health.publicationAgeMs <= WATCH_STALE_MS;
     // Not fresh: one collection at start, one when the closed section is first listed (history on demand), then only when a user action
     // asks, at most once per COLLECT_MIN_MS. Never on a timer or a file event.
     const deep = req.deepClosed === true;
     const c = this.collected;
     const manual = req.manual === true && (this.manualAt === undefined || now - this.manualAt >= COLLECT_MIN_MS || now < this.manualAt);
-    if (!fresh && (c === undefined || (deep && !c.deep) || manual)) {
+    if (!fresh && ((c === undefined && !publishing) || (deep && !c?.deep && !publishing) || manual)) {
       if (c !== undefined && manual) this.manualAt = now;
       this.stats.collections++;
       const snap = await this.deps.collect(ctx, req.selected, cache, req.previewLines ?? PREVIEW_LINES, { deepClosed: deep });

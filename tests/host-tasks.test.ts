@@ -869,9 +869,14 @@ it('WATCHHOST0279: a hung remote mirror does not hold status collection; a hung 
   let hang = true;
   w.runner.exec = (cmd, args, opts) => hang && cmd === 'ssh' && /node' -e|node -e/.test(args.at(-1) ?? '') && (args.at(-1) ?? '').includes('remote-transfers') === false && (args.at(-1) ?? '').includes('receipt.json')
     ? new Promise(() => {}) : exec(cmd, args, opts);
-  // A ceiling, not a timing assertion: before the fix the collection never returned.
-  const ceiling = new Promise<never>((_, reject) => { const t = setTimeout(() => reject(Error('status collection waited on the hung host')), 20_000); t.unref(); });
-  const rows = await Promise.race([collectStatus(w.ctx, { progress: false, remoteSyncBudgetMs: 50 } as Parameters<typeof collectStatus>[1]), ceiling]);
+  // The fake SSH promise has no handle, so the ceiling keeps the loop alive for the collection budget.
+  let ceilingTimer: NodeJS.Timeout | undefined;
+  const ceiling = new Promise<never>((_, reject) => {
+    ceilingTimer = setTimeout(() => reject(Error('status collection waited on the hung host')), 20_000);
+  });
+  const rows = await Promise.race([
+    collectStatus(w.ctx, { progress: false, remoteSyncBudgetMs: 50 } as Parameters<typeof collectStatus>[1]), ceiling,
+  ]).finally(() => clearTimeout(ceilingTimer));
   assert.equal(rows[0]!.task, 'R-1');
   const { refreshHostHealth } = await import('../src/core/disk.ts');
   const { readHostsCache } = await import('../src/core/hosts.ts');
@@ -890,4 +895,147 @@ it('WATCHHOST0279: a hung remote mirror does not hold status collection; a hung 
   await (refreshHostHealth as (ctx: unknown, force: boolean, budget: number) => Promise<void>)(w.ctx, true, 5000);
   const cache = readHostsCache();
   assert.ok(cache?.hosts.some(h => h.name === 'pc' && Date.parse(h.probedAt) > 0), 'a later sample writes the hosts cache although the first probe still hangs');
+});
+
+/*
+ * WATCHSTALL0318 (prod 09.12 19:46–20:43, v0.27.12): the watch stayed alive but published no fresh snapshot for 57 min while the PC host
+ * flapped. Status collection read the host itself (window listing, screens, report/transcript mirrors over SSH) and the snapshot waits for
+ * status collection, so every tick ran out of budget and only re-published the old data as degraded. Remote reads now run in their own
+ * bounded per-host sampler; status collection reads the last sample and marks it stale.
+ */
+it('WATCHSTALL0318: a hanging or flapping host never holds snapshot publication; remote rows keep the last sample, marked stale', { timeout: 60_000 }, async () => {
+  const { watchSnapshotPath } = await import('../src/core/watch-snapshot.ts');
+  const w = world(); await startAtTrust(w); await acceptTrust(w);
+  const memory = new WatchMemory(), notify = { notify: async () => {} };
+  // Step budgets are cut to 1 s (real time) so a stage that waits for the host shows up as a late tick, not as a slow test.
+  const stepClock = { now: () => performance.now(), schedule(expire: () => void, delay: number) { const t = setTimeout(expire, Math.min(delay, 1000)); return () => clearTimeout(t); } };
+  const tick = async () => {
+    const started = performance.now();
+    await watchTick(w.ctx, memory, notify, { backgroundStarts: true, stepClock });
+    return performance.now() - started;
+  };
+  const snapshot = () => JSON.parse(fs.readFileSync(watchSnapshotPath(w.config), 'utf8'));
+  await tick();
+  await Promise.allSettled(memory.maintenance);
+  const exec = w.runner.exec.bind(w.runner);
+  let calls = 0;
+  const releaseFailures: Array<() => void> = [];
+  // Flapping host: every other SSH call is held until recovery, the others are refused at once.
+  w.runner.exec = (cmd, args, opts) => {
+    if (cmd !== 'ssh') return exec(cmd, args, opts);
+    calls++;
+    const failed = { code: 255, stdout: '', stderr: 'ssh: connect to host fake-pc port 22: Operation timed out' };
+    return calls % 2 ? new Promise(resolve => { releaseFailures.push(() => resolve(failed)); }) : Promise.resolve(failed);
+  };
+  for (let n = 0; n < 6; n++) {
+    await w.runner.sleep(15_000);
+    const elapsed = await tick();
+    const snap = snapshot();
+    assert.equal(snap.at, w.runner.now(), `tick ${n}: a complete snapshot of this tick is published (degraded: ${snap.degraded})`);
+    assert.equal(snap.degraded, undefined);
+    assert.ok(elapsed < 2000, `tick ${n} took ${Math.round(elapsed)} ms`);
+  }
+  assert.ok(calls > 0, 'the sampler kept trying the host');
+  const row = snapshot().rows.find((r: { task: string }) => r.task === 'R-1');
+  assert.ok(row, 'the remote row stays listed');
+  if (row.state !== 'host-unreachable') assert.match(row.hint ?? '', /próbka hosta pc sprzed \d+ s/, 'rows from an old host sample are marked stale');
+  // Recovery: the next sample is applied when ready and the marker goes away.
+  w.runner.exec = exec;
+  for (const release of releaseFailures) release();
+  await w.runner.sleep(300_001);
+  for (let n = 0; n < 3; n++) {
+    await tick();
+    await Promise.allSettled(memory.maintenance);
+    await w.runner.sleep(5_000);
+  }
+  await tick();
+  const recovered = snapshot().rows.find((r: { task: string }) => r.task === 'R-1');
+  assert.doesNotMatch(recovered.hint ?? '', /próbka hosta pc/);
+});
+
+it('WATCHSAMPLE0319: failed remote capture cannot refresh a sample; recovery mirrors the report', async t => {
+  const w = world(); await startAtTrust(w); await acceptTrust(w);
+  const memory = new WatchMemory(), notifier = { notify: async () => {} };
+  const row = () => memory.rows?.find(item => item.task === 'R-1');
+  await watchTick(w.ctx, memory, notifier);
+  const pastes = w.pastes.length;
+  assert.equal(row()?.window, 'alive');
+  assert.doesNotMatch(row()?.hint ?? '', /próbk[ai] hosta/);
+
+  await w.runner.sleep(61_000);
+  const exec = w.runner.exec.bind(w.runner);
+  const capture = t.mock.method(w.runner, 'exec', (cmd: string, args: string[], opts?: ExecOptions) =>
+    cmd === 'ssh' && args.at(-1)?.includes('tmux capture-pane')
+      ? Promise.resolve({ code: 1, stdout: '', stderr: 'pane unavailable' })
+      : exec(cmd, args, opts));
+  await watchTick(w.ctx, memory, notifier);
+  assert.equal(row()?.window, 'alive');
+  assert.match(row()?.hint ?? '', /próbka hosta pc sprzed \d+ s/);
+  assert.equal(w.pastes.length, pastes);
+
+  capture.mock.restore();
+  const record = w.record();
+  const report = `Werdykt: PASS\n<!-- agentctl:attempt ${record.attemptId} -->\n<!-- agentctl:report-end -->\n`;
+  fs.mkdirSync(path.dirname(record.remoteReport!), { recursive: true });
+  fs.writeFileSync(record.remoteReport!, report);
+  w.tmux.windows[0]!.screen = ready('claude');
+  await watchTick(w.ctx, memory, notifier);
+  assert.equal(fs.readFileSync(record.report, 'utf8'), report);
+  assert.doesNotMatch(row()?.hint ?? '', /próbk[ai] hosta/);
+  assert.equal(w.pastes.length, pastes);
+});
+
+it('HOSTGCRECOVER0319: GC follows the current probe even with an older offline task connection', async t => {
+  const { refreshHostHealth } = await import('../src/core/disk.ts');
+  const w = world(); await startAtTrust(w);
+  // There are only closed records, so the task sampler will never update this backoff.
+  await setHeaderFields(w.runner, taskFile(w.config, w.record().window), { closed: true });
+  w.ctx.hosts.connection('pc').unreachable = true;
+  const exec = w.runner.exec.bind(w.runner);
+  let plans = 0;
+  t.mock.method(w.runner, 'exec', (cmd: string, args: string[], opts?: ExecOptions) => {
+    if (cmd === 'ssh' && opts?.input && JSON.parse(opts.input).olderThanMs) plans++;
+    return exec(cmd, args, opts);
+  });
+  const refresh = async () => {
+    await refreshHostHealth(w.ctx);
+    await new Promise(resolve => setImmediate(resolve));
+  };
+  await writeHostsCache(w.runner, []);
+  await w.runner.sleep(31_000);
+  w.offline(true);
+  await refresh();
+  assert.equal(plans, 0);
+
+  await w.runner.sleep(31_000);
+  w.offline(false);
+  await refresh();
+  assert.equal(plans, 1);
+  await w.runner.sleep(31_000);
+  await refresh();
+  assert.equal(plans, 1);
+  await w.runner.sleep(10 * 60_000);
+  await refresh();
+  assert.equal(plans, 2);
+});
+
+it('WATCHPEER0319: a failed pane read leaves other tasks on the same host fresh', async t => {
+  const w = world();
+  const stalled = seedTask(w.config, 'R-1', { host: 'pc' });
+  const healthy = seedTask(w.config, 'R-2', { host: 'pc' });
+  const stalledPane = w.tmux.add(stalled.window, 'Working (esc to interrupt)\n');
+  w.tmux.add(healthy.window, 'Working (esc to interrupt)\n');
+  const memory = new WatchMemory(), notifier = { notify: async () => {} };
+  await watchTick(w.ctx, memory, notifier);
+  await w.runner.sleep(61_000);
+  const exec = w.runner.exec.bind(w.runner);
+  t.mock.method(w.runner, 'exec', (cmd: string, args: string[], opts?: ExecOptions) =>
+    cmd === 'ssh' && args.at(-1)?.includes('tmux capture-pane') && args.at(-1)?.includes(stalledPane.id)
+      ? Promise.resolve({ code: 1, stdout: '', stderr: 'pane unavailable' })
+      : exec(cmd, args, opts));
+  await watchTick(w.ctx, memory, notifier);
+  const row = (task: string) => memory.rows?.find(item => item.task === task);
+  assert.match(row(stalled.task)?.hint ?? '', /próbka hosta pc sprzed \d+ s/);
+  assert.equal(row(healthy.task)?.window, 'alive');
+  assert.doesNotMatch(row(healthy.task)?.hint ?? '', /próbk[ai] hosta/);
 });

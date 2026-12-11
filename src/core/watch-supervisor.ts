@@ -6,6 +6,7 @@ import { WATCH_IO_THREADS, WATCH_STALL_MS } from './watch-steps.ts';
 import { OWNER_IDENTITY, postMessage } from './wall.ts';
 import { wallNoteChanged } from './wall-dedupe.ts';
 import { WATCH_SAFE_MODE_TEXT } from './watch-snapshot.ts';
+import { HeartbeatWatchdog, resumedText, type WatchClock } from './watch-clock.ts';
 
 const MAX_RESTARTS = 5;
 const RESTART_WINDOW_MS = 600_000;
@@ -64,8 +65,11 @@ export async function superviseWatch(ctx: Context, worker: (safeMode: boolean) =
   }
 }
 
+export interface WorkerOptions { clock?: WatchClock; log?: (line: string) => void; stallMs?: number; pollMs?: number }
+
 /** The parent can terminate a worker whose event loop is blocked and reap its command groups. */
-export function runWatchWorker(argv: string[], signal?: AbortSignal, cwd?: string, safeMode = false): Promise<string> {
+export function runWatchWorker(argv: string[], signal?: AbortSignal, cwd?: string, safeMode = false, opts: WorkerOptions = {}): Promise<string> {
+  const log = opts.log ?? ((line: string) => process.stderr.write(`${line}\n`));
   const [executable, ...args] = argv;
   if (!executable) throw new Error('Watch worker command is missing');
   return new Promise(resolve => {
@@ -75,7 +79,8 @@ export function runWatchWorker(argv: string[], signal?: AbortSignal, cwd?: strin
       ...(cwd ? { cwd } : {}),
     });
     const groups = new Set<number>();
-    let lastHeartbeat = Date.now();
+    // WATCHHEALTH0305: the heartbeat is judged on the monotonic clock; a sleep of the machine is one event, not a stall.
+    const beats = new HeartbeatWatchdog(opts.stallMs ?? WATCH_STALL_MS, opts.clock, gap => log(resumedText(gap)));
     let reason: string | undefined;
     let escalation: NodeJS.Timeout | undefined;
     const killGroups = () => {
@@ -90,11 +95,11 @@ export function runWatchWorker(argv: string[], signal?: AbortSignal, cwd?: strin
       escalation = setTimeout(() => { killGroups(); child.kill('SIGKILL'); }, 5000);
     };
     const watchdog = setInterval(() => {
-      if (Date.now() - lastHeartbeat < WATCH_STALL_MS) return;
+      if (!beats.stalled()) return;
       reason = 'event loop unresponsive for 10 minutes';
       if (!escalation) process.stderr.write(`Watch exiting: ${reason} (PID ${child.pid})\n`);
       stop();
-    }, 5000);
+    }, opts.pollMs ?? 5000);
     const finish = (code: number | null, exitSignal?: string | null) => {
       clearInterval(watchdog);
       clearTimeout(escalation);
@@ -103,7 +108,7 @@ export function runWatchWorker(argv: string[], signal?: AbortSignal, cwd?: strin
       resolve(reason ?? exitSignal ?? `exit ${code ?? 1}`);
     };
     child.on('message', (data: { heartbeat?: boolean; watchCommand?: number; active?: boolean }) => {
-      if (data.heartbeat) lastHeartbeat = Date.now();
+      if (data.heartbeat) beats.beat();
       if (Number.isSafeInteger(data.watchCommand) && data.watchCommand! > 1) {
         if (data.active) groups.add(data.watchCommand!);
         else groups.delete(data.watchCommand!);

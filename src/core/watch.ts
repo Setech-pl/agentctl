@@ -28,8 +28,10 @@ import { overloadTick } from './overload.ts';
 import { collectDisk, diskTick, refreshHostHealth, type DiskReport } from './disk.ts';
 import { autoGcIdle, hostAutoGc } from './auto-gc.ts';
 import { WATCH_STEP_TIMEOUT_MS, WatchStalled, WatchSteps, type WatchStepObserver } from './watch-steps.ts';
+import { withLocationMemo } from './links.ts';
 import { RealRunner } from './runner.ts';
 import { WATCH_SIZE_TIMEOUT_S, watchMaintenance } from './watch-maintenance.ts';
+import { sampleRemoteHosts } from './host-sampler.ts';
 import { withCommandStage } from './command-stage.ts';
 import { readWatchSnapshot, watchSnapshotPath, watchProgressPath, watchStallIncidentPath } from './watch-snapshot.ts';
 import { atomicWriteFile, readStateWriteFailure, stateWriteFailure } from './atomic-file.ts';
@@ -120,6 +122,7 @@ export class WatchMemory {
   readonly queue = new QueueMemory();
   admission?: Promise<void>;
   readonly maintenance = new Set<Promise<void>>();
+  readonly stopHostSamples = new AbortController();
   readonly launchHealth = new LaunchHealthMemory();
   readonly archive = new TaskRecordIndex();
   rows?: StatusRow[];
@@ -375,7 +378,12 @@ export interface TickOptions {
  * One poll: collect states, detect transitions, notify and log. Returns the events. A transition that the agent's own event
  * announced a moment ago (see `agentctl event`) is logged but not notified again.
  */
-export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Notifier, options: TickOptions = {}): Promise<WatchEvent[]> {
+export function watchTick(ctx: Context, memory: WatchMemory, notifier: Notifier, options: TickOptions = {}): Promise<WatchEvent[]> {
+  // TICKBLOCK0322: every stage of this tick (and the work it leaves running) shares one path resolution per path.
+  return withLocationMemo(() => watchTickStages(ctx, memory, notifier, options));
+}
+
+async function watchTickStages(ctx: Context, memory: WatchMemory, notifier: Notifier, options: TickOptions): Promise<WatchEvent[]> {
   const isolated = options.backgroundStarts && ctx.runner instanceof RealRunner;
   const stages = new Map<string, { run: (signal: AbortSignal) => Promise<unknown>; needs: string[]; budget?: number }>();
   const executions = new Map<string, Promise<void>>();
@@ -406,7 +414,7 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
       memory.closedConfig = ctx.config;
       memory.closedRows = new WeakMap();
     }
-    return collectStatus(ctx, {progress: false, archived: false, verifyWatchLoss: true, records: {current: (await statusInventory()).current, archived: []}, watchClosedRows: memory.closedRows});
+    return collectStatus(ctx, {progress: false, archived: false, verifyWatchLoss: true, remoteCachedOnly: true, records: {current: (await statusInventory()).current, archived: []}, watchClosedRows: memory.closedRows});
   };
   // Start both stores together. The recovery stage joins the same in-flight current-store scan.
   const inventoryReady = isolated ? undefined : inventory();
@@ -471,6 +479,12 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
   }
   const gap = memory.lastTickAt === undefined ? 0 : tickAt - memory.lastTickAt;
   memory.lastTickAt = tickAt;
+  // WATCHSTALL0318: remote reads (window listing, screens, report/transcript mirrors) run here, bounded per host and never awaited by
+  // status collection or the snapshot; status collection reads the last host sample. Registered first so a sequential tick samples first.
+  stage('remote host samples', async signal => {
+    const shutdown = options.signal ? AbortSignal.any([options.signal, memory.stopHostSamples.signal]) : memory.stopHostSamples.signal;
+    await sampleRemoteHosts(ctx, (await inventory()).current, undefined, signal, shutdown);
+  });
   // A closed or cancelled task is off the list: no transitions, no notifications (closing a task with no report is not a vanished window).
   stage('status collection', async signal => {
     const config = ctx.config;
@@ -697,7 +711,7 @@ export async function watchTick(ctx: Context, memory: WatchMemory, notifier: Not
   });
   if (isolated) stages.get('integration GC proposals')!.budget = 121_000;
   if (options.safeMode) {
-    const keep = new Set(['state write recovery', 'retention', 'accepted MCP writes', 'queue', 'launch health', 'status collection',
+    const keep = new Set(['state write recovery', 'retention', 'accepted MCP writes', 'queue', 'launch health', 'remote host samples', 'status collection',
       'task delivery and reports', 'report discovery', 'report deliveries', 'journal transitions', 'transitions', 'snapshot preparation',
       'degraded snapshot', 'state write recovery event']);
     for (const name of stages.keys()) if (!keep.has(name)) stages.delete(name);
@@ -933,6 +947,7 @@ async function watchLoop(ctx: Context, notifier: Notifier, opts: WatchOptions): 
       // process restart) do not tell the owner again.
       const over = incident.filter(name => memory.steps.succeeded(name));
       if (over.length) saveIncident(incident.filter(name => !over.includes(name)));
+      memory.steps.resumed(ctx);
       const blocking = new Set(['status collection', 'accepted MCP writes', 'queue', 'task delivery and reports', 'report deliveries', 'snapshot write']);
       const stalled = memory.steps.stalled(ctx.runner.now()).filter(name => !backgroundStarts || blocking.has(name));
       if (stalled.length && !opts.safeMode) {
@@ -960,6 +975,7 @@ async function watchLoop(ctx: Context, notifier: Notifier, opts: WatchOptions): 
     stalled = error instanceof WatchStalled;
     throw error;
   } finally {
+    memory.stopHostSamples.abort();
     fileWatcher?.close();
     unhost();
     // A request already running finishes; the pending ones stay for the next watcher.

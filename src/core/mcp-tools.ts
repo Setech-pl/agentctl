@@ -11,7 +11,8 @@ import { chatOwner, effectiveChatCeilings, quotaWarnings } from './chat-quotas.t
 import { accountTasks, taskNames } from './task-accounting.ts';
 import { planRemoteGc } from './host-gc.ts';
 import { refreshDiskFreeSpace, taskDiskStartHold, worktreeCostEstimates } from './disk.ts';
-import { WATCH_SAFE_MODE_TEXT, readWatchSnapshot, watchSnapshotPath, watchSnapshotTime, watchSnapshotWarning, watchStepWarning } from './watch-snapshot.ts';
+import { WATCH_SAFE_MODE_TEXT, readWatchSnapshot, watchSnapshotPath } from './watch-snapshot.ts';
+import { watchHealth } from './watch-health.ts';
 import { peakLines, peakHold } from './peak.ts';
 import { pulledOpen, pulledSummary, pulledCohortTasks, checkPulledClose } from './pulled.ts';
 import { holdUntil, readProviderHoldState, providerHoldText, providerHoldLines } from './provider-hold.ts';
@@ -1197,7 +1198,9 @@ async function runSend(deps: McpDeps, args: SendMcpArgs): Promise<ToolResult> {
     return writeTool(deps, 'send_enter', { task: args.task, detail: `enter_only confirm=${Boolean(args.confirm)}` }, async (ctx) => {
       if (args.confirm && !args.token) return { text: 'enter_only with confirm needs the token from the preview: call enter_only without confirm first, show the user the exact text, then call again with confirm: true and that token. Nothing was pressed.', executed: false, error: true, announce: '', detail: 'refused: no token' };
       const target = await resolveRunningTask(ctx, args.task);
-      const [done] = await submitDrafts(ctx, [{ task: target.task, window: target.window }], args.confirm ? { token: args.token! } : {});
+      // SENDREMOTE0309: the preview reads a remote pane now (as the send preview does), never the cached sample of an earlier pass.
+      const [done] = args.confirm ? await submitDrafts(ctx, [{ task: target.task, window: target.window }], { token: args.token! })
+        : await observeHostWindows(() => submitDrafts(ctx, [{ task: target.task, window: target.window }]));
       if (!done || done.outcome === 'refused') {
         const why = done?.message ?? 'nic nie zatwierdzono';
         return { text: `${target.task}: odmowa, żaden klawisz nie poszedł – ${why}${done?.field ? `\nTekst w polu:\n${done.field.join('\n')}` : ''}`, executed: false, error: true, announce: '', detail: `refused: ${why}` };
@@ -2823,12 +2826,14 @@ async function snapshotRead(deps: McpDeps, ctx: Context, name: string, args: Rec
         if (limits && provider.expired) limits.plan = provider.staleDescription;
       }
     }
-    const warning = watchSnapshotWarning(Number.isFinite(snap.degraded_at) ? Math.max(snap.at, snap.degraded_at) : snap.at, now);
+    // WATCHHEALTH0305: the one verdict; a degraded publication keeps the data age old and the publication age fresh.
+    const health = watchHealth(ctx.config, now);
+    const warning = health.warning;
     const explicit = args.capacity === true || args.detail === true;
     const disk = snap.disk ?? snap.capacity?.disk;
     const retainedRows = name === 'status' && !!snap.degraded && Array.isArray(snap.rows) && !!snap.capacity && Array.isArray(snap.queue);
     if (!retainedRows && (warning || snap.degraded) && ['status', 'capacity', 'doctor'].includes(name)) {
-      const stepWarning = watchStepWarning(ctx.config) ?? (snap.degraded && `Watch: pominięty etap – ${snap.degraded}.`);
+      const stepWarning = health.stepWarning ?? (snap.degraded && `Watch: pominięty etap – ${snap.degraded}.`);
       const note = [`${ageLine(snap.at, now)}; Watch snapshot age: ${(age / 1000).toFixed(1)} s.`, warning, stepWarning].filter(Boolean).join(' ');
       if (name === 'doctor') return ok(JSON.stringify([...snap.doctor ?? [], ...(snap.safe_mode ? [{name: 'watch safe mode', status: 'warn', detail: WATCH_SAFE_MODE_TEXT}] : []), {name: 'watch snapshot', status: 'warn', detail: note, snapshot_age_s: age / 1000}], null, 2));
       const freshDisk = disk ? await refreshDiskFreeSpace(ctx, disk) : await collectDisk(ctx);
@@ -2894,7 +2899,7 @@ async function snapshotRead(deps: McpDeps, ctx: Context, name: string, args: Rec
     else if (name === 'limits') { data = snap.limits; text = compactLimits(snap.limits); }
     else {
       data = snap[name === 'config_show' ? 'config' : 'doctor'];
-      const steps = name === 'doctor' && watchStepWarning(ctx.config);
+      const steps = name === 'doctor' && health.stepWarning;
       if (steps) data = [...snap.doctor, {name: 'watch steps', status: 'warn', detail: steps}];
       text = JSON.stringify(data, null, 2);
     }
@@ -2922,8 +2927,7 @@ for (const tool of MCP_TOOLS.filter(t => snapshotTools.has(t.name))) {
     let footer: string | undefined;
     if (owner) {
       let limits: ReturnType<typeof collectLimits> | undefined;
-      const at = watchSnapshotTime(ctx.config);
-      if (cached && at !== undefined && !watchSnapshotWarning(at, ctx.runner.now())) {
+      if (cached && watchHealth(ctx.config, ctx.runner.now()).dataFresh) {
         try { limits = JSON.parse(fs.readFileSync(watchSnapshotPath(ctx.config), 'utf8')).limits; } catch { /* snapshot replaced */ }
       }
       limits ??= collectLimits(ctx.config, await liveWindows(ctx), ctx.runner.now());
@@ -2948,10 +2952,10 @@ for (const tool of MCP_TOOLS.filter(t => snapshotTools.has(t.name))) {
     const fit = (result: ToolResult): ToolResult => tool.name !== 'status' || result.isError || args.format === 'json' || args.detail === true ? result : { ...result, text: fitStatusText(result.text) };
     if (cached) return withAlarm(withFooter(fit(cached)));
     const result = withAlarm(fit(await run(deps, args)));
-    const at = watchSnapshotTime(ctx.config);
+    const health = watchHealth(ctx.config, ctx.runner.now());
     const note = ['Watch snapshot unavailable/stale; bounded fallback path. / Snapshot watch niedostępny lub stary; odczyt ograniczony budżetem.',
-      at === undefined ? '' : `Watch snapshot age: ${Math.max(0, (ctx.runner.now() - at) / 1000).toFixed(1)} s.`,
-      at === undefined ? '' : watchSnapshotWarning(at, ctx.runner.now())].filter(Boolean).join(' ');
+      health.dataAgeMs === undefined ? '' : `Watch snapshot age: ${(health.dataAgeMs / 1000).toFixed(1)} s.`,
+      health.dataAgeMs === undefined ? '' : (health.warning ?? health.dataNote ?? '')].filter(Boolean).join(' ');
     try { const data = JSON.parse(result.text); return withFooter({ ...result, text: JSON.stringify(Array.isArray(data) ? data.map((item, index) => index === 0 ? {...item, snapshot_note: note} : item) : { ...data, snapshot_note: note }, null, 2) }); } catch { return withFooter({ ...result, text: `${result.text}\n${note}` }); }
   };
 }
@@ -3042,8 +3046,8 @@ for (const tool of MCP_TOOLS) {
           } else if (who.kind === 'unknown') inbox = 'unknown chat – only channel agentctl visible; pass as: "chat:<name>"\n';
         } catch { /* retain the durable bounded response even when WALL storage is unavailable */ }
       }
-      const watchAt = snapshotTools.has(tool.name) ? watchSnapshotTime(ctx.config) : undefined;
-      const watchAge = watchAt === undefined ? '' : [`Watch snapshot age: ${Math.max(0, (ctx.runner.now() - watchAt) / 1000).toFixed(1)} s.`, watchSnapshotWarning(watchAt, ctx.runner.now())].filter(Boolean).join(' ') + '\n';
+      const health = snapshotTools.has(tool.name) ? watchHealth(ctx.config, ctx.runner.now()) : undefined;
+      const watchAge = health?.dataAgeMs === undefined ? '' : [`Watch snapshot age: ${(health.dataAgeMs / 1000).toFixed(1)} s.`, health.warning ?? health.dataNote].filter(Boolean).join(' ') + '\n';
       const readyReports = tool.name === 'events_since' ? directReportRows(ctx).filter(r => !r.hidden && !r.pulled && r.state === 'report-ready' && (!args.cohort || cohortKey(r.cohort ?? '') === cohortKey(String(args.cohort)))) : [];
       const reports = tool.name === 'events_since' ? `Reports to pull: ${readyReports.slice(0, 10).map(r => r.task).join(', ') || 'none'} (${readyReports.length} raportów do pobrania)\n` : '';
       const prefix = `${reports}${watchAge}${cached ? ageLine(cached.at, ctx.runner.now()) + '\n' : ''}${inbox}Partial result: ${budgetS} s response budget exhausted; ${stale ? 'cache older than 5 min; short queue/journal fallback replaces stale full table' : cached ? 'last cached response follows' : 'durable queue snapshot follows'}. Retry reads; retry a confirm only with the same preview_token.\n`;

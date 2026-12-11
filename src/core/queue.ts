@@ -25,11 +25,11 @@ import { closeFailedStartWindow, keepFailedWindow, LaunchExited, saveStartFailur
 import { withFileLock } from './file-lock.ts';
 import { fileVersion } from './file-version.ts';
 import { reportPathWarnings } from './report-path.ts';
-import { missingLinkTargets, checkLinkTargets } from './links.ts';
+import { missingLinkTargets, checkLinkTargets, withoutLocationMemo } from './links.ts';
 import type { OutputVerdict } from './outputs.ts';
 import { redactQueue } from './mcp-redact.ts';
 import { checkRetryWorktrees, interruptedWorktreeVolume, recoverInterruptedWorktrees } from './git.ts';
-import { missingWorktreeVolume, WorktreeVolumeError } from './worktree-volume.ts';
+import { missingWorktreeVolume, volumeMounted, WorktreeVolumeError } from './worktree-volume.ts';
 import { collectCapacity, capacitySnapshot, snapshotLines } from './capacity.ts';
 import fs from 'node:fs';
 import { randomUUID } from 'node:crypto';
@@ -1366,7 +1366,11 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
     const record = readTaskRecordById(config, entry.task);
     if (!entry.host && !entry.placement && !record) {
       const repos = entryWorktrees(config, entry);
-      const mount = missingWorktreeVolume(repos) ?? await interruptedWorktreeVolume(ctx.runner, repos).catch(() => undefined);
+      // TICKBLOCK0322-RESIDUE: a checkout receipt on a mounted volume is a starter killed mid-checkout (a restarted watch), not a missing
+      // volume: the retry worker repairs that checkout. Only a volume that is really missing blocks the entry.
+      const missing = missingWorktreeVolume(repos);
+      const interrupted = missing ? undefined : await interruptedWorktreeVolume(ctx.runner, repos).catch(() => undefined);
+      const mount = missing ?? (interrupted && !volumeMounted(interrupted) ? interrupted : undefined);
       if (mount) {
         await recoverInterruptedWorktrees(ctx.runner, repos, { missingOnly: true }).catch(() => undefined);
         await blockEntryVolume(ctx, entry, mount, notifier, opts.self);
@@ -1635,7 +1639,11 @@ async function beginStart(ctx: Context, memory: QueueMemory, notifier: Notifier,
       if (entry.autoReview) spec.autoReview = entry.autoReview;
       if (entry.reuse) {
         if ((await ctx.tmux.windows()).some(w => w.plain === spec.window)) throw new AgentctlError(`${entry.task}: task window already exists; inspect it instead of retrying`);
-        if (!spec.host && !spec.reviewMode && spec.mergeBaseCheck !== 'candidate') await checkRetryWorktrees(ctx.runner, spec.repos);
+        if (!spec.host && !spec.reviewMode && spec.mergeBaseCheck !== 'candidate') {
+          // Repair receipt-backed residue on each retry, outside the queue-wide admission lock.
+          await recoverInterruptedWorktrees(ctx.runner, spec.repos);
+          await checkRetryWorktrees(ctx.runner, spec.repos);
+        }
       }
       await newTasks(startCtx, [spec], {
         ...(entry.agentOverride ? { agent: entry.agentOverride } : {}),
@@ -1697,7 +1705,8 @@ async function beginStart(ctx: Context, memory: QueueMemory, notifier: Notifier,
       }
     }
   };
-  const promise = run().catch(error => opts.log?.(`queue: ${entry.task}: ${errorMessage(error)}`)).then(() => undefined);
+  // TICKBLOCK0322: a start outlives the tick that claimed it; it resolves paths afresh, never from that tick's memo.
+  const promise = withoutLocationMemo(run).catch(error => opts.log?.(`queue: ${entry.task}: ${errorMessage(error)}`)).then(() => undefined);
   memory.inflight.set(entry.task, { agent: entry.agent, host: entry.host, owner: entry.owner, perf: entry.perf, promise });
   return entry;
 }
@@ -1739,6 +1748,8 @@ async function notifyPlain(ctx: Context, notifier: Notifier, task: string, text:
 /** Explicit OS/network failures only; spec/path/branch failures are permanent by default. */
 export function transientStartError(error: string): boolean {
   if (/^(?:codex not found or not working|.+ CLI version check failed)/i.test(error)) return true;
+  // TICKBLOCK0322-RESIDUE: a git process left by a killed starter still finishing in the checkout ends on its own: retry later.
+  if (/unsafe start residue: .*: task\/git process still running/.test(error)) return true;
   if (/ENOENT|not (?:exist|found)|invalid spec|branch.*(?:exists|conflict)|already checked out/i.test(error)) return false;
   return /\b(?:ETIMEDOUT|EAGAIN|ECONNRESET|ECONNREFUSED|ENETUNREACH|EAI_AGAIN)\b|lock.*(?:busy|temporar)|timed out waiting for .*lock|network.*(?:timeout|temporar)/i.test(error);
 }
