@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- LOGIN0329: A host whose provider CLI shows `loggedIn: unknown` (GLM has no login check) is no longer held as "wymagany CLI i logowanie": only a confirmed logged-out CLI holds a start. Hold reasons now say what is wrong (CLI missing, or logged out), and a start on a host with an unknown login says so in its placement reason. / Host, którego CLI dostawcy ma `loggedIn: unknown` (GLM nie ma sprawdzenia logowania), nie jest już wstrzymywany jako „wymagany CLI i logowanie”: start wstrzymuje tylko potwierdzone wylogowanie. Powody wstrzymania mówią, co jest nie tak (brak CLI albo wylogowanie), a start przy nieznanym logowaniu mówi o tym w powodzie rozmieszczenia.
+
 - ROUTE0329: Automatic placement (`host: auto`, or no host with `placement.default: auto`) no longer sends a task to a remote host that cannot get its base: a base that exists only as a local branch of the dispatcher's clone (no `origin/<base>`, no `refs/remotes/<host>/<base>`, no `hosts.<h>.mac_ssh`) keeps the task local. The queue/new preview warns about the skipped host, and for an explicit remote host says the start will fail and prints the fix. / Automatyczne rozmieszczanie nie wysyła już zadania na host zdalny, który nie może pobrać bazy: baza istniejąca tylko jako lokalna gałąź klonu dyspozytora (bez `origin/<baza>`, `refs/remotes/<host>/<baza>` i `hosts.<h>.mac_ssh`) zostawia zadanie lokalnie. Podgląd queue/new ostrzega o pominiętym hoście, a przy jawnym hoście zdalnym mówi, że start się nie uda, i podaje poprawkę.
 
 ## [0.27.16] - 2026-12-11

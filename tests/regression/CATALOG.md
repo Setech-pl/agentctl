@@ -405,6 +405,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 | P15b | A collapsed Claude paste arrived wrapped in <pasted_content> and never matched the pending prompt, ending in needs-attention. | `tests/p15-send.test.ts` (`P15b`) | 0.18.2 | pre-fix proof not run (time budget) |
 | P16 | Codex follow-ups to a working agent were not recognised as queued/steered, so delivery stayed unconfirmed. | `tests/p15-send.test.ts` (`P16`) | 0.18.2 | pre-fix proof not run (time budget) |
 | ROUTE0329 | A task without host: whose base existed only in the Mac clone was routed by placement.prefer to the PC and failed hours later at start: "base … not found"; the preview said nothing. | `tests/host-tasks.test.ts` (`^ROUTE0329:`) | 0.27.17 | fails on v0.27.16 (1 failing of 1) |
+| LOGIN0329 | A GLM task was held as "wymagany CLI i logowanie" while hosts showed glm loggedIn: unknown, although the same CLI ran tasks fine. | `tests/host-tasks.test.ts` (`^LOGIN0329:`) | 0.27.17 | fails on v0.27.16 (1 failing of 1) |
 
 ## Quarantine
 

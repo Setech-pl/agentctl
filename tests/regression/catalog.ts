@@ -454,6 +454,7 @@ export const BUGS: BugEntry[] = [
   { id: 'P15b', fixedIn: '0.18.2', symptom: 'A collapsed Claude paste arrived wrapped in <pasted_content> and never matched the pending prompt, ending in needs-attention.', scenarios: [s('p15-send.test.ts', 'P15b')] },
   { id: 'P16', fixedIn: '0.18.2', symptom: 'Codex follow-ups to a working agent were not recognised as queued/steered, so delivery stayed unconfirmed.', scenarios: [s('p15-send.test.ts', 'P16')] },
   { id: 'ROUTE0329', fixedIn: '0.27.17', symptom: 'A task without host: whose base existed only in the Mac clone was routed by placement.prefer to the PC and failed hours later at start: "base … not found"; the preview said nothing.', scenarios: [s('host-tasks.test.ts', '^ROUTE0329:')] },
+  { id: 'LOGIN0329', fixedIn: '0.27.17', symptom: 'A GLM task was held as "wymagany CLI i logowanie" while hosts showed glm loggedIn: unknown, although the same CLI ran tasks fine.', scenarios: [s('host-tasks.test.ts', '^LOGIN0329:')] },
 ];
 
 /** IDs that appear in the CHANGELOG but are not a fixed bug (or have no behaviour to reproduce), with the reason. */

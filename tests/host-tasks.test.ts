@@ -1080,3 +1080,25 @@ it('ROUTE0329: an automatic order never goes to a host that cannot get a base th
   const pinned = await planQueueAdd(w.ctx, splitSpecs(text('host: pc\n').replace('ESCORT-FIX-5', 'ESCORT-FIX-6')));
   assert.match(pinned.summary.join('\n'), /WARNING: \[pc\] baza claude\/ESCORT-INT-14 .*the start on pc will fail\. Fix: git -C .*push origin claude\/ESCORT-INT-14/);
 });
+
+it('LOGIN0329: an unknown CLI login never holds a start; only a confirmed logged-out CLI does, and the reason says which', async () => {
+  const w = world('glm');
+  const now = w.runner.now();
+  w.config.placement.prefer = ['pc', 'local'];
+  w.config.hosts.pc!.loadThreshold = 20;
+  const glm = (loggedIn: 'in' | 'out' | 'unknown', present = true) => ({ id: 'glm' as const, command: 'claude-glm', present, loggedIn });
+  const sample = (cli: ReturnType<typeof glm>) => ({ name: 'pc', state: 'reachable' as const, probedAt: new Date(now).toISOString(), load: 0, cpus: 8, clis: [cli], tmux: { present: true },
+    disk: { workDir: w.work, freeKb: 80 * 1024 ** 2, totalKb: 256 * 1024 ** 2 }, repos: [{ name: 'app', path: w.clone, present: true }] });
+  const raws = splitSpecs('---\ntask: GLM-1\nhost: auto\nagent: glm\nmodel: glm-5.3\neffort: high\nrepos: [{path: app, base: origin/main, branch: glm-one}]\n---\nWork.');
+  const entries = await commitQueueAdd(w.ctx, (await planQueueAdd(w.ctx, raws)).items);
+  const view = () => describeQueue(w.config, entries, [], [], now)[0]!;
+  // Only pc can run it (the local host has no sample here, so it is never fresh).
+  await writeHostsCache(w.runner, [sample(glm('unknown'))]);
+  assert.equal(view().entry.host, 'pc', JSON.stringify(view().condition));
+  assert.match(view().entry.placementReason ?? '', /logowanie claude-glm nieznane \(brak sprawdzenia dla glm; start nie jest blokowany\)/);
+  await writeHostsCache(w.runner, [sample(glm('out'))]);
+  assert.match(view().condition.text, /\[pc\] glm: CLI claude-glm wylogowany/);
+  assert.doesNotMatch(view().condition.text, /wymagany CLI i logowanie/);
+  await writeHostsCache(w.runner, [sample(glm('in', false))]);
+  assert.match(view().condition.text, /\[pc\] glm: brak CLI claude-glm/);
+});

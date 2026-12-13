@@ -1391,6 +1391,16 @@
       "LOCALE0278-WORKTREE: an interrupted checkout under a Polish locale (lock \"inicjowanie\") is recovered like an English one"
     ]
   },
+  "LOGIN0329": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "LOGIN0329: an unknown CLI login never holds a start; only a confirmed logged-out CLI does, and the reason says which",
+      "LOGIN0329: an unknown CLI login never holds a start; only a confirmed logged-out CLI does, and the reason says which"
+    ]
+  },
   "MATRIX0275-ENFORCE": {
     "rev": "v0.27.4",
     "outcome": "FAILS",
