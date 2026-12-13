@@ -93,6 +93,9 @@ async function recoverCheckout(runner: Runner, dir: string, repo: ResolvedRepo, 
   const matches = registrations(dir, worktree);
   if (matches.length > 1) throw new AgentctlError(`multiple Git registrations for ${worktree}; inspect them before retrying`);
   const registration = matches[0];
+  // STARTRESIDUE0328: killed after creating the directory but before Git registered it: an empty directory named by our receipt is ours.
+  const entry = statEntry(worktree);
+  if (!registration && mounted && entry?.isDirectory() && !entry.isSymbolicLink() && fs.readdirSync(worktree).length === 0) fs.rmdirSync(worktree);
   if (registration) {
     const locked = path.join(registration, 'locked'), indexLock = path.join(registration, 'index.lock');
     const initializing = statEntry(locked)?.isFile() && initializingLock(locked);
@@ -132,7 +135,14 @@ export async function interruptedWorktreeVolume(runner: Runner, repos: ResolvedR
 
 export async function recoverInterruptedWorktrees(runner: Runner, repos: ResolvedRepo[], opts: { missingOnly?: boolean } = {}): Promise<void> {
   for (const repo of repos) {
-    if (!repo.worktreeMount) continue;
+    if (!repo.worktreeMount) {
+      // STARTRESIDUE0328: every new worktree has a receipt now; a start killed mid-checkout (a restarted watch) leaves it for the retry.
+      if (opts.missingOnly || runner.dryRun) continue;
+      const dir = await commonDir(runner, repo);
+      if (!statEntry(checkoutReceipt(dir, path.resolve(repo.worktree)))?.isFile()) continue;
+      await withFileLock(startLock(dir), () => recoverCheckout(runner, dir, repo, true));
+      continue;
+    }
     const dir = await commonDir(runner, repo);
     await withFileLock(startLock(dir), async () => {
       const mounted = volumeMounted(repo.worktreeMount!);
@@ -259,19 +269,23 @@ export async function addWorktree(runner: Runner, repo: ResolvedRepo, timeoutS =
   const dir = await commonDir(runner, repo);
   return withFileLock(startLock(dir), async () => {
     const mount = repo.worktreeMount;
-    if (!mount) return run();
-    assertWorktreeVolumes([repo]);
+    if (mount) assertWorktreeVolumes([repo]);
     const worktree = path.resolve(repo.worktree), receipt = checkoutReceipt(dir, worktree);
-    if (statEntry(receipt)) throw new WorktreeVolumeError(mount);
+    if (statEntry(receipt)) {
+      if (mount) throw new WorktreeVolumeError(mount);
+      // STARTRESIDUE0328: an earlier start of this worktree was killed mid-checkout; repair it (or clear its empty directory) first.
+      await recoverCheckout(runner, dir, repo, true);
+    }
     // A registration which predates this operation, or an existing directory, is never ours to repair.
     if (statEntry(worktree) || registrations(dir, worktree).length) return run();
-    atomicWriteFile(receipt, JSON.stringify({ worktree, mount }));
+    // STARTRESIDUE0328: the receipt is the ownership marker of this checkout for every worktree, not only one on a separate volume.
+    atomicWriteFile(receipt, JSON.stringify({ worktree, ...(mount ? { mount } : {}), pid: process.pid, at: new Date().toISOString() }));
     let added = false;
     try {
       await run();
       added = true;
     } finally {
-      if (!volumeMounted(mount)) {
+      if (mount && !volumeMounted(mount)) {
         await recoverCheckout(runner, dir, repo, false).catch(() => undefined);
         throw new WorktreeVolumeError(mount);
       }

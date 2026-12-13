@@ -23,7 +23,7 @@ import { watchOverloadHold } from './watch-load.ts';
 import { authorCheckoutBusy, authorTerminal, authorWaitReason, effectiveAfter, findAuthorRecord, repinReview, syncReviewLedger } from './review-gate.ts';
 import { queueFile as promptQueueFile } from './prompt-queue.ts';
 import { closeFailedStartWindow, keepFailedWindow, LaunchExited, saveStartFailureScreen, startFailureScreenFile } from './start-failure.ts';
-import { withFileLock } from './file-lock.ts';
+import { currentProcessStart, holderAlive, withFileLock } from './file-lock.ts';
 import { fileVersion } from './file-version.ts';
 import { reportPathWarnings } from './report-path.ts';
 import { missingLinkTargets, checkLinkTargets, withoutLocationMemo } from './links.ts';
@@ -129,6 +129,8 @@ export interface QueueEntry {
   /** `status: starting`: ISO time the watcher began the start. */
   startingAt?: string;
   startingPid?: number;
+  /** STARTRESIDUE0328: start identity of the starting process, so a recycled PID is not taken for a live start. */
+  startingStart?: string;
   /** The cancelled authors of `after` that the watcher has announced as "blocked" already (once per author). */
   blockedNotified?: string[];
   /** The once-per-registration hold event was emitted. */
@@ -748,7 +750,7 @@ export async function unblockEntry(ctx: Context, input: string, opts: { dropAfte
       const spec = resolveSpec(splitSpecs(fresh.spec)[0]!, { config: ctx.config });
       const missing = spec.host || spec.placement ? undefined : missingWorktreeVolume(spec.repos);
       if (missing) throw new WorktreeVolumeError(missing, fresh.task);
-      const { volumeBlock: _volume, startingPid: _pid, startingAt: _start, ...rest } = fresh;
+      const { volumeBlock: _volume, startingPid: _pid, startingAt: _start, startingStart: _identity, ...rest } = fresh;
       const updated: QueueEntry = { ...rest, status: 'queued', reuse: true };
       if (!opts.preview) {
         if (spec.host) {
@@ -954,7 +956,7 @@ export async function blockEntryVolume(ctx: Context, entry: QueueEntry, mount: s
   const changed = await withStartLock(ctx, async () => {
     const current = readQueue(ctx.config).find(candidate => candidate.task === entry.task && candidate.seq === entry.seq);
     if (!current || current.volumeBlock) return false;
-    const { startingPid: _pid, startingAt: _start, ...rest } = current;
+    const { startingPid: _pid, startingAt: _start, startingStart: _identity, ...rest } = current;
     await writeEntry(ctx, { ...rest, status: 'queued', volumeBlock: mount });
     return true;
   });
@@ -968,7 +970,7 @@ export async function blockEntryReview(ctx: Context, entry: QueueEntry, error: R
   const changed = await withStartLock(ctx, async () => {
     const current = readQueue(ctx.config).find(candidate => candidate.task === entry.task && candidate.seq === entry.seq);
     if (!current || current.status === 'accepted' || current.status === 'failed' || current.reviewBlock?.text === error.message && current.status !== 'starting') return false;
-    const { startingPid: _pid, startingAt: _start, ...rest } = current;
+    const { startingPid: _pid, startingAt: _start, startingStart: _identity, ...rest } = current;
     const reviewBlock = { text: error.message, retryOnUpdate: error.retryOnUpdate };
     await writeEntry(ctx, error.retryOnUpdate ? { ...rest, status: 'queued', reviewBlock }
       : { ...rest, status: 'failed', reviewBlock, error: error.message, failedAt: new Date(ctx.runner.now()).toISOString() });
@@ -1313,7 +1315,7 @@ async function recoverInterruptedStart(ctx: Context, entry: QueueEntry): Promise
     await recordJournal(ctx, { kind: 'queue-start', task: entry.task, owner: entry.owner, text: `${entry.task}: watch przejął stan po przerwanym starcie; zachowano dostarczenie promptu` });
     return;
   }
-  const { startingAt, startingPid, ...queued } = entry;
+  const { startingAt, startingPid, startingStart: _identity, ...queued } = entry;
   await withStartLock(ctx, async () => {
     const fresh = readQueue(config).find(e => e.seq === entry.seq && e.task === entry.task);
     if (fresh?.status !== 'starting' || fresh.startingPid !== startingPid || fresh.startingAt !== startingAt) return;
@@ -1365,7 +1367,8 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
   // the prompt may be missing) or not: either way it goes to "failed", where a human decides.
   for (const entry of entries) {
     if (entry.status !== 'starting' || memory.inflight.has(entry.task)) continue;
-    if (entry.startingPid) { try { process.kill(entry.startingPid, 0); continue; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') continue; } }
+    // STARTRESIDUE0328: after a reboot the PID of the killed starter may belong to another process; its recorded start tells them apart.
+    if (entry.startingPid && holderAlive(entry.startingPid, entry.startingStart)) continue;
     const record = readTaskRecordById(config, entry.task);
     if (!entry.host && !entry.placement && !record) {
       const repos = entryWorktrees(config, entry);
@@ -1596,7 +1599,8 @@ async function beginStart(ctx: Context, memory: QueueMemory, notifier: Notifier,
     fresh = { ...fresh, host: placement.host, placementReason: showHost ? placement.reason : undefined };
     const used = slots.filter(slot => slot.agent === fresh.agent && slot.counted !== false).length;
     if (globalQuotaWait(config, fresh.agent, used) || chatQuotaWait(config, fresh, slots)) return false;
-    await writeEntry(ctx, { ...fresh, status: 'starting', startingPid: process.pid, startingAt: new Date(now).toISOString() });
+    const identity = currentProcessStart();
+    await writeEntry(ctx, { ...fresh, status: 'starting', startingPid: process.pid, startingAt: new Date(now).toISOString(), ...(identity ? { startingStart: identity } : {}) });
     if (!fresh.noAgent) {
       try {
         [reservation] = await reserveStarts(ctx, [{ task: fresh.task, window: windowName(fresh.task), agent: fresh.agent, host: fresh.host, owner: fresh.owner, perf: fresh.perf, reuseWorktree: fresh.reuseWorktree }]);

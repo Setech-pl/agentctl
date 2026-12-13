@@ -2982,6 +2982,19 @@
       "SSHPROBE0299: dead mux rotates once, outages take two pings and recovery takes one"
     ]
   },
+  "STARTRESIDUE0328": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 4,
+    "passed": 1,
+    "failing": [
+      "STARTRESIDUE0328-LOCK: a write lock whose holder PID now belongs to another process is reclaimed; a live holder keeps it",
+      "STARTRESIDUE0328-RESERVE: a start reservation of a killed starter whose PID was recycled no longer holds a slot",
+      "STARTRESIDUE0328-CHECKOUT: a start killed before Git registered its worktree leaves an empty directory its retry clears",
+      "STARTRESIDUE0328-CHECKOUT: a start killed mid-checkout is completed by its retry instead of failing as unsafe residue",
+      "STARTRESIDUE0328-LOCK: a write lock whose holder PID now belongs to another process is reclaimed; a live holder keeps it"
+    ]
+  },
   "STATUS0275-FSYNC": {
     "rev": "v0.27.4",
     "outcome": "FAILS",

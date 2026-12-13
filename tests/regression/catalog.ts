@@ -49,6 +49,7 @@ export const QUARANTINE: QuarantineEntry[] = [];
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'STARTRESIDUE0328', fixedIn: '0.27.17', symptom: 'A watch killed mid-start left "unsafe start residue" worktrees its retry refused, and write locks or start reservations of killed processes whose PIDs were recycled after a reboot blocked logs, host state and slots for hours.', scenarios: [s('startresidue0328.test.ts', '^STARTRESIDUE0328')] },
   { id: 'WATCHOVERLOAD0328', fixedIn: '0.27.17', symptom: 'Under host overload every watch stage timed out each tick, each log line rewrote the whole 11 MB watch log under a lock that failed queue starts, the snapshot never became fresh and the owner saw only one events_since line.', scenarios: [s('watchoverload0328.test.ts', '^WATCHOVERLOAD0328')] },
   { id: 'FIFOHANDOFF0326', fixedIn: '0.27.16', symptom: 'A withdrawn draft could still receive Enter, and an unsafe FIFO handoff could replace an active delivery.', scenarios: [s('sendclear0321.test.ts', '^FIFOHANDOFF0326: a withdrawn draft')] },
   { id: 'SLASHPROOF0326', fixedIn: '0.27.16', symptom: 'Claude slash delivery could confirm an old banner or press Enter into an empty composer.', scenarios: [s('sendclear0321.test.ts', '^SLASHPROOF0326:')] },
