@@ -275,6 +275,20 @@ export function matrixPreviewLines(spec: { agent: string; model: string; effort:
   return lines;
 }
 
+/**
+ * EFFORTSHOW0329: the order as asked next to the order as it runs, on the head line of a preview and in the confirm answer, with why it
+ * changed (matrix class cell, banned model, effort cap, Kimi effort mapping). Empty when nothing changed.
+ */
+export function requestedAppliedNote(spec: { agent: string; model: string; effort: string; requested: { agent: string; model: string; effort: string }; switchedBy?: unknown; modelClass?: string | undefined; matrixRewrite?: { banned?: string } | undefined; effortCap?: unknown }): string {
+  const r = spec.requested;
+  if (spec.switchedBy) return ` (ordered ${r.agent} ${r.model}/${r.effort})`;
+  if (r.model === spec.model && r.effort === spec.effort) return '';
+  const why = spec.matrixRewrite?.banned ? 'banned model' : spec.matrixRewrite ? `matrix class ${spec.modelClass ?? '?'}` : spec.effortCap ? 'effort above high needs effort_pin' : spec.agent === 'kimi' ? 'Kimi has no medium effort' : 'provider rules';
+  const effort = r.effort !== spec.effort ? `effort ${r.effort} → ${spec.effort}` : '';
+  const model = r.model !== spec.model ? `model ${r.model} → ${spec.model}` : '';
+  return `  REQUESTED→APPLIED: ${[model, effort].filter(Boolean).join(', ')} (${why})`;
+}
+
 /** EFFICIENCY0278: a task prompt above this many bytes gets a preview warning; standing rules belong in the repository's AGENTS.md. */
 export const PROMPT_WARN_BYTES = 3072;
 /** Preview line for a long task prompt (`new`/`queue`), or nothing. */

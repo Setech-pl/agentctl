@@ -257,6 +257,16 @@
       "BOARDSNAP0297: a stale watch snapshot shows the stale marker and never starts a collection loop"
     ]
   },
+  "CAPSTALE0329": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "CAPSTALE0329: a stored stale capacity label ages with the snapshot and never says \"no active session\" while tasks of the provider run",
+      "CAPSTALE0329: a stored stale capacity label ages with the snapshot and never says \"no active session\" while tasks of the provider run"
+    ]
+  },
   "CLAUDEHOOK0266": {
     "rev": "v0.26.3",
     "outcome": "FAILS",
@@ -473,6 +483,16 @@
       "EFFORT0277-PIN: Codex effort above high only with effort_pin and a reason",
       "EFFORT0277-PIN: xhigh, max and ultra without effort_pin run high; the preview says so",
       "EFFORT0277-PIN: effort_pin with a one-line reason keeps xhigh; a pin without a reason is refused"
+    ]
+  },
+  "EFFORTSHOW0329": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "EFFORTSHOW0329: new/queue previews and the queue confirm show requested → applied effort and why",
+      "EFFORTSHOW0329: new/queue previews and the queue confirm show requested → applied effort and why"
     ]
   },
   "F1": {
@@ -1417,6 +1437,16 @@
       "LOCALE0278-WORKTREE: an interrupted checkout under a Polish locale (lock \"inicjowanie\") is recovered like an English one"
     ]
   },
+  "LOGIN0329": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "LOGIN0329: an unknown CLI login never holds a start; only a confirmed logged-out CLI does, and the reason says which",
+      "LOGIN0329: an unknown CLI login never holds a start; only a confirmed logged-out CLI does, and the reason says which"
+    ]
+  },
   "MATRIX0275-ENFORCE": {
     "rev": "v0.27.4",
     "outcome": "FAILS",
@@ -1945,6 +1975,18 @@
       "ready timeout: the window stays, start-failure-screen.txt is saved, the failure line, queue_list and peek name it; queue_retry closes the window and starts again"
     ]
   },
+  "PAUSE0329": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "PAUSE0329: pause and resume are events with who and why; a pause that outlived a restart is said once; a cohort or chat resumes on its own",
+      "PAUSE0329: a chat resumes only its own tasks (owner scope) and a legacy timestamp pause still reads",
+      "PAUSE0329: pause and resume are events with who and why; a pause that outlived a restart is said once; a cohort or chat resumes on its own",
+      "PAUSE0329: a chat resumes only its own tasks (owner scope) and a legacy timestamp pause still reads"
+    ]
+  },
   "PERF0279": {
     "rev": "v0.27.8",
     "outcome": "IMPORT-ERROR",
@@ -2007,6 +2049,16 @@
     "failing": [
       "PRODSHAPE0303: without a native recursive watch the task index never asks for a recursive watch and still sees TASK.md written by another process",
       "PRODSHAPE0303: without a native recursive watch the task index never asks for a recursive watch and still sees TASK.md written by another process"
+    ]
+  },
+  "PULLSCOPE0329": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "PULLSCOPE0329: pull_ready without a cohort takes and acknowledges only the calling chat's reports; all_chats takes the rest",
+      "PULLSCOPE0329: pull_ready without a cohort takes and acknowledges only the calling chat's reports; all_chats takes the rest"
     ]
   },
   "QUEUEHOLD0279": {
@@ -2774,6 +2826,16 @@
       "REMOTESTART0279: a remote start that fails before TASK.md removes the checkout it created"
     ]
   },
+  "RESIDUE0329": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "RESIDUE0329: the checkout of a task's own failed setup goes to the Trash on retry and the task starts again under its ID; foreign residue prints the exact fix",
+      "RESIDUE0329: the checkout of a task's own failed setup goes to the Trash on retry and the task starts again under its ID; foreign residue prints the exact fix"
+    ]
+  },
   "RETAIN0291": {
     "rev": "v0.27.10",
     "outcome": "IMPORT-ERROR",
@@ -2884,6 +2946,16 @@
     "failing": [
       "HOTFIX0263-LOCK: an old dead owner is named when its admission lock is reclaimed",
       "HOTFIX0263-LOCK: an old dead owner is named when its admission lock is reclaimed"
+    ]
+  },
+  "ROUTE0329": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "ROUTE0329: an automatic order never goes to a host that cannot get a base that exists only in this machine's clone; previews warn",
+      "ROUTE0329: an automatic order never goes to a host that cannot get a base that exists only in this machine's clone; previews warn"
     ]
   },
   "ROWSEL0252": {

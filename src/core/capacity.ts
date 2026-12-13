@@ -93,7 +93,7 @@ export async function collectCapacity(ctx: Context, opts: { diskBudgetMs?: numbe
       if (plan.stale) hints.push(`reading older than ${ctx.config.capacity.staleMinutes} minutes`);
       if (load.free === 0) hints.push('no free configured slots');
       return {
-        provider, estimate: [...windows].sort((a, b) => a.remainingPercent - b.remainingPercent)[0]?.estimate ?? null, source: plan.source, ageSeconds: plan.readAt === null ? null : Math.max(0, Math.floor((now - plan.readAt) / 1000)), stale: plan.stale, expired: plan.expired === true, staleDescription: plan.expired && plan.readAt !== null ? stalePlanLabel(now - plan.readAt) : plan.stale && plan.readAt !== null ? `${adapter(provider).displayName}: brak aktywnej sesji od ${((now - plan.readAt) / 3600000).toFixed(1)} h (odczyt z ${new Date(plan.readAt).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' })})` : null, windows,
+        provider, estimate: [...windows].sort((a, b) => a.remainingPercent - b.remainingPercent)[0]?.estimate ?? null, source: plan.source, ageSeconds: plan.readAt === null ? null : Math.max(0, Math.floor((now - plan.readAt) / 1000)), stale: plan.stale, expired: plan.expired === true, staleDescription: plan.expired && plan.readAt !== null ? stalePlanLabel(now - plan.readAt) : plan.stale && plan.readAt !== null ? staleSessionLabel(adapter(provider).displayName, now - plan.readAt, plan.readAt, (load.active?.length ?? 0) + load.working.length) : null, windows,
         providerHold: load.providerHold ?? null,
         reservation: load.reservation ?? null,
         limited: Boolean(load.providerHold) || rows.some((r) => r.agent === provider && r.window === 'alive' && r.state === 'limited') || (windows.length > 0 ? windows.some((w) => w.usedPercent >= 100) : null),
@@ -109,6 +109,17 @@ export async function collectCapacity(ctx: Context, opts: { diskBudgetMs?: numbe
   };
 }
 export type Capacity = Awaited<ReturnType<typeof collectCapacity>>;
+
+/**
+ * CAPSTALE0329: the label of a stale plan reading, always with its current age. With tasks of the provider running it never claims that
+ * no session is active: the reading is old, not the provider idle.
+ */
+export function staleSessionLabel(name: string, ageMs: number, readAt: number, running: number): string {
+  const hours = (ageMs / 3_600_000).toFixed(1), at = new Date(readAt).toLocaleTimeString('pl-PL', { hour: '2-digit', minute: '2-digit' });
+  return running > 0
+    ? `${name}: odczyt planu nieaktualny (sprzed ${hours} h, z ${at}) mimo ${running} aktywnych zadań – nowy odczyt po następnej turze`
+    : `${name}: brak aktywnej sesji od ${hours} h (odczyt z ${at})`;
+}
 /** A snapshot can cross a reset while the watcher is paused. Its reading ages even when the snapshot stays on disk. */
 export function ageCapacityReadings(report: Capacity, now: number): Capacity {
   const elapsed = now - Date.parse(report.at);
@@ -121,7 +132,10 @@ export function ageCapacityReadings(report: Capacity, now: number): Capacity {
       ...w, resetsInMinutes: w.resetsAt === null ? null : Math.ceil((w.resetsAt - now) / 60_000),
     }));
     const expired = p.expired || (p.windows.length > 0 && windows.length === 0);
+    const running = (p.taskCounts?.active?.length ?? 0) + (p.taskCounts?.working?.length ?? 0);
     return { ...p, windows, ageSeconds: Math.floor(age / 1000), expired, stale: expired || p.stale,
+      // CAPSTALE0329: a stale label of a stored snapshot ages with it instead of keeping the age it had when the snapshot was written.
+      ...(!expired && p.stale ? { staleDescription: staleSessionLabel(adapter(p.provider).displayName, age, now - age, running) } : {}),
       ...(expired ? {staleDescription: stalePlanLabel(age), estimate: null, hints: p.hints.filter(h => !h.includes('usage >=') && !h.includes('projected exhaustion'))} : {}) };
   }) };
 }

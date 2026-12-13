@@ -965,3 +965,40 @@ it('HOTFIX0264-F1: a prepared queue start retries the TASK.md commit without rep
     if (fs.existsSync(file)) fs.unlinkSync(file);
   }
 });
+
+it('PAUSE0329: pause and resume are events with who and why; a pause that outlived a restart is said once; a cohort or chat resumes on its own', async () => {
+  const s = setup('pause0329', 'limits: {claude: 3, codex: 3}\n');
+  await add(s, specOf(s.repo, 'NC-1', { cohort: 'night' }) + specOf(s.repo, 'HE-2', { cohort: 'hems' }));
+  const kinds = () => readJournal(s.config).filter(e => e.kind === 'queue-paused' || e.kind === 'queue-resumed');
+  assert.equal(await setPaused(s.ctx, true, { by: 'board (p)', reason: 'before a restart' }), true);
+  assert.match(kinds().at(-1)!.text, /kolejka wstrzymana przez board \(p\): before a restart/);
+  // A new watcher (fresh memory) finds the pause: one event names who paused it and when; the held reason says the same.
+  s.memory = new QueueMemory();
+  assert.deepEqual(await queueTick(s.ctx, s.memory, s.notifier, {}), []);
+  await queueTick(s.ctx, s.memory, s.notifier, {});
+  const restart = kinds().filter(e => /^watch: kolejka nadal wstrzymana/.test(e.text));
+  assert.equal(restart.length, 1);
+  assert.match(restart[0]!.text, /queue paused .* by board \(p\) \(before a restart\)/);
+  assert.match(describeQueue(s.config, readQueue(s.config), [])[0]!.condition.text, /by board \(p\)/);
+  // Resume only one cohort: its task starts, the other stays paused; the global resume starts the rest.
+  assert.equal(await setPaused(s.ctx, false, { by: 'mcp chat:nc', cohort: 'NIGHT' }), true);
+  assert.match(kinds().at(-1)!.text, /wznowiona tylko dla cohort NIGHT przez mcp chat:nc; reszta nadal wstrzymana/);
+  assert.deepEqual(await s.tick(), ['NC-1']);
+  assert.equal(describeQueue(s.config, readQueue(s.config), [])[0]!.condition.kind, 'paused');
+  assert.equal(await setPaused(s.ctx, false, { by: 'cli' }), true);
+  assert.match(kinds().at(-1)!.text, /kolejka wznowiona przez cli \(wstrzymana .* przez board \(p\)\)/);
+  assert.deepEqual(await s.tick(), ['HE-2']);
+});
+
+it('PAUSE0329: a chat resumes only its own tasks (owner scope) and a legacy timestamp pause still reads', async () => {
+  const s = setup('pause0329-chat', 'limits: {claude: 3, codex: 3}\n');
+  await add(s, specOf(s.repo, 'NC-1') + specOf(s.repo, 'HE-2'));
+  const entries = readQueue(s.config);
+  await saveEntry(s.ctx, { ...entries[0]!, owner: 'chat:nc' });
+  await saveEntry(s.ctx, { ...entries[1]!, owner: 'chat:hems' });
+  fs.writeFileSync(path.join(queueDir(s.config), 'paused'), '2026-12-12T03:00:00.000Z\n');
+  assert.match(describeQueue(s.config, readQueue(s.config), [])[0]!.condition.text, /paused 2026-12-12T03:00:00.000Z by unknown/);
+  assert.equal(await setPaused(s.ctx, false, { by: 'mcp chat:nc', owner: 'chat:nc' }), true);
+  assert.deepEqual(await s.tick(), ['NC-1']);
+  assert.equal(isPaused(s.config), true);
+});

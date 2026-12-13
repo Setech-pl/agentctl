@@ -29,7 +29,7 @@ import { touchCohort } from './cohort.ts';
 import { planEventWiring } from './events.ts';
 import type { SelfArgv } from './events.ts';
 import { providerCommand } from './providers/registry.ts';
-import { addWorktree } from './git.ts';
+import { addWorktree, trashOwnedResidue } from './git.ts';
 import { applyLinks, checkLinkTargets, planLinks } from './links.ts';
 import { planBatch } from './plan.ts';
 import type { PlanOptions } from './plan.ts';
@@ -296,7 +296,9 @@ async function startTasks(ctx: Context, requested: ResolvedSpec[], opts: NewOpti
           if (spec.reuseWorktree && !fs.existsSync(repo.worktree) && !runner.dryRun) throw new AgentctlError(`missing borrowed worktree ${repo.worktree}`);
           if ((opts.reuse || spec.reuseWorktree) && fs.existsSync(repo.worktree)) ctx.info(`${spec.task}: reusing worktree ${repo.worktree}`);
           else {
-            await addWorktree(runner, repo, config.git.timeoutS);
+            // RESIDUE0329: the checkout of this task's own failed start (ownership marker) goes to the Trash; anything else stays and fails below.
+            if (!spec.reuseWorktree && fs.existsSync(repo.worktree)) await trashOwnedResidue(ctx, repo, spec.task);
+            await addWorktree(runner, repo, config.git.timeoutS, spec.reuseWorktree ? undefined : spec.task);
             ctx.info(`${spec.task}: worktree ${repo.worktree}`);
           }
           if (spec.mergeBaseCheck === 'candidate') await assertCandidateCheckout(ctx, spec.task, repo);

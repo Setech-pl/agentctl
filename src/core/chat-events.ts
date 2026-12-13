@@ -327,6 +327,8 @@ const KIND_LABEL: Record<JournalEntry['kind'], string> = {
   'task-ordered': 'ZLECENIE',
   'queue-start': 'START',
   'queue-held': 'KOLEJKA',
+  'queue-paused': 'KOLEJKA WSTRZYMANA',
+  'queue-resumed': 'KOLEJKA WZNOWIONA',
   'queue-failed': 'BŁĄD STARTU',
   'setup-started': 'SETUP',
   'setup-finished': 'SETUP OK',

@@ -459,6 +459,13 @@ export const BUGS: BugEntry[] = [
   { id: 'P15', fixedIn: '0.18.2', symptom: '`send` to a working agent was silent and could press Enter into the wrong field or mark an undelivered message as delivered.', scenarios: [s('p15-fix3-contract.test.ts'), s('p15-fix3.test.ts'), s('p15-fix4.test.ts'), s('p15-fix5.test.ts')] },
   { id: 'P15b', fixedIn: '0.18.2', symptom: 'A collapsed Claude paste arrived wrapped in <pasted_content> and never matched the pending prompt, ending in needs-attention.', scenarios: [s('p15-send.test.ts', 'P15b')] },
   { id: 'P16', fixedIn: '0.18.2', symptom: 'Codex follow-ups to a working agent were not recognised as queued/steered, so delivery stayed unconfirmed.', scenarios: [s('p15-send.test.ts', 'P16')] },
+  { id: 'ROUTE0329', fixedIn: '0.27.17', symptom: 'A task without host: whose base existed only in the Mac clone was routed by placement.prefer to the PC and failed hours later at start: "base … not found"; the preview said nothing.', scenarios: [s('host-tasks.test.ts', '^ROUTE0329:')] },
+  { id: 'LOGIN0329', fixedIn: '0.27.17', symptom: 'A GLM task was held as "wymagany CLI i logowanie" while hosts showed glm loggedIn: unknown, although the same CLI ran tasks fine.', scenarios: [s('host-tasks.test.ts', '^LOGIN0329:')] },
+  { id: 'PAUSE0329', fixedIn: '0.27.17', symptom: 'The queue stayed paused after a watch restart with no event saying who paused it or why, and the only way out was a global resume that started every chat\'s tasks.', scenarios: [s('queue.test.ts', '^PAUSE0329:')] },
+  { id: 'RESIDUE0329', fixedIn: '0.27.17', symptom: 'A failed setup left its worktree behind and the task could never start again under its ID: every retry ended in "unsafe start residue" with no recovery and no exact fix.', scenarios: [s('residue0329.test.ts', '^RESIDUE0329:')] },
+  { id: 'PULLSCOPE0329', fixedIn: '0.27.17', symptom: 'pull_ready called by one chat without a cohort pulled and acknowledged the reports of other chats.', scenarios: [s('a2-wall-events.test.ts', '^PULLSCOPE0329:')] },
+  { id: 'CAPSTALE0329', fixedIn: '0.27.17', symptom: 'The Codex capacity line kept "brak aktywnej sesji od 1.0 h (odczyt z 16:07)" long after Codex worked again: the age was frozen in the snapshot and the line claimed no session while tasks ran.', scenarios: [s('production-0174.test.ts', '^CAPSTALE0329:')] },
+  { id: 'EFFORTSHOW0329', fixedIn: '0.27.17', symptom: 'The effort matrix silently rewrote requested effort (codex high→medium, medium→low): the preview head line and the confirm answer showed only the applied order.', scenarios: [s('effortshow0329.test.ts', '^EFFORTSHOW0329:')] },
 ];
 
 /** IDs that appear in the CHANGELOG but are not a fixed bug (or have no behaviour to reproduce), with the reason. */

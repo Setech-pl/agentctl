@@ -1085,7 +1085,7 @@ export async function runBoardEffect(runner: Runner, config: GlobalConfig, effec
       case 'host-toggle':
         return { level: 'info', text: await setHostPause(ctx, effect.host, !hostManuallyPaused(ctx.config, effect.host, ctx.runner.now())) };
       case 'queue-pause':
-        await setPaused(ctx, effect.paused);
+        await setPaused(ctx, effect.paused, { by: 'board (p)' });
         return { level: 'info', text: effect.paused ? 'Queue paused: nothing new starts (p resumes).' : 'Queue resumed.' };
       case 'hide':
         await setHidden(ctx, [effect.task], effect.hidden);

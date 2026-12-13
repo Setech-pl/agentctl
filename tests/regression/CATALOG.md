@@ -410,6 +410,13 @@ Regenerate this file with `npm run regression -- --catalog`.
 | P15 | `send` to a working agent was silent and could press Enter into the wrong field or mark an undelivered message as delivered. | `tests/p15-fix3-contract.test.ts`<br>`tests/p15-fix3.test.ts`<br>`tests/p15-fix4.test.ts`<br>`tests/p15-fix5.test.ts` | 0.18.2 | pre-fix proof not run (time budget) |
 | P15b | A collapsed Claude paste arrived wrapped in <pasted_content> and never matched the pending prompt, ending in needs-attention. | `tests/p15-send.test.ts` (`P15b`) | 0.18.2 | pre-fix proof not run (time budget) |
 | P16 | Codex follow-ups to a working agent were not recognised as queued/steered, so delivery stayed unconfirmed. | `tests/p15-send.test.ts` (`P16`) | 0.18.2 | pre-fix proof not run (time budget) |
+| ROUTE0329 | A task without host: whose base existed only in the Mac clone was routed by placement.prefer to the PC and failed hours later at start: "base … not found"; the preview said nothing. | `tests/host-tasks.test.ts` (`^ROUTE0329:`) | 0.27.17 | fails on v0.27.16 (1 failing of 1) |
+| LOGIN0329 | A GLM task was held as "wymagany CLI i logowanie" while hosts showed glm loggedIn: unknown, although the same CLI ran tasks fine. | `tests/host-tasks.test.ts` (`^LOGIN0329:`) | 0.27.17 | fails on v0.27.16 (1 failing of 1) |
+| PAUSE0329 | The queue stayed paused after a watch restart with no event saying who paused it or why, and the only way out was a global resume that started every chat's tasks. | `tests/queue.test.ts` (`^PAUSE0329:`) | 0.27.17 | fails on v0.27.16 (2 failing of 2) |
+| RESIDUE0329 | A failed setup left its worktree behind and the task could never start again under its ID: every retry ended in "unsafe start residue" with no recovery and no exact fix. | `tests/residue0329.test.ts` (`^RESIDUE0329:`) | 0.27.17 | fails on v0.27.16 (1 failing of 1) |
+| PULLSCOPE0329 | pull_ready called by one chat without a cohort pulled and acknowledged the reports of other chats. | `tests/a2-wall-events.test.ts` (`^PULLSCOPE0329:`) | 0.27.17 | fails on v0.27.16 (1 failing of 1) |
+| CAPSTALE0329 | The Codex capacity line kept "brak aktywnej sesji od 1.0 h (odczyt z 16:07)" long after Codex worked again: the age was frozen in the snapshot and the line claimed no session while tasks ran. | `tests/production-0174.test.ts` (`^CAPSTALE0329:`) | 0.27.17 | fails on v0.27.16 (1 failing of 1) |
+| EFFORTSHOW0329 | The effort matrix silently rewrote requested effort (codex high→medium, medium→low): the preview head line and the confirm answer showed only the applied order. | `tests/effortshow0329.test.ts` (`^EFFORTSHOW0329:`) | 0.27.17 | fails on v0.27.16 (1 failing of 1) |
 
 ## Quarantine
 

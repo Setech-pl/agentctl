@@ -112,7 +112,8 @@ it('0173-FIX-M: an existing finished cohort bootstraps grace from its last task 
 });
 
 it('0173-FIX-I guard inventory: every two-stage cohort selector has a scope-equality scenario', () => {
-  const selectors = MCP_TOOLS.filter(t => t.kind === 'write' && t.input.confirm && t.input.cohort && !['new','queue','cohort_add','cohort_note'].includes(t.name));
+  // queue_resume (PAUSE0329) selects no tasks: its cohort is the pause scope, recorded verbatim from the previewed arguments.
+  const selectors = MCP_TOOLS.filter(t => t.kind === 'write' && t.input.confirm && t.input.cohort && !['new','queue','cohort_add','cohort_note','queue_resume'].includes(t.name));
   assert.deepEqual(selectors.map(t => t.name).sort(), ['archive','cancel','close','gc','mark']);
 });
 it('0173-FIX-J/H: missing report source is explicit; unowned real-agent process is an orphan, plain shell is not', async () => {
