@@ -159,7 +159,15 @@ it('BOARDHANG0325-SOAK: 1500 board refreshes with resizes, clock jumps and keys 
   const done = runBoardApp(ctx, false, { stdout: term as unknown as NodeJS.WriteStream, stdin: keys as unknown as NodeJS.ReadStream, signal: stop.signal }, undefined, {
     clock, now: () => clock.now, refreshed: (_entries, ms) => { ticks++; if (ticks > 2) longest = Math.max(longest, ms); },
   });
-  const settle = async (check: () => boolean) => { const limit = clock.now + 10_000; while (!check()) { clock.advanceToNext(limit); await turn(); } };
+  // Virtual time moves only once the app has had its event-loop turns (stdin, Ink, React scheduler): jumping first measured whichever timer
+  // happened to be pending (Ink's 34 ms throttle or the 2 s refresh), so a key answered at once was sometimes seen 2000 virtual ms late.
+  const settle = async (check: () => boolean) => {
+    const limit = clock.now + 10_000;
+    while (!check()) {
+      for (let idle = 0; idle < 20 && !check(); idle++) await turn();
+      if (!check()) { clock.advanceToNext(limit); await turn(); }
+    }
+  };
   const listeners = () => ([process, term, keys] as EventEmitter[]).reduce((sum, e) => sum + e.eventNames().reduce((n, ev) => n + e.listenerCount(ev), 0), 0);
   const samples: { refresh: number; timers: number; listeners: number; heapMb: number; realpath: number; keyMs: number }[] = [];
   try {
