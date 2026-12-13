@@ -283,6 +283,19 @@
       "CODEXSESSION0328: a session the agent refused (\"No saved session found\") is never tried again, even if a file says otherwise"
     ]
   },
+  "CODEXVERSION0328": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "CODEXVERSION0328: a version check that times out under load is tried once more with a 20 s budget instead of failing the start",
+      "CODEXVERSION0328: the budget is tool_check_timeout_s; a real failure is not retried; two timeouts say what was tried",
+      "CODEXVERSION0328: a successful check is reused by the next start of the same process for ten minutes",
+      "CODEXVERSION0328: a version check that times out under load is tried once more with a 20 s budget instead of failing the start",
+      "CODEXVERSION0328: the budget is tool_check_timeout_s; a real failure is not retried; two timeouts say what was tried"
+    ]
+  },
   "CONSULT-f1": {
     "rev": "v0.21.0",
     "outcome": "FAILS",
