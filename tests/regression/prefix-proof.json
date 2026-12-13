@@ -459,6 +459,16 @@
       "EFFORT0277-PIN: effort_pin with a one-line reason keeps xhigh; a pin without a reason is refused"
     ]
   },
+  "EFFORTSHOW0329": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "EFFORTSHOW0329: new/queue previews and the queue confirm show requested → applied effort and why",
+      "EFFORTSHOW0329: new/queue previews and the queue confirm show requested → applied effort and why"
+    ]
+  },
   "F1": {
     "rev": "v0.19.0",
     "outcome": "IMPORT-ERROR",

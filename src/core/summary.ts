@@ -1,7 +1,7 @@
 import path from 'node:path';
 import { missingLinkTargets } from './links.ts';
 import type { ResolvedSpec } from './spec.ts';
-import { matrixPreviewLines, promptSizeLines } from './matrix.ts';
+import { matrixPreviewLines, promptSizeLines, requestedAppliedNote } from './matrix.ts';
 import type { GlobalConfig } from './config.ts';
 import { contextBudgetLines, promptSizeLine } from './prompt-extras.ts';
 import { baseRouteLines } from './base-reach.ts';
@@ -11,7 +11,7 @@ export function summarizeSpecs(specs: ResolvedSpec[], extra: string[] = [], conf
   const lines: string[] = [];
   for (const spec of specs) {
     const primary = spec.repos[0];
-    lines.push(`${spec.task}  ${spec.agent}/${spec.model}/${spec.effort}${spec.switchedBy ? ` (ordered ${spec.requested.agent} ${spec.requested.model}/${spec.requested.effort})` : ''}`);
+    lines.push(`${spec.task}  ${spec.agent}/${spec.model}/${spec.effort}${requestedAppliedNote(spec)}`);
     if (spec.owner) lines.push(`  owner:    ${spec.owner}`);
     lines.push(...matrixPreviewLines({ ...spec, class: spec.modelClass }), ...promptSizeLines(spec));
     if (spec.reviewMode) lines.push(`  worktree: borrow from ${spec.reviewOf} (readonly-on-author)`);

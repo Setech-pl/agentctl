@@ -410,6 +410,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 | RESIDUE0329 | A failed setup left its worktree behind and the task could never start again under its ID: every retry ended in "unsafe start residue" with no recovery and no exact fix. | `tests/residue0329.test.ts` (`^RESIDUE0329:`) | 0.27.17 | fails on v0.27.16 (1 failing of 1) |
 | PULLSCOPE0329 | pull_ready called by one chat without a cohort pulled and acknowledged the reports of other chats. | `tests/a2-wall-events.test.ts` (`^PULLSCOPE0329:`) | 0.27.17 | fails on v0.27.16 (1 failing of 1) |
 | CAPSTALE0329 | The Codex capacity line kept "brak aktywnej sesji od 1.0 h (odczyt z 16:07)" long after Codex worked again: the age was frozen in the snapshot and the line claimed no session while tasks ran. | `tests/production-0174.test.ts` (`^CAPSTALE0329:`) | 0.27.17 | fails on v0.27.16 (1 failing of 1) |
+| EFFORTSHOW0329 | The effort matrix silently rewrote requested effort (codex high→medium, medium→low): the preview head line and the confirm answer showed only the applied order. | `tests/effortshow0329.test.ts` (`^EFFORTSHOW0329:`) | 0.27.17 | fails on v0.27.16 (1 failing of 1) |
 
 ## Quarantine
 

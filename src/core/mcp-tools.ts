@@ -7,6 +7,7 @@ import { directReportRows } from './direct-reports.ts';
 import { deliverReportFields, deferReportPage, deliverReportOutputs } from './report-delivery.ts';
 import { gcLocation, pathsOverlap } from './start-paths.ts';
 import { trashOwners } from './trash.ts';
+import { requestedAppliedNote } from './matrix.ts';
 import { chatOwner, effectiveChatCeilings, quotaWarnings } from './chat-quotas.ts';
 import { accountTasks, taskNames } from './task-accounting.ts';
 import { planRemoteGc } from './host-gc.ts';
@@ -1297,7 +1298,8 @@ function acceptedOrders(ctx: Context, raws: RawSpec[], planned: AcceptedOrder[] 
   return raws.map((raw) => plannedOrder({ ...resolveSpec(raw, { config: ctx.config, owner }), ...(owner ? {owner} : {}) }));
 }
 export function plannedOrder(s: ResolvedSpec): AcceptedOrder {
-  return { task: s.task, ...(s.owner ? {owner: s.owner} : {}), agent: s.agent, model: s.model, effort: s.effort, priority: s.priority, after: s.after, ...(s.afterVerdicts ? { afterVerdicts: s.afterVerdicts } : {}), ...(s.reviewOf ? { reviewOf: s.reviewOf } : {}), ...(s.cohort ? { cohort: s.cohort } : {}) };
+  const note = requestedAppliedNote({ ...s, modelClass: s.modelClass });
+  return { task: s.task, ...(s.owner ? {owner: s.owner} : {}), agent: s.agent, model: s.model, effort: s.effort, ...(note && !s.switchedBy ? { orderNote: note.trim() } : {}), priority: s.priority, after: s.after, ...(s.afterVerdicts ? { afterVerdicts: s.afterVerdicts } : {}), ...(s.reviewOf ? { reviewOf: s.reviewOf } : {}), ...(s.cohort ? { cohort: s.cohort } : {}) };
 }
 
 /** Preview metadata that is already in the spec/config, with no runtime census. */
@@ -1356,10 +1358,12 @@ async function runNew(deps: McpDeps, args: NewMcpArgs): Promise<ToolResult> {
           'Nothing was started. Start the watcher ("agentctl watch --tmux" in a terminal, or from the board), then call new again with a fresh preview. A start from the terminal ("agentctl new") runs in place.',
         );
       }
-      const { added, existing } = await acceptSpecs(ctx, raws, acceptedOrders(ctx, raws, args._planned, orderOwner(ctx.config, args.as, deps.clientId)), { direct: { noAgent: Boolean(args.no_agent) }, reuse: Boolean(args.reuse), ...(args._confirmation ? { confirmation: args._confirmation } : {}), ...(args.agent ? { agent: args.agent } : {}) });
+      const newOrders = acceptedOrders(ctx, raws, args._planned, orderOwner(ctx.config, args.as, deps.clientId));
+      const applied = (task: string) => { const note = newOrders.find(o => o.task === task)?.orderNote; return note ? `; ${note}` : ''; };
+      const { added, existing } = await acceptSpecs(ctx, raws, newOrders, { direct: { noAgent: Boolean(args.no_agent) }, reuse: Boolean(args.reuse), ...(args._confirmation ? { confirmation: args._confirmation } : {}), ...(args.agent ? { agent: args.agent } : {}) });
       if (existing.length > 0) return { text: existing.map((e) => directStartText(ctx.config, e, ctx.runner.now())).join('\n'), executed: false, announce: '' };
       return {
-        text: `Registered: ${added.map((e) => `${e.task} (${e.agent} ${e.model}/${e.effort})`).join('; ')} – starting. The ${args.no_agent ? 'worktrees are prepared' : 'task starts'} in the watcher, not in this call: at its next tick (about ${ctx.config.watch.interval} s) it validates the spec, then the checkout, any setup${args.no_agent ? '' : ' and the window'} run there and survive a restart of this server or of the app. ` +
+        text: `Registered: ${added.map((e) => `${e.task} (${e.agent} ${e.model}/${e.effort}${applied(e.task)})`).join('; ')} – starting. The ${args.no_agent ? 'worktrees are prepared' : 'task starts'} in the watcher, not in this call: at its next tick (about ${ctx.config.watch.interval} s) it validates the spec, then the checkout, any setup${args.no_agent ? '' : ' and the window'} run there and survive a restart of this server or of the app. ` +
           `Follow it with events_since (SETUP, START, BŁĄD STARTU) and status/queue_list. A spec the watcher refuses, or a failed start, leaves the task failed with its reason in queue_list and an event; queue_retry tries again. Calling new again for the same task does not start it twice.`,
         executed: true,
         announce: `new ${added.map((e) => e.task).join(', ')}`,
@@ -1422,9 +1426,11 @@ async function runQueue(deps: McpDeps, args: { as?: string; replace?: boolean; _
     if (args.confirm) {
       // P93: durable registration is the response boundary. The confirm records the accepted specs and answers; the watcher validates them at its
       // next tick (git, tmux and the task records are its work), then they wait in the line; a refused spec fails with its reason and an event.
-      const { added } = await acceptSpecs(ctx, raws, acceptedOrders(ctx, raws, args._planned, owner), { ...opts, ...(args._confirmation ? { confirmation: args._confirmation } : {}) });
+      const queueOrders = acceptedOrders(ctx, raws, args._planned, owner);
+      const { added } = await acceptSpecs(ctx, raws, queueOrders, { ...opts, ...(args._confirmation ? { confirmation: args._confirmation } : {}) });
+      const appliedLines = queueOrders.flatMap(o => o.orderNote ? [`${o.task}: ${o.agent} ${o.model}/${o.effort}; ${o.orderNote}`] : []);
       return {
-        text: `Queued: ${added.map((e) => e.task).join(', ')} (accepted). The watcher validates the spec${added.length > 1 ? 's' : ''} at its next tick (about ${ctx.config.watch.interval} s) and then they start by themselves while "agentctl watch" runs, when a window of their provider is free. queue_list shows "${ACCEPTED_TEXT}" until then; a spec it refuses shows as failed there with its reason and an event.`,
+        text: `Queued: ${added.map((e) => e.task).join(', ')} (accepted).${appliedLines.length ? `\n${appliedLines.join('\n')}\n` : ''} The watcher validates the spec${added.length > 1 ? 's' : ''} at its next tick (about ${ctx.config.watch.interval} s) and then they start by themselves while "agentctl watch" runs, when a window of their provider is free. queue_list shows "${ACCEPTED_TEXT}" until then; a spec it refuses shows as failed there with its reason and an event.`,
         executed: true,
         announce: `queue ${added.map((e) => e.task).join(', ')}`,
         data: { tasks: added.map((e) => ({ task: e.task, state: 'accepted' })) },

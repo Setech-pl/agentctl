@@ -1,5 +1,5 @@
 import { contextBudgetLines, promptSizeLine } from './prompt-extras.ts';
-import { matrixPreviewLines, promptSizeLines } from './matrix.ts';
+import { requestedAppliedNote, matrixPreviewLines, promptSizeLines } from './matrix.ts';
 import { speedHoldText } from './speed.ts';
 import { HostUnreachable } from './host-runner.ts';
 import { choosePlacement } from './placement.ts';
@@ -364,7 +364,7 @@ export function describeQueueAdd(ctx: Context, specs: ResolvedSpec[], entries: Q
     const limit = config.limits[spec.agent];
     const used = load[spec.agent] + ahead[spec.agent];
     const full = overProviderLimit(limit, used);
-    lines.push(`${spec.task}  ${spec.agent}/${spec.model}/${spec.effort}  priority ${spec.priority}${spec.switchedBy ? ` (ordered ${spec.requested.agent} ${spec.requested.model}/${spec.requested.effort})` : ''}`);
+    lines.push(`${spec.task}  ${spec.agent}/${spec.model}/${spec.effort}  priority ${spec.priority}${requestedAppliedNote(spec)}`);
     if (spec.owner) lines.push(`  owner:    ${spec.owner}`);
     lines.push(...matrixPreviewLines({ ...spec, class: spec.modelClass }), ...promptSizeLines(spec));
     lines.push(`  repos:    ${spec.repos.map((r) => r.path).join(', ')}`);
@@ -575,7 +575,7 @@ export async function registerDirectStart(ctx: Context, items: QueueAddItem[], o
 }
 
 /** What the preview planned for one spec of an accepted confirm: enough for queue_list until the watcher validates the spec. */
-export interface AcceptedOrder { owner?: string; task: string; agent: AgentName; model: string; effort: string; priority: 'high' | 'normal'; after: string[]; afterVerdicts?: Record<string, OutputVerdict[]>; reviewOf?: string; cohort?: string }
+export interface AcceptedOrder { owner?: string; task: string; agent: AgentName; model: string; effort: string; /** EFFORTSHOW0329: the order as asked when the applied one differs (confirm answers only; never stored). */ orderNote?: string; priority: 'high' | 'normal'; after: string[]; afterVerdicts?: Record<string, OutputVerdict[]>; reviewOf?: string; cohort?: string }
 
 /**
  * P93: the confirm of MCP `queue` / `new` records the accepted specs durably (status `accepted`) and returns. It reads the queue directory and writes
