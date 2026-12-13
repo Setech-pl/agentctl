@@ -1439,6 +1439,16 @@
       "LIMITS0255-SHARES: global changes recompute configured percentages and keep absolute overrides"
     ]
   },
+  "LOADBUDGET0330": {
+    "rev": "fix-watch-0328",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "LOADBUDGET0330: steps cut by a short interval-derived budget never make the watch overloaded; timeouts of a real budget still do",
+      "LOADBUDGET0330: steps cut by a short interval-derived budget never make the watch overloaded; timeouts of a real budget still do"
+    ]
+  },
   "LOCALE0278-WORKTREE": {
     "rev": "v0.27.6",
     "outcome": "FAILS",

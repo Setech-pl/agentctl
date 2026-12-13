@@ -14,6 +14,12 @@ export const SHEDDABLE_STAGES: ReadonlySet<string> = new Set([
 /** Stage timeouts within OVERLOAD_WINDOW_MS that make the watch overloaded. */
 export const OVERLOAD_TIMEOUTS = 6;
 export const OVERLOAD_WINDOW_MS = 120_000;
+/**
+ * LOADBUDGET0330: a step that ran out of a budget shorter than this was cut by a budget derived from a short `watch.interval`
+ * (interval * 750 ms for the publication sweep, interval * 250 ms for the snapshot write). That says the interval is shorter than one
+ * sweep, not that the host is overloaded, so it never holds local starts.
+ */
+export const OVERLOAD_MIN_BUDGET_MS = 2_000;
 /** A shed stage runs at most every this many ticks once its back-off grew to the cap. */
 export const MAX_BACKOFF_TICKS = 16;
 /** A hold older than this belongs to a watch that stopped refreshing it (dead or restarted). */
@@ -39,9 +45,10 @@ export class WatchLoad {
   /** Stages shed during the current tick. */
   readonly shedNow = new Set<string>();
 
-  /** WatchSteps reports every skipped step with its reason; only timeouts count as load. */
-  noteSkip(name: string, reason: string, at: number): void {
+  /** WatchSteps reports every skipped step with its reason (and the budget it ran out of); only timeouts of a real budget count as load. */
+  noteSkip(name: string, reason: string, at: number, budget?: number): void {
     if (!isTimeout(reason)) return;
+    if (budget !== undefined && budget < OVERLOAD_MIN_BUDGET_MS) return;
     this.timeouts.push({ name, at });
     const state = this.backoff.get(name);
     if (state && this.since !== undefined) state.every = Math.min(MAX_BACKOFF_TICKS, state.every * 2);

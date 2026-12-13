@@ -109,7 +109,7 @@ export class WatchMemory {
   readonly load = new WatchLoad();
   constructor(observe?: WatchStepObserver) {
     this.steps = new WatchSteps(observe);
-    this.steps.onSkip = (name, reason, at) => this.load.noteSkip(name, reason, at);
+    this.steps.onSkip = (name, reason, at, budget) => this.load.noteSkip(name, reason, at, budget);
   }
   statusSweep?: { config: GlobalConfig; rows: StatusRow[] } | undefined;
   statusSample?: Promise<StatusRow[]> | undefined;

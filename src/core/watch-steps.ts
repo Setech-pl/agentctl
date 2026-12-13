@@ -34,7 +34,7 @@ export class WatchSteps {
   private promotion = 0;
   private last?: {step: string; state: string; since: number; reason?: string};
   /** WATCHOVERLOAD0328: told of every step given up, with its reason (the overload detector counts the timeouts). */
-  onSkip?: (name: string, reason: string, at: number) => void;
+  onSkip?: (name: string, reason: string, at: number, budget?: number) => void;
 
   private heartbeat(ctx: Context): string {
     return JSON.stringify({
@@ -148,7 +148,7 @@ export class WatchSteps {
 
   private async execute<T>(ctx: Context, log: string, name: string, step: (signal: AbortSignal) => Promise<T>, timer: BudgetClock, budget: number): Promise<T | undefined> {
     const at = ctx.runner.now();
-    const heartbeat = (state: string, since: number, reason?: string): void => {
+    const heartbeat = (state: string, since: number, reason?: string, timedOut?: number): void => {
       if (state === 'skipped') {
         const previous = this.skipped.get(name);
         if (previous) previous.count++;
@@ -156,7 +156,7 @@ export class WatchSteps {
       }
       if (state === 'done') { this.skipped.delete(name); this.finished.add(name); }
       this.last = {step: name, state, since, ...(reason ? {reason} : {})};
-      if (state === 'skipped' && reason) { this.onSkip?.(name, reason, ctx.runner.now()); void this.flush(ctx); }
+      if (state === 'skipped' && reason) { this.onSkip?.(name, reason, ctx.runner.now(), timedOut); void this.flush(ctx); }
       if (reason) {
         const line = `${new Date(ctx.runner.now()).toISOString()}  watch ${name}: ${reason}`;
         ctx.out(line);
@@ -192,7 +192,7 @@ export class WatchSteps {
       });
       const result = await Promise.race([work, expired]);
       if (abort.signal.aborted || timer.now() >= deadline) {
-        heartbeat('skipped', at, `timed out after ${budget} ms`);
+        heartbeat('skipped', at, `timed out after ${budget} ms`, budget);
         return undefined;
       }
       heartbeat('done', at);
