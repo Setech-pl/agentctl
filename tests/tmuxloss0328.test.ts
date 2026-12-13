@@ -76,6 +76,8 @@ it('TMUXLOSS0328: a lost tmux server is one incident told once (desktop, journal
   assert.deepEqual(readJournal(config).filter(e => e.kind === 'tmux-server-lost').length, 1);
   await tmuxServerLossTick(ctx, [], hooks);
   assert.match(await tmuxServerLossTick(ctx, [lost('D-1')], hooks) ?? '', /1 okno zadania zniknęło/, 'a new loss is a new incident');
+  assert.equal(notices.length, 1, 'one lost window has its own per-task notice; no second desktop notice');
+  assert.equal(posts.length, 2, 'the new incident still reaches WALL and the journal');
 });
 
 it('TMUXLOSS0328: a watch that died with its tmux server says so in its one dead-watch notification', async () => {

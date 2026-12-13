@@ -87,7 +87,8 @@ export async function tmuxServerLossTick(ctx: Context, rows: { task: string; tmu
   const load = readyLoadSample();
   const text = `⚠ SERWER TMUX UTRACONY: ${lost.length} ${lost.length === 1 ? 'okno zadania zniknęło' : 'okien zadań zniknęło naraz'} (${lost.slice(0, 8).join(', ')}${lost.length > 8 ? ', …' : ''}); ` +
     `obciążenie Maca ${load.load1.toFixed(1)} (${load.cores} CPU). Agenci tych zadań nie działają – sprawdź pamięć/obciążenie, potem agentctl resume.`;
-  await hooks.notify?.(text).catch(() => undefined);
+  // One lost window already has its own per-task desktop notice saying "tmux server/session lost"; the incident notice is for several.
+  if (lost.length > 1) await hooks.notify?.(text).catch(() => undefined);
   await recordJournal(ctx, { kind: 'tmux-server-lost', text }).catch(() => undefined);
   await hooks.post?.('Serwer tmux utracony', text).catch(() => undefined);
   return text;
