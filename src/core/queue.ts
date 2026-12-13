@@ -55,7 +55,7 @@ import type { Notifier } from './notify.ts';
 import { liveWindows, planBatch } from './plan.ts';
 import { collectStatus } from './status.ts';
 import type { StatusRow } from './status.ts';
-import { resolveSpec, splitSpecs } from './spec.ts';
+import { resolveSpec, resolveSpecForPlacement, splitSpecs } from './spec.ts';
 import { assertReviewBase, ReviewBlocked } from './review-freshness.ts';
 import type { RawSpec, ResolvedSpec, AutoReviewSource } from './spec.ts';
 import { archiveDir, invalidateTaskRecord, parseTaskRecord, readTaskRecordById, findRecordAnywhere, listArchivedRecords, listTaskRecords, readTaskRecord, recordFromSpec, renderTaskMd, taskDir, taskFile } from './taskstore.ts';
@@ -938,7 +938,7 @@ function setupSlots(config: GlobalConfig, entries: QueueEntry[]): number {
   return entries.filter(e => e.status === 'starting' && readSetupProgress(config, e.task)?.phase !== 'launching').length;
 }
 function entryWorktrees(config: GlobalConfig, entry: QueueEntry): ResolvedSpec['repos'] {
-  try { return resolveSpec(splitSpecs(entry.spec)[0]!, {config}).repos; } catch { return []; }
+  try { return resolveSpecForPlacement(splitSpecs(entry.spec)[0]!, {config}).repos; } catch { return []; }
 }
 
 async function entryDiskStartHold(ctx: Context, entry: QueueEntry): Promise<string | undefined> {
@@ -999,7 +999,9 @@ export function waitingPerfReservation(config: GlobalConfig, host: string, now: 
     entry.status === 'queued' && entry.perfWaitSince && !perfExpired(config, entry, now))?.task;
 }
 
-export function describeQueue(config: GlobalConfig, entries: QueueEntry[], live: { window?: string; owner?: string; host?: string; agent?: AgentName; counted?: boolean; perf?: boolean; reportReady?: boolean }[], rows: StatusRow[] = [], nowMs: number = Date.now()): QueueView[] {
+type QueueLive = { window?: string; owner?: string; host?: string; agent?: AgentName; counted?: boolean; perf?: boolean; reportReady?: boolean };
+
+export function describeQueue(config: GlobalConfig, entries: QueueEntry[], live: QueueLive[], rows: StatusRow[] = [], nowMs: number = Date.now()): QueueView[] {
   const redact = secretRedactor([config, process.env, ...queueDiagnosticSources(entries)]);
   const failed = new Set(entries.filter((e) => e.status === 'failed').map((e) => e.task));
   const used: Record<AgentName, number> = perProvider(activeProviders(config), () => 0);

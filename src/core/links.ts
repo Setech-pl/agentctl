@@ -37,11 +37,10 @@ function isWholeSegmentStar(p: string): boolean {
  * synchronous lstat walks per tick with 1300 records, which kept the watch's main thread busy for minutes and stopped publication.
  * Outside such a scope every call gets its own memo, so a CLI command still sees the filesystem as it is now.
  */
-interface LocationScope { locations: Map<string, string>; records: Map<string, { current: TaskRecord[]; archived: TaskRecord[] }> }
+interface LocationScope { locations: Map<string, string>; records: Map<string, { current: TaskRecord[]; archived: TaskRecord[] }>; owners?: Map<string, (target: string) => TaskRecord[]> }
 const locationMemo = new AsyncLocalStorage<LocationScope>();
 export const withLocationMemo = <T>(run: () => T): T => locationMemo.run({ locations: new Map(), records: new Map() }, run);
 export const withoutLocationMemo = <T>(run: () => T): T => locationMemo.exit(run);
-
 /** Current and archived records for link ownership: listed once per scope (the archive only changes by hourly retention). */
 function ownershipRecords(config: GlobalConfig): { current: TaskRecord[]; archived: TaskRecord[] } {
   const scope = locationMemo.getStore();
@@ -71,6 +70,18 @@ function memoLocator(): (file: string) => string {
     return real;
   };
   return locate;
+}
+
+/** The owner index of a scope's records, built once per scope and key (BOARDHANG0325: once per spec it was O(records) per queued spec). */
+function scopedOwners(key: string, build: () => (target: string) => TaskRecord[]): (target: string) => TaskRecord[] {
+  const scope = locationMemo.getStore();
+  if (!scope) return build();
+  scope.owners ??= new Map();
+  const known = scope.owners.get(key);
+  if (known) return known;
+  const index = build();
+  scope.owners.set(key, index);
+  return index;
 }
 
 /** Same answer as `records.filter(r => r.repos.some(repo => inside(target, loc(repo.worktree))))`, by one index lookup per ancestor of target. */
@@ -226,11 +237,13 @@ export function fillTaskLinkTargets(text: string, config: GlobalConfig, opts: { 
 /** Preview inherited project defaults explicitly: retained closed worktrees are stale too. */
 export function staleProjectLinkWarnings(links: Link[], config: GlobalConfig): string[] {
   if (!links.length) return [];
-  const { current, archived } = ownershipRecords(config);
-  const currentTasks = new Set(current.map(c => c.task));
-  const records = [...current, ...archived.filter(r => !currentTasks.has(r.task)).map(r => ({ ...r, closed: true }))];
   const loc = memoLocator();
-  const ownersOf = ownersIndex(records.filter(r => r.closed || r.cancelled), loc, path.sep, path.dirname);
+  const ownersOf = scopedOwners(`stale\0${config.stateDir}`, () => {
+    const { current, archived } = ownershipRecords(config);
+    const currentTasks = new Set(current.map(c => c.task));
+    const records = [...current, ...archived.filter(r => !currentTasks.has(r.task)).map(r => ({ ...r, closed: true }))];
+    return ownersIndex(records.filter(r => r.closed || r.cancelled), loc, path.sep, path.dirname);
+  });
   return links.flatMap(({ from, to }) => {
     const target = to.endsWith('/*') ? path.dirname(to) : to;
     const owners = ownersOf(loc(target));
@@ -243,12 +256,14 @@ export function staleProjectLinkWarnings(links: Link[], config: GlobalConfig): s
 export function projectDefaultLinkPolicy(links: Link[], config: GlobalConfig, repos: ResolvedRepo[], _project: string, _now = Date.now(), intentionalWorktrees = new Set<string>(), host?: string): { links: Link[]; notices: string[] } {
   if (!links.length) return {links, notices: []};
   const loc = host ? (file: string) => path.posix.resolve(file) : memoLocator();
-  const listed = ownershipRecords(config);
-  const current = listed.current.filter(r => r.host === host);
-  const currentTasks = new Set(current.map(c => c.task));
-  const records = [...current, ...listed.archived.filter(r => r.host === host).filter(r => !currentTasks.has(r.task)).map(r => ({...r, closed: true}))];
   const inside = (child: string, parent: string) => child === parent || child.startsWith(`${parent}${path.sep}`);
-  const ownersOf = ownersIndex(records, loc, path.sep, host ? path.posix.dirname : path.dirname);
+  const ownersOf = scopedOwners(`policy\0${config.stateDir}\0${host ?? ''}`, () => {
+    const listed = ownershipRecords(config);
+    const current = listed.current.filter(r => r.host === host);
+    const currentTasks = new Set(current.map(c => c.task));
+    const records = [...current, ...listed.archived.filter(r => r.host === host).filter(r => !currentTasks.has(r.task)).map(r => ({...r, closed: true}))];
+    return ownersIndex(records, loc, path.sep, host ? path.posix.dirname : path.dirname);
+  });
   const kept = links.filter(link => {
     const target = loc(link.to.endsWith('/*') ? path.dirname(link.to) : link.to);
     const owners = ownersOf(target);

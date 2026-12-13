@@ -1,5 +1,10 @@
 #!/usr/bin/env -S node --experimental-strip-types --no-warnings
-import { main } from '../src/cli.ts';
+import os from 'node:os';
+import { leaveDeletedCwd } from '../src/core/cwd-guard.ts';
+
+// BOARDHANG0325-CWD: a deleted cwd is left before any module that asks for it loads (the CLI is imported below, not hoisted).
+leaveDeletedCwd(process.env.HOME || os.homedir(), (line) => process.stderr.write(line));
+const { main } = await import('../src/cli.ts');
 
 // "agentctl status | head": the reader going away is not an error.
 process.stdout.on('error', (e: NodeJS.ErrnoException) => {

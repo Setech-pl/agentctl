@@ -76,6 +76,8 @@ export interface TaskRecord {
   deliveryEnterAt?: string;
   /** How many lines of the screen already echoed the start of the prompt when the delivery began. */
   deliveryEchoBaseline?: number;
+  /** Screen output before the last successful key for the owned slash command. */
+  deliverySlashBaseline?: string | undefined;
   deliveryId?: string;
   deliveryStartedAt?: string;
   deliveryReportBaseline?: string;
@@ -239,7 +241,7 @@ export function renderTaskMd(record: TaskRecord, prompt: string): string {
   if (record.switchedBy) header.switched_by = record.switchedBy;
   if (record.owner) header.owner = record.owner;
   if (record.cohort) header.cohort = record.cohort;
-  for (const [key, value] of Object.entries({ delivery_output_baseline: record.deliveryOutputBaseline, delivery_id: record.deliveryId, delivery_started_at: record.deliveryStartedAt, delivery_report_baseline: record.deliveryReportBaseline, report_message_warning: record.reportMessageWarning, report_confirmed: record.reportConfirmed, pending_prompt: record.pendingPrompt, prompt_delivery: record.promptDelivery, prompt_sent_at: record.promptSentAt, prompt_error: record.promptError, delivery_result: record.deliveryResult, delivery_field: record.deliveryField, delivery_source: record.deliverySource, delivery_enters: record.deliveryEnters, delivery_enter_at: record.deliveryEnterAt, delivery_echo_baseline: record.deliveryEchoBaseline })) if (value !== undefined) header[key] = value;
+  for (const [key, value] of Object.entries({ delivery_output_baseline: record.deliveryOutputBaseline, delivery_id: record.deliveryId, delivery_started_at: record.deliveryStartedAt, delivery_report_baseline: record.deliveryReportBaseline, report_message_warning: record.reportMessageWarning, report_confirmed: record.reportConfirmed, pending_prompt: record.pendingPrompt, prompt_delivery: record.promptDelivery, prompt_sent_at: record.promptSentAt, prompt_error: record.promptError, delivery_result: record.deliveryResult, delivery_field: record.deliveryField, delivery_source: record.deliverySource, delivery_enters: record.deliveryEnters, delivery_enter_at: record.deliveryEnterAt, delivery_echo_baseline: record.deliveryEchoBaseline, delivery_slash_baseline: record.deliverySlashBaseline })) if (value !== undefined) header[key] = value;
   if (record.promptKind) header.prompt_kind = record.promptKind;
   if (record.deliveryWasBusy !== undefined) header.delivery_was_busy = record.deliveryWasBusy;
   if (record.deliveryQueueSign !== undefined) header.delivery_queue_sign = record.deliveryQueueSign;
@@ -397,7 +399,7 @@ function parseTaskRecordUncached(text: string): TaskRecord | undefined {
   if (data.matrix_rewritten === true) record.matrixRewritten = true;
   if (typeof data.banned_rewritten === 'string') record.bannedRewritten = data.banned_rewritten;
   if (typeof data.speed === 'string' && /^[a-z][a-z0-9_-]{0,23}$/.test(data.speed)) record.speed = data.speed;
-  for (const [key, field] of [['delivery_output_baseline', 'deliveryOutputBaseline'], ['delivery_id', 'deliveryId'], ['delivery_started_at', 'deliveryStartedAt'], ['delivery_report_baseline', 'deliveryReportBaseline'], ['report_message_warning', 'reportMessageWarning'], ['report_confirmed', 'reportConfirmed'], ['pending_prompt', 'pendingPrompt'], ['prompt_sent_at', 'promptSentAt'], ['prompt_error', 'promptError'], ['delivery_field', 'deliveryField'], ['delivery_source', 'deliverySource'], ['delivery_enter_at', 'deliveryEnterAt']] as const) if (typeof data[key] === 'string') record[field] = data[key];
+  for (const [key, field] of [['delivery_output_baseline', 'deliveryOutputBaseline'], ['delivery_id', 'deliveryId'], ['delivery_started_at', 'deliveryStartedAt'], ['delivery_report_baseline', 'deliveryReportBaseline'], ['report_message_warning', 'reportMessageWarning'], ['report_confirmed', 'reportConfirmed'], ['pending_prompt', 'pendingPrompt'], ['prompt_sent_at', 'promptSentAt'], ['prompt_error', 'promptError'], ['delivery_field', 'deliveryField'], ['delivery_source', 'deliverySource'], ['delivery_enter_at', 'deliveryEnterAt'], ['delivery_slash_baseline', 'deliverySlashBaseline']] as const) if (typeof data[key] === 'string') record[field] = data[key];
   if (['delivered', 'queued-in-agent', 'queued-in-agent-confirmed', 'not-delivered-in-field', 'stale'].includes(String(data.delivery_result))) record.deliveryResult = data.delivery_result as TaskRecord['deliveryResult'];
   for (const [key, field] of [['delivery_enters', 'deliveryEnters'], ['delivery_echo_baseline', 'deliveryEchoBaseline']] as const) if (typeof data[key] === 'number') record[field] = data[key];
   if (['launching', 'pending', 'sending', 'confirming', 'sent', 'needs-attention', 'needs-input'].includes(String(data.prompt_delivery))) record.promptDelivery = data.prompt_delivery as TaskRecord['promptDelivery'];

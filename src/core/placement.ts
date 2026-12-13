@@ -8,7 +8,7 @@ import { checkHostLimit } from './host-limits.ts';
 import type { HostSlot } from './host-limits.ts';
 import { hostCapabilitiesFresh, readHostsCache } from './hosts.ts';
 import { collectMachine } from './machine.ts';
-import { legacyLocalTarget, resolveSpec, specHost, splitSpecs } from './spec.ts';
+import { legacyLocalTarget, resolveSpecForPlacement, specHost, splitSpecs } from './spec.ts';
 import { findRecordAnywhere } from './taskstore.ts';
 
 export interface PlacementOrder {
@@ -36,7 +36,7 @@ export function choosePlacement(config: GlobalConfig, order: PlacementOrder, liv
     // High load only alerts unless the owner opts in to holding starts on it (queue.hold_on_load).
     const machine = !config.queue.holdOnLoad || config.capacity.loadThreshold === undefined ? undefined : collectMachine(config);
     if (available || machine?.overloaded) return { hold: available ?? `obciążenie (load1 ${machine!.loadAverage[0]!.toFixed(1)} > ${machine!.threshold}) [local]` };
-    const disk = diskStartHold(config, resolveSpec(raw, { config, owner: order.owner }).repos);
+    const disk = diskStartHold(config, resolveSpecForPlacement(raw, { config, owner: order.owner }).repos);
     return disk ? { hold: disk } : { reason: '[local] host domyślny' };
   }
   const cache = readHostsCache(process.env, now);
@@ -44,7 +44,7 @@ export function choosePlacement(config: GlobalConfig, order: PlacementOrder, liv
   const eligible: { name: string; running: number }[] = [];
   const reasons: string[] = [];
   let offlineGrace = false;
-  const source = resolveSpec(raw, { config, owner: order.owner });
+  const source = resolveSpecForPlacement(raw, { config, owner: order.owner });
   const refs = [source.reuseWorktree, source.setupFromTask, ...(source.reviewOfAll ?? [order.reviewOf]), ...source.repos.map(r => /^@([^:]+)/.exec(r.base ?? '')?.[1]), ...order.after];
   if (order.reuse) refs.unshift(order.task);
   const related = auto ? refs.flatMap(id => {
