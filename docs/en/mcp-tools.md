@@ -96,8 +96,8 @@ Arguments marked ? are optional. Provider fields below include enabled optional 
 | `report` | read | `as?`, `task` | Inspect report location and candidates |
 | `queue_retry` | write | `as?`, `task?`, `confirm?`, `preview_token?` | Retry a failed queue start after reading its error and checking residue |
 | `queue_up` | write | `as?`, `task?`, `confirm?`, `preview_token?` | Move a waiting task to the front of its priority class |
-| `queue_pause` | write | `as?`, `confirm?`, `preview_token?` | Pause automatic queue starts |
-| `queue_resume` | write | `as?`, `confirm?`, `preview_token?` | Resume automatic queue starts |
+| `queue_pause` | write | `as?`, `reason?`, `confirm?`, `preview_token?` | Pause automatic queue starts (an event says who and why) |
+| `queue_resume` | write | `as?`, `cohort?`, `own_chat?`, `reason?`, `confirm?`, `preview_token?` | Resume automatic queue starts. With cohort, or own_chat: true (the calling chat), only that work starts and the rest stays paused; with neither, the whole queue resumes |
 | `unblock` | write | `as?`, `task?`, `drop_after?`, `confirm?`, `preview_token?` | Resume after remounting the volume, or remove blocked dependencies |
 | `cohort_add` | write | `as?`, `cohort?`, `tasks?`, `confirm?`, `preview_token?` | Put existing tasks in a cohort |
 | `cohort_remove` | write | `as?`, `tasks?`, `confirm?`, `preview_token?` | Remove cohort membership |

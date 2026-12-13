@@ -2182,16 +2182,22 @@
     {
       "name": "queue_pause",
       "kind": "write",
-      "title": "Pause automatic queue starts",
-      "description": "WRITE, off unless the user put \"queue_pause\" in mcp.allow. Pause automatic queue starts. CLI: agentctl queue pause. Use only for work the user requested. Requires queue_pause in mcp.allow; preview then confirm: true with identical arguments. Every execution is audited and journaled; desktop notices follow notify.mcp_writes. Two steps are mandatory: preview, then confirm: true with identical arguments — or with preview_token only (plus the same optional as identity), which executes the stored arguments (for new/queue the spec need not be resent). A changed scope requires a new preview. Every response is bounded by mcp.max_response_kb (default 8 KiB). A truncated JSON envelope gives response_id and next_response_offset; call response_page with only those continuation fields to retrieve the next fragment without executing again. Concatenate fragment values to recover the original text/JSON.",
+      "title": "Pause automatic queue starts (an event says who and why)",
+      "description": "WRITE, off unless the user put \"queue_pause\" in mcp.allow. Pause automatic queue starts (an event says who and why). CLI: agentctl queue pause. Use only for work the user requested. Requires queue_pause in mcp.allow; preview then confirm: true with identical arguments. Every execution is audited and journaled; desktop notices follow notify.mcp_writes. Two steps are mandatory: preview, then confirm: true with identical arguments — or with preview_token only (plus the same optional as identity), which executes the stored arguments (for new/queue the spec need not be resent). A changed scope requires a new preview. Every response is bounded by mcp.max_response_kb (default 8 KiB). A truncated JSON envelope gives response_id and next_response_offset; call response_page with only those continuation fields to retrieve the next fragment without executing again. Concatenate fragment values to recover the original text/JSON.",
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "properties": {
           "as": {
-            "description": "Caller identity for WALL/events; accepted and ignored elsewhere.",
+            "description": "Who you are: \"chat:<name>\" (a chat of wall.chats, e.g. chat:nc, chat:hems, chat:agentctl) or \"task:<ID>\". Without it the MCP client name decides (wall.chats.<name>.clients); an unknown caller reads only the agentctl channel and posts nothing.",
             "type": "string",
-            "maxLength": 81
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
           },
           "confirm": {
             "description": "First call previews. true executes only the unchanged preview in this server session.",
@@ -2208,16 +2214,30 @@
     {
       "name": "queue_resume",
       "kind": "write",
-      "title": "Resume automatic queue starts",
-      "description": "WRITE, off unless the user put \"queue_resume\" in mcp.allow. Resume automatic queue starts. CLI: agentctl queue resume. Use only for work the user requested. Requires queue_resume in mcp.allow; preview then confirm: true with identical arguments. Every execution is audited and journaled; desktop notices follow notify.mcp_writes. Two steps are mandatory: preview, then confirm: true with identical arguments — or with preview_token only (plus the same optional as identity), which executes the stored arguments (for new/queue the spec need not be resent). A changed scope requires a new preview. Every response is bounded by mcp.max_response_kb (default 8 KiB). A truncated JSON envelope gives response_id and next_response_offset; call response_page with only those continuation fields to retrieve the next fragment without executing again. Concatenate fragment values to recover the original text/JSON.",
+      "title": "Resume automatic queue starts. With cohort, or own_chat: true (the calling chat), only that work starts and the rest stays paused; with neither, the whole queue resumes",
+      "description": "WRITE, off unless the user put \"queue_resume\" in mcp.allow. Resume automatic queue starts. With cohort, or own_chat: true (the calling chat), only that work starts and the rest stays paused; with neither, the whole queue resumes. CLI: agentctl queue resume [--cohort <name>] [--chat <name>]. Use only for work the user requested. Requires queue_resume in mcp.allow; preview then confirm: true with identical arguments. Every execution is audited and journaled; desktop notices follow notify.mcp_writes. Two steps are mandatory: preview, then confirm: true with identical arguments — or with preview_token only (plus the same optional as identity), which executes the stored arguments (for new/queue the spec need not be resent). A changed scope requires a new preview. Every response is bounded by mcp.max_response_kb (default 8 KiB). A truncated JSON envelope gives response_id and next_response_offset; call response_page with only those continuation fields to retrieve the next fragment without executing again. Concatenate fragment values to recover the original text/JSON.",
       "input": {
         "$schema": "https://json-schema.org/draft/2020-12/schema",
         "type": "object",
         "properties": {
           "as": {
-            "description": "Caller identity for WALL/events; accepted and ignored elsewhere.",
+            "description": "Who you are: \"chat:<name>\" (a chat of wall.chats, e.g. chat:nc, chat:hems, chat:agentctl) or \"task:<ID>\". Without it the MCP client name decides (wall.chats.<name>.clients); an unknown caller reads only the agentctl channel and posts nothing.",
             "type": "string",
-            "maxLength": 81
+            "minLength": 1,
+            "maxLength": 60
+          },
+          "cohort": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
+          },
+          "own_chat": {
+            "type": "boolean"
+          },
+          "reason": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 4096
           },
           "confirm": {
             "description": "First call previews. true executes only the unchanged preview in this server session.",

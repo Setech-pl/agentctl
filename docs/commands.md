@@ -26,8 +26,8 @@ Task IDs are case-insensitive and a unique prefix is enough for `attach`, `peek`
 | [`queue rm`](#agentctl-queue-rm) | Take a task out of the queue (a waiting or a failed one): the same as "agentctl cancel" for a queued task, without a reason. The task is then cancelled. |
 | [`queue up`](#agentctl-queue-up) | Move a waiting task to the front of the line (tasks with priority: high still go first). |
 | [`queue retry`](#agentctl-queue-retry) | Put a failed task back at the end of the line, or clear the hold of a queued task (WSTRZYMANE); it is tried once more (over the worktree the failed start left; a window the failed start kept open is closed first, its saved screen stays). |
-| [`queue pause`](#agentctl-queue-pause) | Stop starting queued tasks (running tasks are not touched; adding and listing still work). |
-| [`queue resume`](#agentctl-queue-resume) | Let the queue start tasks again. |
+| [`queue pause`](#agentctl-queue-pause) | Stop starting queued tasks (running tasks are not touched; adding and listing still work). The pause is an event with who and why. |
+| [`queue resume`](#agentctl-queue-resume) | Let the queue start tasks again; with --cohort or --chat only that work starts and the rest stays paused. |
 | [`unblock`](#agentctl-unblock) | Let a blocked queued task go on after remounting its volume, or drop the blocked dependencies from its "after". |
 | [`cohort`](#agentctl-cohort) | Cohorts: tasks grouped under a name you chose ("cohort: \<name>" in a spec, or --cohort). A task without a name belongs to no cohort. Without a subcommand: list. |
 | [`cohort list`](#agentctl-cohort-list) | The cohorts: how many tasks each has by state (active, queued, reports, closed, cancelled) and since when. |
@@ -474,11 +474,15 @@ agentctl queue retry TASK-42             # after a failed start: back at the end
 
 ## agentctl queue pause
 
-Stop starting queued tasks (running tasks are not touched; adding and listing still work).
+Stop starting queued tasks (running tasks are not touched; adding and listing still work). The pause is an event with who and why.
 
 ```
 agentctl queue pause [options]
 ```
+
+| Option | Meaning | Notes |
+|---|---|---|
+| `--reason <text>` | why (shown in the event and in queue list) |  |
 
 Examples:
 
@@ -488,11 +492,17 @@ agentctl queue pause                  # nothing new starts; running tasks are no
 
 ## agentctl queue resume
 
-Let the queue start tasks again.
+Let the queue start tasks again; with --cohort or --chat only that work starts and the rest stays paused.
 
 ```
 agentctl queue resume [options]
 ```
+
+| Option | Meaning | Notes |
+|---|---|---|
+| `--cohort <name>` | resume only this cohort |  |
+| `--chat <name>` | resume only the tasks of this chat (wall.chats name) |  |
+| `--reason <text>` | why (shown in the event) |  |
 
 Examples:
 

@@ -719,12 +719,23 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
       }),
     );
 
-  for (const pause of [true, false]) {
-    queue
-      .command(pause ? 'pause' : 'resume')
-      .description(pause ? 'Stop starting queued tasks (running tasks are not touched; adding and listing still work).' : 'Let the queue start tasks again.')
-      .action(guarded(async () => line((await setPaused(contextFor(false, { migrate: false }), pause)) ? (pause ? 'Queue paused.' : 'Queue resumed.') : `Queue was already ${pause ? 'paused' : 'running'}.`)));
-  }
+  queue
+    .command('pause')
+    .description('Stop starting queued tasks (running tasks are not touched; adding and listing still work). The pause is an event with who and why.')
+    .option('--reason <text>', 'why (shown in the event and in queue list)')
+    .action(guarded(async (opts: { reason?: string }) => line((await setPaused(contextFor(false, { migrate: false }), true, { by: 'cli', ...(opts.reason ? { reason: opts.reason } : {}) })) ? 'Queue paused.' : 'Queue was already paused.')));
+  queue
+    .command('resume')
+    .description('Let the queue start tasks again; with --cohort or --chat only that work starts and the rest stays paused.')
+    .option('--cohort <name>', 'resume only this cohort')
+    .option('--chat <name>', 'resume only the tasks of this chat (wall.chats name)')
+    .option('--reason <text>', 'why (shown in the event)')
+    .action(guarded(async (opts: { cohort?: string; chat?: string; reason?: string }) => {
+      const owner = opts.chat ? (opts.chat.startsWith('chat:') ? opts.chat : `chat:${opts.chat}`) : undefined;
+      const scope = opts.cohort ? ` for cohort ${opts.cohort}` : owner ? ` for ${owner}` : '';
+      line((await setPaused(contextFor(false, { migrate: false }), false, { by: 'cli', ...(opts.cohort ? { cohort: opts.cohort } : {}), ...(owner ? { owner } : {}), ...(opts.reason ? { reason: opts.reason } : {}) }))
+        ? `Queue resumed${scope}.` : `Queue was already running${scope}.`);
+    }));
 
   const cohort = program
     .command('cohort')

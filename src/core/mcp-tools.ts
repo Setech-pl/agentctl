@@ -1906,8 +1906,12 @@ MCP_TOOLS.push(
   extraRead('report', 'report <TASK>', 'Inspect report location and candidates', { task: taskArg }, async (ctx, a) => reportInfo(ctx, a.task as string)),
   extraWrite('queue_retry', 'queue retry <TASK>', 'Retry a failed queue start after reading its error and checking residue', { task: taskArg }, async (ctx, a) => retryEntry(ctx, a.task)),
   extraWrite('queue_up', 'queue up <TASK>', 'Move a waiting task to the front of its priority class', { task: taskArg }, async (ctx, a) => moveToFront(ctx, a.task)),
-  extraWrite('queue_pause', 'queue pause', 'Pause automatic queue starts', {}, async (ctx) => ({ changed: await setPaused(ctx, true) })),
-  extraWrite('queue_resume', 'queue resume', 'Resume automatic queue starts', {}, async (ctx) => ({ changed: await setPaused(ctx, false) })),
+  extraWrite('queue_pause', 'queue pause', 'Pause automatic queue starts (an event says who and why)', { reason: optionalText, as: wallAsArg }, async (ctx, a, deps) => ({ changed: await setPaused(ctx, true, { by: `mcp ${a.as ?? deps.clientId ?? 'client'}`, ...(a.reason ? { reason: a.reason as string } : {}) }) })),
+  extraWrite('queue_resume', 'queue resume [--cohort <name>] [--chat <name>]', 'Resume automatic queue starts. With cohort, or own_chat: true (the calling chat), only that work starts and the rest stays paused; with neither, the whole queue resumes', { cohort: optionalText, own_chat: z.boolean().optional(), reason: optionalText, as: wallAsArg }, async (ctx, a, deps) => {
+    const owner = a.own_chat ? orderOwner(ctx.config, a.as as string | undefined, deps.clientId) : undefined;
+    if (a.own_chat && !owner) throw new AgentctlError('own_chat: the calling chat is unknown', 'Pass as: "chat:<name>" (wall.chats), or resume a cohort.');
+    return { changed: await setPaused(ctx, false, { by: `mcp ${a.as ?? deps.clientId ?? 'client'}`, ...(a.cohort ? { cohort: a.cohort as string } : {}), ...(owner ? { owner } : {}), ...(a.reason ? { reason: a.reason as string } : {}) }) };
+  }),
   extraWrite('unblock', 'unblock <TASK> [--drop-after <TASK>]', 'Resume after remounting the volume, or remove blocked dependencies', { task: taskArg, drop_after: optionalText }, async (ctx, a) => unblockEntry(ctx, a.task, { dropAfter: a.drop_after })),
   extraWrite('cohort_add', 'cohort add <NAME> <TASKS...>', 'Put existing tasks in a cohort', { cohort: cohortArg, tasks: z.array(taskArg).min(1).max(100) }, async (ctx, a) => setCohortOf(ctx, a.tasks, await touchCohort(ctx, a.cohort))),
   extraWrite('cohort_remove', 'cohort remove <TASKS...>', 'Remove cohort membership', { tasks: z.array(taskArg).min(1).max(100) }, async (ctx, a) => setCohortOf(ctx, a.tasks, undefined)),

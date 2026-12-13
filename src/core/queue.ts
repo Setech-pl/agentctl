@@ -160,6 +160,35 @@ export function isPaused(config: Pick<GlobalConfig, 'path'>): boolean {
   return fs.existsSync(pausedFile(config));
 }
 
+/** PAUSE0329: who paused the queue, when and why, and the cohorts/chats resumed on their own while the rest stays paused. */
+export interface QueuePause { at: string; by: string; reason?: string; resumed?: { cohorts: string[]; owners: string[] } }
+
+export function readPause(config: Pick<GlobalConfig, 'path'>): QueuePause | undefined {
+  let text: string;
+  try { text = fs.readFileSync(pausedFile(config), 'utf8'); } catch { return undefined; }
+  try {
+    const data = JSON.parse(text) as Partial<QueuePause>;
+    if (data && typeof data.at === 'string') return { at: data.at, by: typeof data.by === 'string' ? data.by : 'unknown', ...(typeof data.reason === 'string' ? { reason: data.reason } : {}),
+      ...(data.resumed ? { resumed: { cohorts: Array.isArray(data.resumed.cohorts) ? data.resumed.cohorts : [], owners: Array.isArray(data.resumed.owners) ? data.resumed.owners : [] } } : {}) };
+  } catch { /* the plain timestamp of 0.27.16 and earlier */ }
+  return { at: text.trim() || 'unknown', by: 'unknown (paused before agentctl 0.27.17)' };
+}
+
+const scopeKey = (value: string): string => value.normalize('NFC').toLowerCase();
+
+/** Whether the pause holds this entry: a cohort or chat resumed on its own runs while the rest of the queue stays paused. */
+export function pausedFor(config: Pick<GlobalConfig, 'path'>, entry: { cohort?: string | undefined; owner?: string | undefined }, pause = readPause(config)): boolean {
+  if (!pause) return false;
+  if (entry.cohort && pause.resumed?.cohorts.includes(scopeKey(entry.cohort))) return false;
+  if (entry.owner && pause.resumed?.owners.includes(scopeKey(entry.owner))) return false;
+  return true;
+}
+
+export function pauseText(pause: QueuePause): string {
+  const resumed = [...(pause.resumed?.cohorts ?? []).map(c => `cohort ${c}`), ...(pause.resumed?.owners ?? [])];
+  return `queue paused ${pause.at} by ${pause.by}${pause.reason ? ` (${pause.reason})` : ''}${resumed.length ? `; resumed only for ${resumed.join(', ')}` : ''} – agentctl queue resume`;
+}
+
 function parseEntry(text: string): QueueEntry | undefined {
   let data: unknown;
   try {
@@ -899,11 +928,44 @@ async function retryEntryLocked(ctx: Context, input: string): Promise<QueueEntry
   return again;
 }
 
-export async function setPaused(ctx: Context, paused: boolean): Promise<boolean> {
-  const was = isPaused(ctx.config);
-  if (paused === was) return false;
-  if (paused) await ctx.runner.writeFile(pausedFile(ctx.config), `${new Date(ctx.runner.now()).toISOString()}\n`);
-  else fs.rmSync(pausedFile(ctx.config), { force: true });
+export interface PauseChange {
+  /** Who asked: "cli", "board", "mcp <client>", "watch". */
+  by?: string;
+  reason?: string;
+  /** Resume only this cohort (the rest stays paused). */
+  cohort?: string;
+  /** Resume only the tasks of this chat owner (`chat:<name>`). */
+  owner?: string;
+}
+
+/**
+ * Pause or resume the queue. PAUSE0329: every change is a journal event (`queue-paused` / `queue-resumed`, who and why), so a chat and
+ * the owner see it in events_since; a resume with a cohort or an owner lets only that work start and keeps the rest paused.
+ */
+export async function setPaused(ctx: Context, paused: boolean, change: PauseChange = {}): Promise<boolean> {
+  const was = readPause(ctx.config);
+  const by = change.by ?? 'unknown';
+  const now = new Date(ctx.runner.now()).toISOString();
+  const why = change.reason ? `: ${change.reason}` : '';
+  if (paused) {
+    if (was && !was.resumed?.cohorts.length && !was.resumed?.owners.length) return false;
+    await ctx.runner.writeFile(pausedFile(ctx.config), `${JSON.stringify({ at: now, by, ...(change.reason ? { reason: change.reason } : {}) })}\n`);
+    await recordJournal(ctx, { kind: 'queue-paused', text: `kolejka wstrzymana przez ${by}${why}; nic nowego nie startuje (agentctl queue resume) / queue paused by ${by}${why}` });
+    return true;
+  }
+  if (!was) return false;
+  const scope = change.cohort ? { key: 'cohorts' as const, value: scopeKey(change.cohort), label: `cohort ${change.cohort}` } : change.owner ? { key: 'owners' as const, value: scopeKey(change.owner), label: change.owner } : undefined;
+  if (scope) {
+    const resumed = { cohorts: [...(was.resumed?.cohorts ?? [])], owners: [...(was.resumed?.owners ?? [])] };
+    if (resumed[scope.key].includes(scope.value)) return false;
+    resumed[scope.key].push(scope.value);
+    await ctx.runner.writeFile(pausedFile(ctx.config), `${JSON.stringify({ ...was, resumed })}\n`);
+    await recordJournal(ctx, { kind: 'queue-resumed', ...(change.cohort ? { cohort: change.cohort } : {}), ...(change.owner ? { owner: change.owner } : {}),
+      text: `kolejka wznowiona tylko dla ${scope.label} przez ${by}${why}; reszta nadal wstrzymana / queue resumed for ${scope.label} only` });
+    return true;
+  }
+  fs.rmSync(pausedFile(ctx.config), { force: true });
+  await recordJournal(ctx, { kind: 'queue-resumed', text: `kolejka wznowiona przez ${by}${why} (wstrzymana ${was.at} przez ${was.by}) / queue resumed by ${by}` });
   return true;
 }
 
@@ -1008,8 +1070,9 @@ export function describeQueue(config: GlobalConfig, entries: QueueEntry[], live:
   const failed = new Set(entries.filter((e) => e.status === 'failed').map((e) => e.task));
   const used: Record<AgentName, number> = perProvider(activeProviders(config), () => 0);
   for (const w of live) if (w.agent && w.counted !== false) used[w.agent]++;
-  const paused = isPaused(config) || !config.queue.enabled;
-  const reason = !config.queue.enabled ? 'queue.enabled is false' : 'queue paused (agentctl queue resume)';
+  const pause = readPause(config);
+  const pausedEntry = (entry: QueueEntry): boolean => !config.queue.enabled || pausedFor(config, entry, pause);
+  const reason = !config.queue.enabled ? 'queue.enabled is false' : pause ? pauseText(pause) : '';
   const blocked = findBlocked(entries.map((e) => ({ ...e, after: effectiveAfter(config, e, rows, nowMs) })), rows, verdictClock(config, nowMs));
   const cancelled = cancelledTasks(rows);
   // `usage.queue_hold`: a provider whose plan is above the limit starts nothing (off by default).
@@ -1058,7 +1121,7 @@ export function describeQueue(config: GlobalConfig, entries: QueueEntry[], live:
     }
     const stuck = blocked.get(entry.task);
     if (stuck) return { position, entry, condition: { kind: 'blocked', text: blockedText(stuck, entry.task), blockers: stuck }, since: entry.queuedAt };
-    if (paused) return { position, entry, condition: { kind: 'paused', text: reason }, since: entry.queuedAt };
+    if (pausedEntry(entry)) return { position, entry, condition: { kind: 'paused', text: reason }, since: entry.queuedAt };
     if (entry.retryAt && Date.parse(entry.retryAt) > nowMs) return { position, entry, condition: { kind: 'hold', text: `retry at ${entry.retryAt}: ${entry.error ?? ''}` }, since: entry.queuedAt };
     const unmet = unmetAfter(effectiveAfter(config, entry, rows, nowMs), rows, entry.afterVerdicts);
     if (unmet.length > 0) {
@@ -1257,6 +1320,8 @@ export class QueueMemory {
   readonly inflight = new Map<string, { agent: AgentName; host?: string; owner?: string; perf?: boolean; promise: Promise<void> }>();
   /** Tasks the plan holds back (`usage.queue_hold`) and the reason last said, so that the log says it once. */
   readonly held = new Map<string, string>();
+  /** PAUSE0329: this watcher has said whether the queue it found was paused. */
+  pauseAnnounced = false;
 
   /** Resolves when every start that was begun has finished (tests, and a clean stop of `watch`). */
   async idle(): Promise<void> {
@@ -1352,7 +1417,10 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
     return [];
   }
   // A paused queue starts nothing that waits in line; an explicit start (`direct`) is not in the line.
-  const paused = isPaused(config);
+  const pause = readPause(config);
+  // PAUSE0329: a pause that outlived a watch restart is said once by the new watcher, with who paused it and when.
+  if (pause && !memory.pauseAnnounced) await recordJournal(ctx, { kind: 'queue-paused', text: `watch: kolejka nadal wstrzymana – ${pauseText(pause)}` });
+  memory.pauseAnnounced = true;
   let entries = readQueue(config);
   if (entries.length === 0) return [];
   // Recover the same live-task/failed-entry disagreement left by older watcher versions, even while starts are paused.
@@ -1384,8 +1452,8 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
     await recoverInterruptedStart(ctx, entry);
   }
   entries = readQueue(config);
-  if (paused && !entries.some(e => e.direct)) {
-    await recordHeldOrders(ctx, new Map(waiting(entries).filter(e => !e.holdNotified).map(entry => [entry.seq, 'queue paused (agentctl queue resume)'])));
+  if (pause && !entries.some(e => e.direct || !pausedFor(config, e, pause))) {
+    await recordHeldOrders(ctx, new Map(waiting(entries).filter(e => !e.holdNotified).map(entry => [entry.seq, pauseText(pause)])));
     return [];
   }
   if (loadHold) {
@@ -1432,7 +1500,7 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
   };
   for (let entry of waiting(entries)) {
     if (entry.volumeBlock) continue;
-    if (paused && !entry.direct) continue;
+    if (pause && !entry.direct && pausedFor(config, entry, pause)) continue;
     if (entry.retryAt && Date.parse(entry.retryAt) > ctx.runner.now()) continue;
     const author = directAuthorState(config, entry, entries);
     if (author.failed) { await failEntry(ctx, entry, author.failed, notifier, opts, true); continue; }

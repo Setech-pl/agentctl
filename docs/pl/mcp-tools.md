@@ -94,8 +94,8 @@ Argumenty z ? są opcjonalne. Pola dostawców obejmują opcjonalnych; uruchomion
 | `report` | odczyt | `as?`, `task` | Kanoniczna ścieżka raportu i kandydaci. |
 | `queue_retry` | zapis | `as?`, `task?`, `confirm?`, `preview_token?` | Ponów nieudany start po sprawdzeniu błędu; zamknij pozostawione okno diagnostyczne. |
 | `queue_up` | zapis | `as?`, `task?`, `confirm?`, `preview_token?` | Przesuń oczekujące zadanie na początek jego klasy priorytetu; oceń zwalniane zależności. |
-| `queue_pause` | zapis | `as?`, `confirm?`, `preview_token?` | Wstrzymaj automatyczne starty kolejki. |
-| `queue_resume` | zapis | `as?`, `confirm?`, `preview_token?` | Wznów automatyczne starty kolejki. |
+| `queue_pause` | zapis | `as?`, `reason?`, `confirm?`, `preview_token?` | Wstrzymaj automatyczne starty kolejki. |
+| `queue_resume` | zapis | `as?`, `cohort?`, `own_chat?`, `reason?`, `confirm?`, `preview_token?` | Wznów automatyczne starty kolejki. |
 | `unblock` | zapis | `as?`, `task?`, `drop_after?`, `confirm?`, `preview_token?` | Wznów start po zamontowaniu woluminu albo usuń zablokowaną zależność z after. |
 | `cohort_add` | zapis | `as?`, `cohort?`, `tasks?`, `confirm?`, `preview_token?` | Przypisz istniejące zadania do kohorty. |
 | `cohort_remove` | zapis | `as?`, `tasks?`, `confirm?`, `preview_token?` | Usuń przypisanie do kohorty. |

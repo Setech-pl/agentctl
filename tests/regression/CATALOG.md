@@ -406,6 +406,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 | P16 | Codex follow-ups to a working agent were not recognised as queued/steered, so delivery stayed unconfirmed. | `tests/p15-send.test.ts` (`P16`) | 0.18.2 | pre-fix proof not run (time budget) |
 | ROUTE0329 | A task without host: whose base existed only in the Mac clone was routed by placement.prefer to the PC and failed hours later at start: "base … not found"; the preview said nothing. | `tests/host-tasks.test.ts` (`^ROUTE0329:`) | 0.27.17 | fails on v0.27.16 (1 failing of 1) |
 | LOGIN0329 | A GLM task was held as "wymagany CLI i logowanie" while hosts showed glm loggedIn: unknown, although the same CLI ran tasks fine. | `tests/host-tasks.test.ts` (`^LOGIN0329:`) | 0.27.17 | fails on v0.27.16 (1 failing of 1) |
+| PAUSE0329 | The queue stayed paused after a watch restart with no event saying who paused it or why, and the only way out was a global resume that started every chat's tasks. | `tests/queue.test.ts` (`^PAUSE0329:`) | 0.27.17 | fails on v0.27.16 (2 failing of 2) |
 
 ## Quarantine
 
