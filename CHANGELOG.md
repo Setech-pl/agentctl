@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- ROUTE0329: Automatic placement (`host: auto`, or no host with `placement.default: auto`) no longer sends a task to a remote host that cannot get its base: a base that exists only as a local branch of the dispatcher's clone (no `origin/<base>`, no `refs/remotes/<host>/<base>`, no `hosts.<h>.mac_ssh`) keeps the task local. The queue/new preview warns about the skipped host, and for an explicit remote host says the start will fail and prints the fix. / Automatyczne rozmieszczanie nie wysyła już zadania na host zdalny, który nie może pobrać bazy: baza istniejąca tylko jako lokalna gałąź klonu dyspozytora (bez `origin/<baza>`, `refs/remotes/<host>/<baza>` i `hosts.<h>.mac_ssh`) zostawia zadanie lokalnie. Podgląd queue/new ostrzega o pominiętym hoście, a przy jawnym hoście zdalnym mówi, że start się nie uda, i podaje poprawkę.
+
 ## [0.27.16] - 2026-12-11
 
 - BOARDHANG0325-SOAK (internal tests): The board soak test lets the app finish its pending event-loop turns before moving virtual time, so a key answered at once is no longer measured against the next 2 s refresh. / BOARDHANG0325-SOAK (testy wewnętrzne): Test długotrwały boardu pozwala aplikacji dokończyć oczekujące tury pętli zdarzeń przed przesunięciem wirtualnego czasu, więc natychmiast obsłużony klawisz nie jest już mierzony do następnego odświeżenia co 2 s.

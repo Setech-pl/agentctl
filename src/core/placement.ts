@@ -1,4 +1,5 @@
 import { chatQuotaWait } from './chat-quotas.ts';
+import { remoteBaseProblems } from './base-reach.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AgentName, GlobalConfig } from './config.ts';
@@ -68,6 +69,9 @@ export function choosePlacement(config: GlobalConfig, order: PlacementOrder, liv
     if (available) { reasons.push(available); continue; }
     const policy = host ? config.hosts[host] : config.localHost;
     if (host && !policy) { reasons.push(`[${host}] brak konfiguracji`); continue; }
+    // ROUTE0329: an automatic order goes to a host only when that host can get every base (origin, its own fetched-back ref or mac_ssh).
+    const baseProblem = host && auto && !hardAffinity ? remoteBaseProblems(config, host, source.repos) : undefined;
+    if (baseProblem) { reasons.push(`[${name}] ${baseProblem.reason}`); continue; }
     const strict = auto || order.perf || policy?.loadThreshold !== undefined;
     if (!strict && host && sample && sample.state !== 'reachable') { reasons.push(`[${name}] ${sample.state}`); continue; }
     if (strict) {

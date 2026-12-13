@@ -2860,6 +2860,16 @@
       "HOTFIX0263-LOCK: an old dead owner is named when its admission lock is reclaimed"
     ]
   },
+  "ROUTE0329": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "ROUTE0329: an automatic order never goes to a host that cannot get a base that exists only in this machine's clone; previews warn",
+      "ROUTE0329: an automatic order never goes to a host that cannot get a base that exists only in this machine's clone; previews warn"
+    ]
+  },
   "ROWSEL0252": {
     "rev": "v0.25.1",
     "outcome": "FAILS",

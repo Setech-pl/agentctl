@@ -453,6 +453,7 @@ export const BUGS: BugEntry[] = [
   { id: 'P15', fixedIn: '0.18.2', symptom: '`send` to a working agent was silent and could press Enter into the wrong field or mark an undelivered message as delivered.', scenarios: [s('p15-fix3-contract.test.ts'), s('p15-fix3.test.ts'), s('p15-fix4.test.ts'), s('p15-fix5.test.ts')] },
   { id: 'P15b', fixedIn: '0.18.2', symptom: 'A collapsed Claude paste arrived wrapped in <pasted_content> and never matched the pending prompt, ending in needs-attention.', scenarios: [s('p15-send.test.ts', 'P15b')] },
   { id: 'P16', fixedIn: '0.18.2', symptom: 'Codex follow-ups to a working agent were not recognised as queued/steered, so delivery stayed unconfirmed.', scenarios: [s('p15-send.test.ts', 'P16')] },
+  { id: 'ROUTE0329', fixedIn: '0.27.17', symptom: 'A task without host: whose base existed only in the Mac clone was routed by placement.prefer to the PC and failed hours later at start: "base … not found"; the preview said nothing.', scenarios: [s('host-tasks.test.ts', '^ROUTE0329:')] },
 ];
 
 /** IDs that appear in the CHANGELOG but are not a fixed bug (or have no behaviour to reproduce), with the reason. */

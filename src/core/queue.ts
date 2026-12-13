@@ -3,6 +3,7 @@ import { matrixPreviewLines, promptSizeLines } from './matrix.ts';
 import { speedHoldText } from './speed.ts';
 import { HostUnreachable } from './host-runner.ts';
 import { choosePlacement } from './placement.ts';
+import { baseRouteLines } from './base-reach.ts';
 import { exclusivePerf } from './perf-spec.ts';
 import { perfExpired, perfScheduleHold } from './perf-queue.ts';
 import { refreshHostHealth } from './disk.ts';
@@ -340,6 +341,7 @@ export function describeQueueAdd(ctx: Context, specs: ResolvedSpec[], entries: Q
     lines.push(`  repos:    ${spec.repos.map((r) => r.path).join(', ')}`);
     const volumes = spec.host ? [`[${spec.host}] ${config.hosts[spec.host]?.workDir ?? 'work_dir'}`] : [...new Set(spec.repos.map(worktreeVolumeLabel))];
     if (volumes.length) lines.push(`  worktree volumes: ${volumes.join(', ')}`);
+    lines.push(...baseRouteLines(config, spec));
     if (spec.after.length > 0) {
       const unmet = unmetAfter(spec.after, rows, spec.afterVerdicts);
       const blocked = findBlocked([{ ...spec, status: 'queued' }], rows, verdictClock(config, ctx.runner.now())).get(spec.task);
