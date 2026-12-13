@@ -2005,6 +2005,16 @@
       "PRODSHAPE0303: without a native recursive watch the task index never asks for a recursive watch and still sees TASK.md written by another process"
     ]
   },
+  "PULLSCOPE0329": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "PULLSCOPE0329: pull_ready without a cohort takes and acknowledges only the calling chat's reports; all_chats takes the rest",
+      "PULLSCOPE0329: pull_ready without a cohort takes and acknowledges only the calling chat's reports; all_chats takes the rest"
+    ]
+  },
   "QUEUEHOLD0279": {
     "rev": "v0.27.8",
     "outcome": "FAILS",

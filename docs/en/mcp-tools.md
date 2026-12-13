@@ -57,7 +57,7 @@ Arguments marked ? are optional. Provider fields below include enabled optional 
 | `peek` | read | `as?`, `task`, `lines?` | Look into a task window |
 | `list_reports` | read | `as?`, `all?`, `detail?` | List the reports |
 | `get_report` | read | `as?`, `task`, `mark_pulled?`, `detail?`, `mode?`, `section?`, `byte_offset?`, `offset?`, `limit?` | Read one report |
-| `pull_ready` | read | `as?`, `cohort?`, `all?`, `detail?`, `mode?`, `ack?`, `cursor?`, `offset?`, `limit?` | Take all new reports |
+| `pull_ready` | read | `as?`, `cohort?`, `all_chats?`, `all?`, `detail?`, `mode?`, `ack?`, `cursor?`, `offset?`, `limit?` | Take all new reports |
 | `task_spec` | read | `as?`, `task` | Header and prompt of a task |
 | `queue_list` | read | `as?`, `cohort?`, `format?`, `detail?` | The task queue |
 | `cohort_list` | read | `as?`, `all?` | The cohorts |

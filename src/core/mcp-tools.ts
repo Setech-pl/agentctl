@@ -946,11 +946,18 @@ async function runGetReport(deps: McpDeps, args: { task: string; section?: strin
   return { ...render(r, acknowledge), onDelivered: delivered };
 }
 
-async function runPullReady(deps: McpDeps, args: { cohort?: string | undefined; all?: boolean | undefined; mode?: string; detail?: boolean; offset?: number; limit?: number; ack?: boolean; cursor?: string } = {}): Promise<ToolResult> {
+async function runPullReady(deps: McpDeps, args: { cohort?: string | undefined; all?: boolean | undefined; mode?: string; detail?: boolean; offset?: number; limit?: number; ack?: boolean; cursor?: string; as?: string; all_chats?: boolean } = {}): Promise<ToolResult> {
   const ctx = deps.context(() => {});
   const everyRow = directReportRows(ctx);
-  const rows = args.cohort === undefined ? everyRow : cohortRows(everyRow, findCohort(ctx.config, args.cohort).name);
-  const scope = `${args.cohort ?? ''}:${Boolean(args.all)}:${args.detail ? 'full' : args.mode ?? 'summary'}`;
+  // PULLSCOPE0329: without a cohort, a chat takes (and acknowledges) only its own reports, as events_since shows them; all_chats: true takes every chat's.
+  let who: WallIdentity;
+  try { who = wallIdentity(ctx.config, { as: args.as, client: deps.clientId }); } catch { who = { id: 'unknown', kind: 'unknown' }; }
+  const chat = args.cohort !== undefined || args.all_chats ? undefined : who.kind === 'chat' ? who.id : args.as?.startsWith('chat:') ? chatOwner(args.as) : undefined;
+  const own = chat ? everyRow.filter(chatEventScope(ctx.config, chat)) : everyRow;
+  const rows = args.cohort === undefined ? own : cohortRows(everyRow, findCohort(ctx.config, args.cohort).name);
+  const others = chat ? selectReady(everyRow, Boolean(args.all)).length - selectReady(own, Boolean(args.all)).length : 0;
+  const othersNote = others > 0 ? `\n${others} new report${others === 1 ? '' : 's'} of other chats not included (scope ${chat}; all_chats: true takes them).` : '';
+  const scope = `${args.cohort ?? ''}:${chat ?? '*'}:${Boolean(args.all)}:${args.detail ? 'full' : args.mode ?? 'summary'}`;
   let snapshots = reportSelections.get(deps); if (!snapshots) { snapshots = new Map(); reportSelections.set(deps, snapshots); }
   let selection = snapshots.get(scope);
   if (snapshots.size > 64) snapshots.delete(snapshots.keys().next().value!);
@@ -958,7 +965,7 @@ async function runPullReady(deps: McpDeps, args: { cohort?: string | undefined; 
   let offset = args.offset ?? 0;
   if (args.cursor) { const [id, index] = args.cursor.split(':'); if (id !== selection.id || !/^\d+$/.test(index ?? '')) throw new AgentctlError('expired or invalid report selection cursor; restart from offset 0'); offset = Number(index); }
   const chosen = selection.rows.slice(offset, offset + (args.limit ?? 100));
-  if (chosen.length === 0) return ok(noReadyMessage(rows));
+  if (chosen.length === 0) return ok(`${noReadyMessage(rows)}${othersNote}`);
   if (chosen.some(row => { const current = rows.find(r => r.task === row.task); return !current || current.report !== 'yes' || current.attemptId !== row.attemptId; })) throw new AgentctlError('report selection changed; restart at offset 0 before acknowledging');
 
   for (const row of chosen) {
@@ -1597,10 +1604,10 @@ export const MCP_TOOLS: McpToolDef[] = [
     kind: 'read',
     description:
       'Default: concise verdict, decisions, actions and final Polish summary only (not pulled); detail: true or mode: full includes checks and complete report bodies; ack: true attests full read elsewhere. Summary excerpts (small reports delivered whole; larger excerpts up to 1500 characters each, bounded by mcp.max_response_kb) with task, path, size, first-line verdict and SHA/branch when present. mode: full returns complete report bodies through bounded response_page fragments; offset/limit paginate report selection. Pulled is recorded only after contiguous complete delivery. All reports that are ready and not yet pulled, each under a header with the task and agent, in one answer; they are then marked as pulled (the only thing this tool changes, in agentctl\'s own state). ' +
-      'Use it at the START of discussing the results of finished tasks, instead of asking the user to paste reports. A second call returns only reports that arrived since. cohort: only the reports of that cohort (the others stay new). Cancelled tasks are never included.',
-    input: { cohort: cohortArg.optional(), all: z.boolean().optional(), detail: z.boolean().optional(), mode: z.enum(['summary', 'full']).optional(), ack: z.boolean().optional().describe('Explicitly attest that the full reports were read elsewhere; independent of mark.'), cursor: z.string().max(200).optional(), offset: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(100).optional() },
+      'Use it at the START of discussing the results of finished tasks, instead of asking the user to paste reports. A second call returns only reports that arrived since. Without cohort a chat (as: "chat:<name>" or its mapped client) takes only its own reports; all_chats: true takes the reports of every chat. cohort: only the reports of that cohort (the others stay new). Cancelled tasks are never included.',
+    input: { cohort: cohortArg.optional(), as: wallAsArg, all_chats: z.boolean().optional().describe('Take the new reports of every chat, not only the calling chat\'s own (default false).'), all: z.boolean().optional(), detail: z.boolean().optional(), mode: z.enum(['summary', 'full']).optional(), ack: z.boolean().optional().describe('Explicitly attest that the full reports were read elsewhere; independent of mark.'), cursor: z.string().max(200).optional(), offset: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(100).optional() },
     annotations: { title: 'Take all new reports', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-    run: (deps, args) => guarded(() => runPullReady(deps, args as { cohort?: string; all?: boolean })),
+    run: (deps, args) => guarded(() => runPullReady(deps, args as { cohort?: string; all?: boolean; as?: string; all_chats?: boolean })),
   }),
   def({
     name: 'task_spec',
@@ -3066,7 +3073,7 @@ for (const tool of MCP_TOOLS) {
 /** Identity is accepted uniformly. Tools that do not consume it keep it out of confirmation hashes. */
 for (const tool of MCP_TOOLS) {
   tool.input = {as: z.string().max(81).optional().describe('Caller identity for WALL/events; accepted and ignored elsewhere.'), ...tool.input};
-  if (tool.name.startsWith('wall_') || chatUsageTools.has(tool.name) || ['events_since', 'new', 'queue', 'set_limits', 'gc'].includes(tool.name)) continue;
+  if (tool.name.startsWith('wall_') || chatUsageTools.has(tool.name) || ['events_since', 'new', 'queue', 'set_limits', 'gc', 'pull_ready', 'queue_pause', 'queue_resume'].includes(tool.name)) continue;
   const run = tool.run;
   tool.run = (deps, args) => {const {as: _as, ...input} = args; return run(deps, input);};
 }

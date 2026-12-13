@@ -305,7 +305,7 @@ CLI arguments and options are generated in [commands.md](commands.md). MCP argum
 | `peek` | read | `as?`, `task`, `lines?` |
 | `list_reports` | read | `as?`, `all?`, `detail?` |
 | `get_report` | read | `as?`, `task`, `mark_pulled?`, `detail?`, `mode?`, `section?`, `byte_offset?`, `offset?`, `limit?` |
-| `pull_ready` | read | `as?`, `cohort?`, `all?`, `detail?`, `mode?`, `ack?`, `cursor?`, `offset?`, `limit?` |
+| `pull_ready` | read | `as?`, `cohort?`, `all_chats?`, `all?`, `detail?`, `mode?`, `ack?`, `cursor?`, `offset?`, `limit?` |
 | `task_spec` | read | `as?`, `task` |
 | `queue_list` | read | `as?`, `cohort?`, `format?`, `detail?` |
 | `cohort_list` | read | `as?`, `all?` |
