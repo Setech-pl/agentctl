@@ -49,6 +49,8 @@ export interface WatchHealth {
   dataNote?: string;
   /** "Watch: pominięty etap – …" for skipped stages. */
   stepWarning?: string;
+  /** WATCHOVERLOAD0328: the watch is overloaded (stage timeouts, memory pressure): alive, sheds optional stages, holds local starts. */
+  overload?: string;
 }
 
 export interface WatchHealthInput {
@@ -59,6 +61,7 @@ export interface WatchHealthInput {
   resumedAt?: number | undefined;
   sleptMs?: number | undefined;
   alarmMs?: number;
+  overload?: string | undefined;
 }
 
 /** Time since `since` without the sleep the watch noticed after it. */
@@ -69,7 +72,8 @@ const awakeAge = (now: number, since: number, resumedAt: number | undefined, sle
 export function judgeWatch(input: WatchHealthInput, now: number, stepLine?: string): WatchHealth {
   const skipped = [...new Set([...(input.skipped ?? []).map(item => item.step), ...(input.degraded ? [input.degraded] : [])])];
   const sleptMs = input.sleptMs ?? 0;
-  const base = { skipped, restart: false, sleptMs, ...(input.degraded ? { degraded: input.degraded } : {}), ...(stepLine ? { stepWarning: stepLine } : {}) };
+  const base = { skipped, restart: false, sleptMs, ...(input.degraded ? { degraded: input.degraded } : {}), ...(stepLine ? { stepWarning: stepLine } : {}),
+    ...(input.overload ? { overload: input.overload } : {}) };
   if (input.at === undefined) return { ...base, verdict: 'unknown', dataFresh: false };
   const publishedAt = Math.max(input.at, input.publishedAt ?? input.at);
   const dataAgeMs = awakeAge(now, input.at, input.resumedAt, sleptMs);
@@ -77,7 +81,7 @@ export function judgeWatch(input: WatchHealthInput, now: number, stepLine?: stri
   const alarmMs = input.alarmMs ?? DEFAULT_STALE_ALARM_S * 1000;
   const dataFresh = dataAgeMs <= WATCH_STALE_MS;
   const verdict: WatchVerdict = publicationAgeMs > alarmMs ? 'dead' : publicationAgeMs > WATCH_STALE_MS ? 'stale'
-    : !dataFresh || skipped.length > 0 ? 'degraded' : 'ok';
+    : !dataFresh || skipped.length > 0 || input.overload ? 'degraded' : 'ok';
   const warning = publicationAgeMs > WATCH_STALE_MS ? watchSnapshotWarning(now - publicationAgeMs, now) : undefined;
   const dataNote = !warning && !dataFresh ? `Watch działa (publikuje), ale dane są sprzed ${Math.floor(dataAgeMs / 60_000)} min${skipped.length ? ` – pominięty etap: ${skipped.join(', ')}` : ''}.` : undefined;
   return { ...base, verdict, dataAt: input.at, dataAgeMs, publicationAt: publishedAt, publicationAgeMs, dataFresh, restart: verdict === 'dead',
@@ -88,8 +92,49 @@ export function judgeWatch(input: WatchHealthInput, now: number, stepLine?: stri
 export function watchHealth(config: GlobalConfig, now: number, times: SnapshotTimes | undefined = watchSnapshotTimes(config)): WatchHealth {
   const heartbeat = readWatchHeartbeatFile(config);
   return judgeWatch({
-    at: times?.at, publishedAt: times?.publishedAt, degraded: times?.degraded,
+    at: times?.at, publishedAt: times?.publishedAt, degraded: times?.degraded, overload: times?.overload,
     skipped: heartbeat.skipped, resumedAt: heartbeat.resumedAt, sleptMs: heartbeat.sleptMs,
     alarmMs: (config.watch.staleAlarmS ?? DEFAULT_STALE_ALARM_S) * 1000,
   }, now, watchStepWarning(config, now));
+}
+
+/** WATCHDOG0328: the exit code of `agentctl watch --health` per verdict; an external watchdog restarts on DEAD only. */
+export const HEALTH_EXIT: Record<WatchVerdict, number> = { ok: 0, degraded: 1, unknown: 2, stale: 3, dead: 4 };
+
+export interface WatchHealthReport {
+  verdict: WatchVerdict;
+  restart: boolean;
+  exitCode: number;
+  /** The watch process of the last progress record, and whether it still runs. */
+  pid?: number;
+  processAlive?: boolean;
+  dataAgeS?: number;
+  publicationAgeS?: number;
+  degraded?: string;
+  skipped: string[];
+  overload?: string;
+  note?: string;
+}
+
+/**
+ * WATCHDOG0328 (prod 12.12: an external launchd watchdog restarted the watch every ten minutes because the snapshot's *data* was old,
+ * killing it in the middle of starts; the data never became fresh again): the one verdict an external watchdog must use. `degraded`
+ * means alive (publishing; overloaded or slow) and is never a reason to restart. `stale` waits. `dead` (no publication for
+ * `watch.stale_alarm_s`, or a stale watch whose process is gone) is the only verdict that asks for a restart.
+ */
+export function watchHealthReport(config: GlobalConfig, now: number, alive: (pid: number) => boolean, progress?: { pid: number }): WatchHealthReport {
+  const health = watchHealth(config, now);
+  const processAlive = progress ? alive(progress.pid) : undefined;
+  const verdict: WatchVerdict = health.verdict === 'stale' && processAlive === false ? 'dead' : health.verdict;
+  const seconds = (ms: number | undefined) => ms === undefined ? undefined : Math.floor(ms / 1000);
+  const note = verdict === 'dead' ? 'restart: agentctl watch --tmux --restart' : verdict === 'degraded' ? 'alive: do not restart; it sheds work and tells the owner itself'
+    : verdict === 'stale' ? 'wait: not publishing for a while, not yet dead' : verdict === 'unknown' ? 'no snapshot yet (fresh instance or just started)' : undefined;
+  return {
+    verdict, restart: verdict === 'dead', exitCode: HEALTH_EXIT[verdict],
+    ...(progress ? { pid: progress.pid, processAlive } : {}),
+    ...(health.dataAgeMs !== undefined ? { dataAgeS: seconds(health.dataAgeMs) } : {}),
+    ...(health.publicationAgeMs !== undefined ? { publicationAgeS: seconds(health.publicationAgeMs) } : {}),
+    ...(health.degraded ? { degraded: health.degraded } : {}), skipped: health.skipped,
+    ...(health.overload ? { overload: health.overload } : {}), ...(note ? { note } : {}),
+  };
 }

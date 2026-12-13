@@ -5,7 +5,7 @@ import { answerBenignDialogs } from './benign-dialogs.ts';
 import { remoteAttachHint } from './host-runtime.ts';
 import { applyReportDeliveries } from './report-delivery.ts';
 import { attentionTick } from './attention.ts';
-import { tmuxLoss } from './tmux-loss.ts';
+import { tmuxLoss, tmuxServerLossTick } from './tmux-loss.ts';
 import { maintainWall, OWNER_IDENTITY, postMessage } from './wall.ts';
 import { perfHolderTick } from './perf-holder.ts';
 import { watchIntegrationGc } from './integration-gc.ts';
@@ -28,6 +28,8 @@ import { overloadTick } from './overload.ts';
 import { collectDisk, diskTick, refreshHostHealth, type DiskReport } from './disk.ts';
 import { autoGcIdle, hostAutoGc } from './auto-gc.ts';
 import { WATCH_STEP_TIMEOUT_MS, WatchStalled, WatchSteps, type WatchStepObserver } from './watch-steps.ts';
+import { SHEDDABLE_STAGES as SHED_LIST, WatchLoad, saveWatchLoad } from './watch-load.ts';
+import { watchDegradedAlarm } from './watch-alarm.ts';
 import { withLocationMemo } from './links.ts';
 import { RealRunner } from './runner.ts';
 import { WATCH_SIZE_TIMEOUT_S, watchMaintenance } from './watch-maintenance.ts';
@@ -103,7 +105,12 @@ export class WatchMemory {
   readonly tasks = new Map<string, Seen>();
   started = false;
   readonly steps: WatchSteps;
-  constructor(observe?: WatchStepObserver) { this.steps = new WatchSteps(observe); }
+  /** WATCHOVERLOAD0328: stage timeouts and memory pressure; sheds optional stages and holds local starts while overloaded. */
+  readonly load = new WatchLoad();
+  constructor(observe?: WatchStepObserver) {
+    this.steps = new WatchSteps(observe);
+    this.steps.onSkip = (name, reason, at) => this.load.noteSkip(name, reason, at);
+  }
   statusSweep?: { config: GlobalConfig; rows: StatusRow[] } | undefined;
   statusSample?: Promise<StatusRow[]> | undefined;
   statusStats?: StatusCollectStats | undefined;
@@ -383,8 +390,29 @@ export function watchTick(ctx: Context, memory: WatchMemory, notifier: Notifier,
   return withLocationMemo(() => watchTickStages(ctx, memory, notifier, options));
 }
 
+/** WATCHOVERLOAD0328: the overload of this watch as the snapshot carries it (readers and `watch --health` show it). */
+export function withOverload(snapshot: Record<string, unknown>, memory: WatchMemory, now: number): Record<string, unknown> {
+  const state = memory.load.summary(now);
+  const { overload: _previous, ...rest } = snapshot;
+  return state ? { ...rest, overload: { since: state.since, reason: state.reason, shed: state.shed } } : rest;
+}
+
+async function noteLoad(ctx: Context, memory: WatchMemory): Promise<void> {
+  const now = ctx.runner.now();
+  if (!ctx.runner.dryRun) memory.load.samplePressure(now);
+  const change = memory.load.beginTick(now);
+  const log = async (text: string) => {
+    ctx.out(text);
+    if (!ctx.runner.dryRun) await ctx.runner.appendFile(watchLogPath(ctx), `${new Date(now).toISOString()}  ${text}\n`).catch(() => undefined);
+  };
+  if (change === 'entered') await log(`watch: przeciążenie (${memory.load.reason}); etapy dodatkowe (${[...SHED_LIST].join(', ')}) rzadziej, nowe lokalne starty wstrzymane`);
+  if (change === 'left') await log('watch: przeciążenie minęło; wszystkie etapy w każdym cyklu, starty wznowione');
+  if (!ctx.runner.dryRun && (change || memory.load.since !== undefined)) await saveWatchLoad(ctx.config, memory.load.summary(now)).catch(error => ctx.out(`watch load: ${errorMessage(error)}`));
+}
+
 async function watchTickStages(ctx: Context, memory: WatchMemory, notifier: Notifier, options: TickOptions): Promise<WatchEvent[]> {
   const isolated = options.backgroundStarts && ctx.runner instanceof RealRunner;
+  await noteLoad(ctx, memory);
   const stages = new Map<string, { run: (signal: AbortSignal) => Promise<unknown>; needs: string[]; budget?: number }>();
   const executions = new Map<string, Promise<void>>();
   const stage = (name: string, run: (signal: AbortSignal) => Promise<unknown>, ...needs: string[]) => { stages.set(name, {run, needs}); };
@@ -624,6 +652,10 @@ async function watchTickStages(ctx: Context, memory: WatchMemory, notifier: Noti
       if (!record || await ctx.localTmux.paneExists(record.window, record.windowId)) continue;
       await tmuxLoss(ctx, record, false, false, row.hint?.includes('serwer/sesja tmux działa'));
     }
+    await tmuxServerLossTick(ctx, rows, {
+      notify: text => notifier.notify('agentctl', text).then(() => undefined),
+      post: (subject, body) => postMessage(ctx, OWNER_IDENTITY, {kind: 'info', channel: 'agentctl', to: 'owner', subject, body}).then(() => undefined),
+    });
     events.push(...detectTransitions(memory, rows, now, ctx.config.watch.waitingAfter * 1000));
     const alerts = new Alerts(ctx, notifier, { self: options.self });
     const byTask = new Map(rows.map(row => [row.task, row]));
@@ -660,9 +692,10 @@ async function watchTickStages(ctx: Context, memory: WatchMemory, notifier: Noti
       if (options.signal?.aborted) return;
       await memory.snapshotHeartbeatWrite;
       const previous = memory.snapshot ?? await readWatchSnapshot(ctx.config);
-      const next = prepared ?? degradedMcpSnapshot(previous, ctx.runner.now(), allRows() ? 'snapshot preparation' : 'status collection',
+      const built = prepared ?? degradedMcpSnapshot(previous, ctx.runner.now(), allRows() ? 'snapshot preparation' : 'status collection',
         memory.diskReading?.report, {rows: allRows(), safeMode: options.safeMode});
-      if (!next) return;
+      if (!built) return;
+      const next = withOverload(built, memory, ctx.runner.now());
       await ctx.runner.writeFile(snapshot, JSON.stringify(next));
       memory.snapshot = next;
       published = Boolean(prepared);
@@ -716,6 +749,8 @@ async function watchTickStages(ctx: Context, memory: WatchMemory, notifier: Noti
       'degraded snapshot', 'state write recovery event']);
     for (const name of stages.keys()) if (!keep.has(name)) stages.delete(name);
   }
+  // WATCHOVERLOAD0328: an overloaded watch runs the optional stages less often (backing off while they keep timing out).
+  if (!options.safeMode) for (const name of [...stages.keys()]) if (memory.load.shed(name)) stages.delete(name);
   const priority = memory.steps.priority(stages);
   if (options.backgroundStarts) {
     const nextTurn = new Promise<void>(resolve => setImmediate(resolve));
@@ -844,19 +879,23 @@ export async function runWatch(ctx: Context, notifier: Notifier, opts: WatchOpti
  * Recheck the collection after the read. A complete publication waits for a degraded write already in progress.
  */
 export async function collectionHeartbeat(ctx: Context, memory: WatchMemory, safeMode: boolean): Promise<void> {
-  const collecting = () => memory.steps.runningSince('status collection') !== undefined &&
-    memory.steps.runningSince('snapshot write') === undefined;
-  if (!collecting()) return;
+  // WATCHOVERLOAD0328: any late publication of a live watch is republished as degraded, not only one behind status collection: an
+  // overloaded watch whose snapshot preparation or write keeps timing out still shows a health checker that it is alive.
+  const writing = () => memory.steps.runningSince('snapshot write') !== undefined;
+  if (writing()) return;
   const every = Math.max(3 * ctx.config.watch.interval * 1000, 10_000);
   const known = memory.snapshot;
   const previous = known ?? await readWatchSnapshot(ctx.config);
   const now = ctx.runner.now();
   const published = Math.max(Number(previous?.at) || 0, Number(previous?.degraded_at) || 0);
-  if (now - published < every || !collecting() || memory.snapshot !== known) return;
+  if (now - published < every || writing() || memory.snapshot !== known) return;
   const {degradedMcpSnapshot, writeWatchSnapshot} = await import('./mcp-tools.ts');
-  if (!collecting() || memory.snapshot !== known) return;
-  const next = degradedMcpSnapshot(previous, now, 'status collection', memory.diskReading?.report, {rows: memory.rows, safeMode});
-  if (!next) return;
+  if (writing() || memory.snapshot !== known) return;
+  const step = memory.steps.runningSince('status collection') !== undefined ? 'status collection'
+    : memory.load.since !== undefined ? 'overload' : 'snapshot preparation';
+  const degraded = degradedMcpSnapshot(previous, now, step, memory.diskReading?.report, {rows: memory.rows, safeMode});
+  if (!degraded) return;
+  const next = withOverload(degraded, memory, now);
   const write = writeWatchSnapshot(ctx, next).then(() => { memory.snapshot = next; });
   memory.snapshotHeartbeatWrite = write.catch(() => undefined);
   try { await write; } finally { delete memory.snapshotHeartbeatWrite; }
@@ -942,6 +981,11 @@ async function watchLoop(ctx: Context, notifier: Notifier, opts: WatchOptions): 
           JSON.stringify({version, pid: process.pid, tick: tick + 1, startedAt, at: ctx.runner.now(), cwd: currentDir(opts.pinCwd), safeMode: opts.safeMode === true})));
         if (!backgroundStarts) await progress;
       }
+      // WATCHOVERLOAD0328: a live watch that is overloaded or publishes only old data tells the owner once per incident.
+      if (!opts.signal?.aborted) await watchDegradedAlarm(ctx, memory.load, {
+        notify: text => current.notify('agentctl', text).then(() => undefined),
+        post: (subject, body) => postMessage(ctx, OWNER_IDENTITY, {kind: 'info', channel: 'agentctl', to: 'owner', subject, body}).then(() => undefined),
+      }).catch(error => ctx.out(`watch degraded alarm: ${errorMessage(error)}`));
       await opts.onTick?.(tick + 1, memory, performance.now() - tickStarted);
       // WATCHSTALL0278: an incident lasts until each of its stages completes; restarts within it (this loop's or the supervisor's
       // process restart) do not tell the owner again.

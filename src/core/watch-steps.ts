@@ -33,6 +33,8 @@ export class WatchSteps {
   private readonly skipped = new Map<string, {since: number; count: number; promoted: number}>();
   private promotion = 0;
   private last?: {step: string; state: string; since: number; reason?: string};
+  /** WATCHOVERLOAD0328: told of every step given up, with its reason (the overload detector counts the timeouts). */
+  onSkip?: (name: string, reason: string, at: number) => void;
 
   private heartbeat(ctx: Context): string {
     return JSON.stringify({
@@ -154,7 +156,7 @@ export class WatchSteps {
       }
       if (state === 'done') { this.skipped.delete(name); this.finished.add(name); }
       this.last = {step: name, state, since, ...(reason ? {reason} : {})};
-      if (state === 'skipped' && reason) void this.flush(ctx);
+      if (state === 'skipped' && reason) { this.onSkip?.(name, reason, ctx.runner.now()); void this.flush(ctx); }
       if (reason) {
         const line = `${new Date(ctx.runner.now()).toISOString()}  watch ${name}: ${reason}`;
         ctx.out(line);

@@ -270,6 +270,32 @@
       "CLAUDEHOOK0266-SETTINGS: generated Claude settings hold only command hooks (SessionStart included) that 2.1.323 and 2.1.332 accept; foreign prompt-type SessionStart hooks are named at start"
     ]
   },
+  "CODEXSESSION0328": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 1,
+    "failing": [
+      "CODEXSESSION0328: a Codex session that no longer exists is not resumed; the task starts afresh in its worktree with a recovery note",
+      "CODEXSESSION0328: a session the agent refused (\"No saved session found\") is never tried again, even if a file says otherwise",
+      "CODEXSESSION0328: Claude resume has the same check (projects/<project>/<id>.jsonl)",
+      "CODEXSESSION0328: a Codex session that no longer exists is not resumed; the task starts afresh in its worktree with a recovery note",
+      "CODEXSESSION0328: a session the agent refused (\"No saved session found\") is never tried again, even if a file says otherwise"
+    ]
+  },
+  "CODEXVERSION0328": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "CODEXVERSION0328: a version check that times out under load is tried once more with a 20 s budget instead of failing the start",
+      "CODEXVERSION0328: the budget is tool_check_timeout_s; a real failure is not retried; two timeouts say what was tried",
+      "CODEXVERSION0328: a successful check is reused by the next start of the same process for ten minutes",
+      "CODEXVERSION0328: a version check that times out under load is tried once more with a 20 s budget instead of failing the start",
+      "CODEXVERSION0328: the budget is tool_check_timeout_s; a real failure is not retried; two timeouts say what was tried"
+    ]
+  },
   "CONSULT-f1": {
     "rev": "v0.21.0",
     "outcome": "FAILS",
@@ -2982,6 +3008,19 @@
       "SSHPROBE0299: dead mux rotates once, outages take two pings and recovery takes one"
     ]
   },
+  "STARTRESIDUE0328": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 4,
+    "passed": 1,
+    "failing": [
+      "STARTRESIDUE0328-LOCK: a write lock whose holder PID now belongs to another process is reclaimed; a live holder keeps it",
+      "STARTRESIDUE0328-RESERVE: a start reservation of a killed starter whose PID was recycled no longer holds a slot",
+      "STARTRESIDUE0328-CHECKOUT: a start killed before Git registered its worktree leaves an empty directory its retry clears",
+      "STARTRESIDUE0328-CHECKOUT: a start killed mid-checkout is completed by its retry instead of failing as unsafe residue",
+      "STARTRESIDUE0328-LOCK: a write lock whose holder PID now belongs to another process is reclaimed; a live holder keeps it"
+    ]
+  },
   "STATUS0275-FSYNC": {
     "rev": "v0.27.4",
     "outcome": "FAILS",
@@ -3033,6 +3072,19 @@
     "failing": [
       "TICKBLOCK0322-RESIDUE: a start killed inside git worktree add is repaired and retried on a mounted volume",
       "TICKBLOCK0322-RESIDUE: a start killed inside git worktree add is repaired and retried on a mounted volume"
+    ]
+  },
+  "TMUXLOSS0328": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 4,
+    "passed": 0,
+    "failing": [
+      "TMUXLOSS0328-READY: a failed window listing under load is not \"the window ended\" while the agent starts",
+      "TMUXLOSS0328-RESUME: resume reports each task truthfully and a failed task does not stop the others",
+      "TMUXLOSS0328: a lost tmux server is one incident told once (desktop, journal, WALL); its later tasks join silently",
+      "TMUXLOSS0328: a watch that died with its tmux server says so in its one dead-watch notification",
+      "TMUXLOSS0328-READY: a failed window listing under load is not \"the window ended\" while the agent starts"
     ]
   },
   "TMUXSNAP0294": {
@@ -3450,6 +3502,19 @@
       "tests/watch-snapshot.test.ts"
     ]
   },
+  "WATCHDOG0328": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "WATCHDOG0328: an overloaded watch with old data but fresh publications is degraded (exit 1), never a restart",
+      "WATCHDOG0328: stale waits while the watch process runs; a stale watch whose process is gone, or a long silence, is dead (exit 4)",
+      "WATCHDOG0328: the reference watchdog restarts only a dead watch, then holds off for the grace period and backs off",
+      "WATCHDOG0328: an overloaded watch with old data but fresh publications is degraded (exit 1), never a restart",
+      "WATCHDOG0328: stale waits while the watch process runs; a stale watch whose process is gone, or a long silence, is dead (exit 4)"
+    ]
+  },
   "WATCHHEALTH0305": {
     "rev": "v0.27.12",
     "outcome": "FAILS",
@@ -3468,6 +3533,19 @@
     "failing": [
       "WATCHHOST0279: a hung remote mirror does not hold status collection; a hung host probe does not block the next sample",
       "WATCHHOST0279: a hung remote mirror does not hold status collection; a hung host probe does not block the next sample"
+    ]
+  },
+  "WATCHOVERLOAD0328": {
+    "rev": "v0.27.16",
+    "outcome": "IMPORT-ERROR",
+    "failed": 4,
+    "passed": 0,
+    "failing": [
+      "WATCHOVERLOAD0328-LOG: a watch log line is appended in place, not by reading and rewriting the whole log",
+      "WATCHOVERLOAD0328: repeated stage timeouts make the watch overloaded; optional stages back off, required ones always run",
+      "WATCHOVERLOAD0328: an overloaded watch still publishes a degraded snapshot, health says degraded (never restart), local starts wait",
+      "WATCHOVERLOAD0328: the owner hears of a degraded watch once per incident (desktop, journal, WALL) and of its end",
+      "WATCHOVERLOAD0328-LOG: a watch log line is appended in place, not by reading and rewriting the whole log"
     ]
   },
   "WATCHPEER0319": {

@@ -12,7 +12,7 @@ Zależności i werdykty, sloty/hold, bezpieczne follow-upy, raporty, kohorty, WA
 |---|---|
 | [Instalacja i pierwsze zadanie](docs/pl/tutorial.md) | [Konfiguracja/specyfikacje](docs/pl/configuration.md) |
 | [Dostawcy/logowanie](docs/pl/providers.md) | [Wszystkie narzędzia MCP i Accepted](docs/pl/mcp-tools.md) |
-| [Ekonomia tokenów](docs/pl/token-economics.md) | [Problemy/doctor](docs/pl/troubleshooting.md) |
+| [Ekonomia tokenów](docs/pl/token-economics.md) | [Problemy/watchdog](docs/pl/troubleshooting.md) |
 | [Wstawka do instrukcji Projektu](docs/pl/agent-insert.md) | [Przewodnik agenta zlecającego](docs/pl/agent-guide.md) |
 | [Polecenia CLI](docs/commands.md) | [Katalog regresji](tests/regression/CATALOG.md) |
 

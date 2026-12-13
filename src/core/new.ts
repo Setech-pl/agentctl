@@ -80,10 +80,32 @@ export interface NewResult {
   switchedBy?: 'flag' | 'limit';
 }
 
+/** CODEXVERSION0328: a successful tool check is reused for this long: an overloaded host does not run `codex --version` for every start. */
+export const TOOL_CHECK_TTL_MS = 10 * 60_000;
+const toolChecks = new WeakMap<object, Map<string, { at: number; version: string }>>();
+const timedOut = (r: { code: number; stderr: string; stdout: string }): boolean => /ETIMEDOUT|timed? out|interrupted before launch/i.test(`${r.stderr}\n${r.stdout}`);
+
+/**
+ * CODEXVERSION0328 (prod 12.12 after a reboot: "codex CLI version check failed (exit 1): ETIMEDOUT after 5000ms", "tmux not found or not
+ * working (ETIMEDOUT after 5s)"): the check has `tool_check_timeout_s` (default 20 s instead of a fixed 5 s), a timeout is tried once more,
+ * and a successful answer is remembered for TOOL_CHECK_TTL_MS by the runner that got it (the watch keeps one). The watch runs starts in the background, so the wait never holds its tick.
+ */
 async function requireTool(ctx: Context, tool: string, args: string[], hint?: string, signal?: AbortSignal, agent?: string): Promise<string> {
-  const r = await ctx.runner.exec(tool, args, { readOnly: true, timeoutMs: 5000, signal });
-  if (r.code !== 0) throw new AgentctlError(agent ? cliCheckFailure(agent, r) : `${tool} not found or not working`, hint);
-  return r.stdout.trim().split('\n')[0] || 'unknown';
+  const key = `${tool}\0${args.join('\0')}`, now = ctx.runner.now();
+  let checks = toolChecks.get(ctx.runner);
+  if (!checks) toolChecks.set(ctx.runner, checks = new Map());
+  const known = checks.get(key);
+  if (known && now - known.at < TOOL_CHECK_TTL_MS && !ctx.runner.dryRun) return known.version;
+  const timeoutMs = (ctx.config.toolCheckTimeoutS ?? 20) * 1000;
+  let r = await ctx.runner.exec(tool, args, { readOnly: true, timeoutMs, signal });
+  if (r.code !== 0 && timedOut(r) && !signal?.aborted) r = await ctx.runner.exec(tool, args, { readOnly: true, timeoutMs, signal });
+  if (r.code !== 0) {
+    const tries = timedOut(r) ? ` (2 attempts, ${timeoutMs / 1000} s each; tool_check_timeout_s)` : '';
+    throw new AgentctlError(agent ? `${cliCheckFailure(agent, r)}${tries}` : `${tool} not found or not working${tries}`, hint);
+  }
+  const version = r.stdout.trim().split('\n')[0] || 'unknown';
+  if (!ctx.runner.dryRun) checks.set(key, { at: now, version });
+  return version;
 }
 
 function cliCheckFailure(agent: string, result: { code: number; stderr: string; stdout: string }): string {

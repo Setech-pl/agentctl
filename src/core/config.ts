@@ -177,7 +177,7 @@ export interface GlobalConfig extends Layer {
    * `agentctl watch`: poll interval, how long an idle task may wait before it is worth a notification, and the state icons
    * in front of the tmux window names (`null`: the windows keep their plain names).
    */
-  watch: { idleConfirmTicks: number; interval: number; waitingAfter: number; windowIcons: Record<TaskState, string> | null; statusLine: boolean; /** `watch.native_state` (default true): settle working/idle windows from the agents' session files and skip their screen capture. */ nativeState?: boolean; /** `watch.stale_alarm_s` (default 300): a watch snapshot older than this raises the dead-watch alarm (WATCHDEAD0279). */ staleAlarmS?: number; /** `watch.archive_after_h` (default 24, 0 = off): watch moves the state of tasks closed longer ago to the archive folder (RETAIN0291). */ archiveAfterH?: number };
+  watch: { idleConfirmTicks: number; interval: number; waitingAfter: number; windowIcons: Record<TaskState, string> | null; statusLine: boolean; /** `watch.native_state` (default true): settle working/idle windows from the agents' session files and skip their screen capture. */ nativeState?: boolean; /** `watch.stale_alarm_s` (default 300): a watch snapshot older than this raises the dead-watch alarm (WATCHDEAD0279). */ staleAlarmS?: number; /** `watch.archive_after_h` (default 24, 0 = off): watch moves the state of tasks closed longer ago to the archive folder (RETAIN0291). */ archiveAfterH?: number; /** `watch.degraded_alarm_min` (default 10): a watch that is overloaded or publishes only degraded snapshots this long tells the owner once (WATCHOVERLOAD0328). */ degradedAlarmMin?: number };
   /** Notifications: events from the agents themselves, what a click on a notification does, the verdict line of a report. */
   notify: NotifySettings;
   /** Away mode: when the phone gets notifications. */
@@ -208,6 +208,8 @@ export interface GlobalConfig extends Layer {
   git: { timeoutS: number };
   startLockStaleS: number;
   setupTimeoutS: number;
+  /** `tool_check_timeout_s` (default 20): budget of one `tmux -V` / `git --version` / `<agent> --version` check before a start; a timeout is retried once (CODEXVERSION0328). */
+  toolCheckTimeoutS?: number;
   gc: { afterIntegration: 'off' | 'propose'; deleteMode: 'delete' | 'trash'; /** `gc.protect` (GCINSTANCE0279): folders gc and auto-gc never remove (another instance's worktree, e.g. the dev `devtest`). */ protect?: string[] };
   capacity: { loadThreshold?: number; snapshot: boolean; staleMinutes: number; sampleLimit: number; thresholds: number[]; codexRefresh: boolean; claudeUsageProbe: boolean; claudeUsageProbeIntervalMinutes: number; kimiUsageProbe?: boolean; kimiUsageProbeModel?: string };
   /** Set by a long-running process (watch, MCP) when the file on disk does not load and the previous settings stay in force. */
@@ -426,12 +428,12 @@ export const DEFAULT_AGENT_SETTINGS = Object.fromEntries(DEFAULT_PROVIDERS.map(i
 
 /** The keys accepted in every layer: the global config, `.agentctl.yaml` and (with a few of its own) a spec. docs/configuration.md describes each one. */
 export const LAYER_KEYS = ['worktree_root', 'worktrees', 'links', 'env', 'report', 'setup', 'close', 'defaults', 'guide', 'review'];
-export const GLOBAL_KEYS = [...LAYER_KEYS, 'overload', 'limited', 'cache', 'state_dir', 'session', 'ui', 'tmux', 'limits', 'agents', 'equivalents', 'mirror_dir', 'watch', 'notify', 'board', 'mcp', 'queue', 'collisions', 'cancel', 'usage', 'away', 'manager', 'capacity', 'disk', 'git', 'gc', 'cohort', 'delivery_confirm_s', 'preview', 'providers', 'providers_config', 'start_failure', 'start_lock_stale_s', 'launch', 'wall', 'hosts', 'placement', 'perf', 'quotas', 'model_matrix', 'cohorts'];
+export const GLOBAL_KEYS = [...LAYER_KEYS, 'overload', 'limited', 'cache', 'state_dir', 'session', 'ui', 'tmux', 'limits', 'agents', 'equivalents', 'mirror_dir', 'watch', 'notify', 'board', 'mcp', 'queue', 'collisions', 'cancel', 'usage', 'away', 'manager', 'capacity', 'disk', 'git', 'gc', 'cohort', 'delivery_confirm_s', 'preview', 'providers', 'providers_config', 'start_failure', 'start_lock_stale_s', 'tool_check_timeout_s', 'launch', 'wall', 'hosts', 'placement', 'perf', 'quotas', 'model_matrix', 'cohorts'];
 export const LIMITS_KEYS = [...AGENT_NAMES, 'count_external', 'count_report_ready', 'heavy', 'change_policy', 'profiles', 'schedule', 'active_profile', 'timed_overrides'];
 export const DEFAULTS_KEYS = ['agent', 'model', 'effort', 'remote_control'];
 export const LINK_KEYS = ['from', 'to'];
 export const AGENT_KEYS = ['env', 'accepts_busy_prompt', 'flags', 'effort_args', 'ready_pattern', 'ready_timeout', 'trust_timeout', 'trust_pattern', 'dialog_pattern', 'working_pattern', 'delivery_pattern', 'interrupt_key', 'footer_patterns', 'question_pattern', 'async_question_pattern', 'approval_pattern', 'limit_patterns', 'background_patterns', 'overload_patterns'];
-export const WATCH_KEYS = ['interval', 'waiting_after', 'window_icons', 'status_line', 'idle_confirm_ticks', 'native_state', 'stale_alarm_s', 'archive_after_h'];
+export const WATCH_KEYS = ['interval', 'waiting_after', 'window_icons', 'status_line', 'idle_confirm_ticks', 'native_state', 'stale_alarm_s', 'archive_after_h', 'degraded_alarm_min'];
 export const NOTIFY_KEYS = ['attention_after_min', 'backend', 'events', 'turn_end', 'terminal_app', 'verdict_pattern', 'ntfy', 'mcp_writes', 'mcp_writes_interval_s'];
 export const NTFY_KEYS = ['server', 'topic', 'token', 'events', 'priority', 'include_verdict', 'include_question', 'click_url', 'always'];
 export const AWAY_KEYS = ['auto_idle'];
@@ -778,10 +780,10 @@ function parseWatch(v: unknown, p: Problems): GlobalConfig['watch'] {
     if (typeof v.archive_after_h === 'number' && Number.isFinite(v.archive_after_h) && v.archive_after_h >= 0) watch.archiveAfterH = v.archive_after_h;
     else p.add('config.watch.archive_after_h must be hours >= 0 (0 turns automatic archiving off)');
   }
-  for (const [key, field] of [['interval', 'interval'], ['waiting_after', 'waitingAfter'], ['stale_alarm_s', 'staleAlarmS']] as const) {
+  for (const [key, field] of [['interval', 'interval'], ['waiting_after', 'waitingAfter'], ['stale_alarm_s', 'staleAlarmS'], ['degraded_alarm_min', 'degradedAlarmMin']] as const) {
     if (v[key] === undefined) continue;
     if (typeof v[key] === 'number' && v[key] > 0) watch[field] = v[key];
-    else p.add(`config.watch.${key} must be a positive number of seconds`);
+    else p.add(`config.watch.${key} must be a positive number of ${key.endsWith('_min') ? 'minutes' : 'seconds'}`);
   }
   return watch;
 }
@@ -1547,6 +1549,7 @@ export function loadGlobalConfig(dir: string = configDir(), now = Date.now(), te
   };
   const startLockStaleS = positiveSeconds(raw.start_lock_stale_s, 'start_lock_stale_s', 180);
   const setupTimeoutS = positiveSeconds(isObject(raw.setup) ? raw.setup.timeout_s : undefined, 'setup.timeout_s', 900);
+  const toolCheckTimeoutS = positiveSeconds(raw.tool_check_timeout_s, 'tool_check_timeout_s', 20);
   const gc: GlobalConfig['gc'] = { afterIntegration: 'propose', deleteMode: 'delete' };
   if (raw.gc !== undefined) {
     if (!isObject(raw.gc)) p.add('config.gc must be a mapping');
@@ -1567,7 +1570,7 @@ export function loadGlobalConfig(dir: string = configDir(), now = Date.now(), te
     const configuredUsage = usageMap[`${id}_dir`] !== undefined || ['warn', 'critical', 'queue_hold'].some(k => { const values = usageMap[k]; return isObject(values) && values[id] !== undefined; });
     if (agentMap[id] !== undefined || (isObject(raw.limits) && raw.limits[id] !== undefined) || configuredUsage) warnings.push(`${id} is not in providers; its agent/limit/usage settings are inactive`);
   }
-  const config: GlobalConfig = { ...layer, providers, launch, ...(modelMatrix ? { modelMatrix } : {}), ...(providersConfig ? { providersConfig } : {}), ...(startFailure ? { startFailure } : {}), cache: resolvePath(cache), stateDir: resolvePath(stateDir), session, ...(ui ? { ui } : {}), ...(tmux ? { tmux } : {}), deliveryConfirmS: deliveryConfirmS as number, limits, limitSettings, limitRuntime: { timed: {} }, ...(quotas ? { quotas } : {}), countExternal, countReportReady, preview, agents, equivalents, watch, notify, away, manager, board, mcp, queue, reportSettleS, cleanWorktreeCache, cohort, ...(cohorts ? { cohorts } : {}), overload, limited, collisions, cancel, usage, guideLang, capacity, disk, git, gc, startLockStaleS, setupTimeoutS, wall, hosts, ...(localHost ? { localHost } : {}), placement, perf, path: file, loaded: exists };
+  const config: GlobalConfig = { ...layer, providers, launch, ...(modelMatrix ? { modelMatrix } : {}), ...(providersConfig ? { providersConfig } : {}), ...(startFailure ? { startFailure } : {}), cache: resolvePath(cache), stateDir: resolvePath(stateDir), session, ...(ui ? { ui } : {}), ...(tmux ? { tmux } : {}), deliveryConfirmS: deliveryConfirmS as number, limits, limitSettings, limitRuntime: { timed: {} }, ...(quotas ? { quotas } : {}), countExternal, countReportReady, preview, agents, equivalents, watch, notify, away, manager, board, mcp, queue, reportSettleS, cleanWorktreeCache, cohort, ...(cohorts ? { cohorts } : {}), overload, limited, collisions, cancel, usage, guideLang, capacity, disk, git, gc, startLockStaleS, setupTimeoutS, toolCheckTimeoutS, wall, hosts, ...(localHost ? { localHost } : {}), placement, perf, path: file, loaded: exists };
   if (mirror) config.mirrorDir = resolvePath(mirror);
   if (warnings.length) config.warnings = warnings;
   return effectiveLimitConfig(config, now);

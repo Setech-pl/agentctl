@@ -12,7 +12,7 @@ Dependencies/verdict gates, provider slots/plan holds, safe follow-ups, reports,
 |---|---|
 | [Install and first task](docs/en/tutorial.md) | [Configuration/specs](docs/en/configuration.md) |
 | [Providers/login](docs/en/providers.md) | [All MCP tools and Accepted](docs/en/mcp-tools.md) |
-| [Token economics](docs/en/token-economics.md) | [Troubleshooting/doctor](docs/en/troubleshooting.md) |
+| [Token economics](docs/en/token-economics.md) | [Troubleshooting/doctor/watchdog](docs/en/troubleshooting.md) |
 | [Project instruction insert](docs/en/agent-insert.md) | [Ordering agent guide](docs/en/agent-guide.md) |
 | [CLI commands](docs/commands.md) | [Regression catalog](tests/regression/CATALOG.md) |
 
