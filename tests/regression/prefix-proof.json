@@ -3710,6 +3710,16 @@
       "tests/worktree0278-error.test.ts"
     ]
   },
+  "WORKTREEMARK0330": {
+    "rev": "fix-route-0329",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WORKTREEMARK0330: a timed-out worktree add reports its own error and marks its residue without asking git for the common directory again",
+      "WORKTREEMARK0330: a timed-out worktree add reports its own error and marks its residue without asking git for the common directory again"
+    ]
+  },
   "WRITEQ0298": {
     "rev": "v0.27.10",
     "outcome": "FAILS",

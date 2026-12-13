@@ -285,9 +285,11 @@ async function assertCheckoutIdle(runner: Runner, reused: string[]): Promise<voi
 
 /** Serialize checkout per repository, across CLI/new and queue processes. Recover only a dead PID. */
 export async function addWorktree(runner: Runner, repo: ResolvedRepo, timeoutS = 600, task?: string): Promise<void> {
-  const run = async (): Promise<void> => {
+  // WORKTREEMARK0330: the owner marker goes into the common directory the start lock already resolved; asking git again after a failed
+  // `worktree add` could time out too and replace the real error with "cannot locate git directory".
+  const run = async (dir?: string): Promise<void> => {
     const existed = fs.existsSync(repo.worktree);
-    const mark = async () => { if (task && !existed && !runner.dryRun) writeOwnerMarker(await commonDir(runner, repo), path.resolve(repo.worktree), task); };
+    const mark = () => { if (task && !existed && dir) writeOwnerMarker(dir, path.resolve(repo.worktree), task); };
     const args = ['-C', repo.path, 'worktree', 'add'];
     let createdBranch = false;
     let baseOid = '';
@@ -311,13 +313,14 @@ export async function addWorktree(runner: Runner, repo: ResolvedRepo, timeoutS =
     assertWorktreeVolumes([repo]);
     const r = await runner.exec('git', args, { timeoutMs: timeoutS * 1000, async: true });
     assertWorktreeVolumes([repo]);
-    if (r.code === 0) { await mark(); return; }
+    if (r.code === 0) { mark(); return; }
     if (!repo.branch && repo.base) {
       const base = await runner.exec('git', ['-C', repo.path, 'rev-parse', '--verify', '--end-of-options', `${repo.base}^{commit}`], { readOnly: true });
       if (base.code !== 0) throw await missingBaseFailure(runner, repo);
     }
     const residue: string[] = [];
-    if (fs.existsSync(repo.worktree)) await mark();
+    // Without the marker a retry only refuses the residue with its exact fix; the worktree add error stays the one reported.
+    if (fs.existsSync(repo.worktree)) try { mark(); } catch { /* keep the original failure */ }
     // Nonempty partial checkouts are kept: a failed checkout cannot prove who wrote their contents.
     if (!existed && !runner.dryRun && fs.existsSync(repo.worktree)) {
       const stat = fs.lstatSync(repo.worktree);
@@ -350,12 +353,12 @@ export async function addWorktree(runner: Runner, repo: ResolvedRepo, timeoutS =
       await recoverCheckout(runner, dir, repo, true);
     }
     // A registration which predates this operation, or an existing directory, is never ours to repair.
-    if (statEntry(worktree) || registrations(dir, worktree).length) return run();
+    if (statEntry(worktree) || registrations(dir, worktree).length) return run(dir);
     // STARTRESIDUE0328: the receipt is the ownership marker of this checkout for every worktree, not only one on a separate volume.
     atomicWriteFile(receipt, JSON.stringify({ worktree, ...(mount ? { mount } : {}), pid: process.pid, at: new Date().toISOString() }));
     let added = false;
     try {
-      await run();
+      await run(dir);
       added = true;
     } finally {
       if (mount && !volumeMounted(mount)) {
