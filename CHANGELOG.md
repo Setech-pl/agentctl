@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+## [0.27.17] - 2026-12-13
+
 - IDENTITYPROBE0330: The process-identity check added for recycled PIDs no longer runs a synchronous probe (`ps` on macOS, up to 2 s) where none is needed: the watch's own start reservations are recognised without one, and a failed probe of its own start waits a minute before the next try instead of running again for every state write lock of an overloaded host. / Sprawdzanie tożsamości procesu dodane dla ponownie użytych PID-ów nie uruchamia już synchronicznej próby (`ps` na macOS, do 2 s), gdy nie jest potrzebna: własne rezerwacje startów watcha są rozpoznawane bez niej, a nieudana próba odczytu własnego startu czeka minutę do kolejnej zamiast powtarzać się przy każdej blokadzie zapisu stanu na przeciążonej maszynie.
 
 - SESSIONMARK0330: Only a window that ended at launch with the agent's own refusal ("No saved session found", "No conversation found with session ID", "session <id> not found" on one line) marks the task's saved session dead. An agent that worked for a while and merely showed such text before its window ended keeps its session, and `resume` takes up its conversation. / Tylko okno, które zakończyło się przy starcie odmową samego agenta („No saved session found”, „No conversation found with session ID”, „session <id> not found” w jednym wierszu), oznacza zapisaną sesję zadania jako martwą. Agent, który pracował już jakiś czas i tylko pokazał taki tekst przed zamknięciem okna, zachowuje sesję, a `resume` podejmuje jego rozmowę.
