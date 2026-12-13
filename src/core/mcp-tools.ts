@@ -110,7 +110,7 @@ import { archiveDir, listArchivedRecords, listTaskRecords, readTaskRecord, readT
 import type { TaskRecord } from './taskstore.ts';
 import { computeStats, markTask, parseResult, RESULTS, selectHistory } from './history.ts';
 import { collectUsage, renderUsage } from './usage-report.ts';
-import { planResume, resumeTasks } from './resume.ts';
+import { planResume, resumedOk, resumeOutcomeText, resumeTasks } from './resume.ts';
 import { planGc, renderGc, gcResultLine, gcView } from './gc.ts';
 import { chatEventScope, collectEvents, renderEvents } from './chat-events.ts';
 import { QUOTA_DECISION_HINT, applySetLimits, chatUsageLine, collectLimits, compactLimits, holdText, parseHoldInput, planSetLimits, readReservations, releasePlaces, reservationLines, reservePlaces } from './limits.ts';
@@ -625,7 +625,8 @@ async function runResume(deps: McpDeps, args: { tasks?: string[] | undefined; al
     if (plan.items.length === 0) return { text: plan.summary.join('\n'), executed: false, announce: '' };
     if (!args.confirm) return { text: `${plan.summary.join('\n')}\n\nNot resumed yet. Show this to the user and ask; if they agree, call resume again with the same arguments and confirm: true.`, executed: false, announce: '' };
     const results = await resumeTasks(ctx, plan, { self: deps.self });
-    return { text: `Resumed: ${results.map((r) => r.task).join(', ')}\n${lines.join('\n')}`.trim(), executed: true, announce: `resume ${results.map((r) => r.task).join(', ')}` };
+    const resumed = results.filter(resumedOk);
+    return { text: `${resumeOutcomeText(results).join('\n')}\n${lines.join('\n')}`.trim(), executed: resumed.length > 0, announce: `resume ${resumed.map((r) => r.task).join(', ')}` };
   });
 }
 

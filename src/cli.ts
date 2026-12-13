@@ -43,7 +43,7 @@ import { runDoctor, OPTIONAL_DOCTOR_CHECKS } from './core/doctor.ts';
 import { renderChecks, renderStatusHints, renderStatusTable } from './render.ts';
 import { adoptTask } from './core/adopt.ts';
 import { attachTask, showWindow, switchAttachedClient } from './core/attach.ts';
-import { findResumable, planResume, resumeTasks } from './core/resume.ts';
+import { findResumable, planResume, resumedOk, resumeOutcomeText, resumeTasks } from './core/resume.ts';
 import { Alerts } from './core/alert.ts';
 import { archiveClosed, parseAge } from './core/archive.ts';
 import { appendStartLog, describeTerminal, loggedRun, startLogPath, waitForSize } from './core/boardstart.ts';
@@ -1270,8 +1270,11 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
           return;
         }
         if (!(await confirmAction(ctx, plan.summary, 'Resume?', Boolean(opts.yes) || Boolean(opts.dryRun)))) return;
-        await resumeTasks(ctx, plan, { self: deps.selfArgv?.() });
+        const results = await resumeTasks(ctx, plan, { self: deps.selfArgv?.() });
+        // TMUXLOSS0328: say what really happened to each task.
+        if (!ctx.runner.dryRun) for (const l of resumeOutcomeText(results)) line(l);
         line(`attach with: ${attachHint(ctx.config)}`);
+        if (!ctx.runner.dryRun && results.some(r => !resumedOk(r))) exitCode = 1;
       }),
     );
 

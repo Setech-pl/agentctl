@@ -5,7 +5,7 @@ import { answerBenignDialogs } from './benign-dialogs.ts';
 import { remoteAttachHint } from './host-runtime.ts';
 import { applyReportDeliveries } from './report-delivery.ts';
 import { attentionTick } from './attention.ts';
-import { tmuxLoss } from './tmux-loss.ts';
+import { tmuxLoss, tmuxServerLossTick } from './tmux-loss.ts';
 import { maintainWall, OWNER_IDENTITY, postMessage } from './wall.ts';
 import { perfHolderTick } from './perf-holder.ts';
 import { watchIntegrationGc } from './integration-gc.ts';
@@ -652,6 +652,10 @@ async function watchTickStages(ctx: Context, memory: WatchMemory, notifier: Noti
       if (!record || await ctx.localTmux.paneExists(record.window, record.windowId)) continue;
       await tmuxLoss(ctx, record, false, false, row.hint?.includes('serwer/sesja tmux działa'));
     }
+    await tmuxServerLossTick(ctx, rows, {
+      notify: text => notifier.notify('agentctl', text).then(() => undefined),
+      post: (subject, body) => postMessage(ctx, OWNER_IDENTITY, {kind: 'info', channel: 'agentctl', to: 'owner', subject, body}).then(() => undefined),
+    });
     events.push(...detectTransitions(memory, rows, now, ctx.config.watch.waitingAfter * 1000));
     const alerts = new Alerts(ctx, notifier, { self: options.self });
     const byTask = new Map(rows.map(row => [row.task, row]));

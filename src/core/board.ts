@@ -38,7 +38,7 @@ import { planGc, renderGc } from './gc.ts';
 import { hostsViewLines } from './host-health.ts';
 import { readHostsCache, summarizeHosts } from './hosts.ts';
 import type { HostsBoardSummary } from './hosts.ts';
-import { findResumable, planResume, resumeTasks } from './resume.ts';
+import { findResumable, planResume, resumedOk, resumeOutcomeText, resumeTasks } from './resume.ts';
 import { describeQueue, moveToFront, readQueue, removeFromQueue, setPaused, isPaused } from './queue.ts';
 import type { QueueView } from './queue.ts';
 import { peekWindow } from './peek.ts';
@@ -1076,7 +1076,7 @@ export async function runBoardEffect(runner: Runner, config: GlobalConfig, effec
         const plan = await planResume(ctx, []);
         if (plan.items.length === 0) return { level: 'info', text: plan.summary[0] ?? 'Nothing to resume.' };
         const results = await resumeTasks(ctx, plan, { self: env.self });
-        return { level: 'info', text: `Resumed: ${results.map((r) => r.task).join(', ')}${plan.skipped.length > 0 ? `; skipped: ${plan.skipped.map((x) => x.task).join(', ')} (limit)` : ''}` };
+        return { level: results.every(resumedOk) ? 'info' : 'error', text: resumeOutcomeText(results, plan.skipped).join('; ') };
       }
       case 'away': {
         const { state } = await setAway(ctx, effect.on, 'board');

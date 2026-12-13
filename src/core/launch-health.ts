@@ -6,7 +6,7 @@ import { indexedJournalChange, journalChangeIds, recordJournalChanges, recordJou
 import type { Notifier } from './notify.ts';
 import { readQueue } from './queue.ts';
 import { inspectReport } from './report-state.ts';
-import { planResume, resumeTasks } from './resume.ts';
+import { planResume, resumedOk, resumeTasks } from './resume.ts';
 import { expectedStartClosure, inLaunchGrace, launchExitText, launchIdentity, legacyLaunch, readLaunchExit, storeLaunchExit } from './start-failure.ts';
 import { pendingStarts } from './start-lock.ts';
 import { readRecordFileAsync, readTaskRecord, setHeaderFields, TaskRecordIndex, taskFile } from './taskstore.ts';
@@ -101,7 +101,7 @@ export async function checkLaunchHealth(ctx: Context, memory: LaunchHealthMemory
       transferred = memory.start(async abort => {
         try {
           const plan = await withCommandStage(3000, abort, () => planResume(ctx, [record.task], {record}));
-          if (!plan.items.length || !(await resumeTasks(ctx, plan, {self, signal: abort, launchRetry: true})).length) return;
+          if (!plan.items.length || !(await resumeTasks(ctx, plan, {self, signal: abort, launchRetry: true})).some(resumedOk)) return;
           await recordJournalOnce(ctx, {kind: 'queue-retry', task: record.task,
             text: `${record.task}: ponowiono start w tym samym worktree; ${retryCause.logPath}`, changeId: `launch-retry:${record.task}:${retryCause.identity}`});
         } catch (error) {

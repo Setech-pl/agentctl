@@ -41,7 +41,11 @@ export async function watchDeadAlarm(ctx: Context, notify?: (text: string) => Pr
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify({ snapshotAt: at, notifiedAt: new Date(ctx.runner.now()).toISOString() }), { flag: 'w' });
   } catch { return line; }
-  await notify?.(line).catch(() => undefined);
+  // TMUXLOSS0328: a watch runs in tmux; when it died because the tmux server went, the alarm says so, and the loss is an event of its own.
+  const session = await ctx.localTmux.hasSession().catch(() => true);
+  const lost = session ? undefined : `⚠ SERWER TMUX UTRACONY? Sesja ${ctx.config.session} nie istnieje, a watch nie publikuje od ${Math.floor((health.publicationAgeMs ?? 0) / 60_000)} min – okna zadań i watch zniknęły razem z serwerem tmux. Uruchom: agentctl up, potem agentctl resume.`;
+  if (lost) await recordJournal(ctx, { kind: 'tmux-server-lost', text: lost }).catch(() => undefined);
+  await notify?.(lost ? `${line}\n${lost}` : line).catch(() => undefined);
   await recordJournal(ctx, { kind: 'watch-dead', text: line }).catch(() => undefined);
   await notifyPhone(ctx, { kind: 'watch-dead', text: line }, { forceActive: true }).catch(() => undefined);
   return line;

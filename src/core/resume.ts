@@ -158,6 +158,27 @@ export async function planResume(ctx: Context, typed: string[], opts: { all?: bo
 export interface ResumeResult {
   task: string;
   command: string;
+  /**
+   * TMUXLOSS0328: what really happened. `running`: the agent is up and has its prompt; `pending`: the window and agent were started, the
+   * agent is not confirmed yet (slow start) and watch delivers the prompt; `exited`: the window ended right after the start; `failed`: not
+   * started. Only `running` and `pending` are resumed.
+   */
+  outcome: 'running' | 'pending' | 'exited' | 'failed';
+  detail?: string;
+}
+
+export const resumedOk = (r: ResumeResult): boolean => r.outcome === 'running' || r.outcome === 'pending';
+
+/** TMUXLOSS0328: one truthful line per outcome, instead of "Resumed: …" for tasks whose window ended or never started. */
+export function resumeOutcomeText(results: ResumeResult[], skipped: { task: string; reason: string }[] = []): string[] {
+  const of = (outcome: ResumeResult['outcome']) => results.filter(r => r.outcome === outcome);
+  return [
+    of('running').length ? `Resumed: ${of('running').map(r => r.task).join(', ')}` : undefined,
+    of('pending').length ? `Started, agent not confirmed yet (watch delivers the prompt): ${of('pending').map(r => r.task).join(', ')}` : undefined,
+    ...of('exited').map(r => `NOT resumed ${r.task}: the window ended right after the start${r.detail ? ` – ${r.detail}` : ''}`),
+    ...of('failed').map(r => `NOT resumed ${r.task}: ${r.detail ?? 'start failed'}`),
+    ...skipped.map(s => `skipped ${s.task}: ${s.reason}`),
+  ].filter((line): line is string => line !== undefined);
 }
 interface ResumeOptions { self?: SelfArgv | undefined; launchRetry?: boolean; signal?: AbortSignal }
 
@@ -165,6 +186,7 @@ interface ResumeOptions { self?: SelfArgv | undefined; launchRetry?: boolean; si
 export async function resumeTasks(ctx: Context, plan: ResumePlan, opts: ResumeOptions = {}): Promise<ResumeResult[]> {
   if (ctx.runner.dryRun) return startResumed(ctx, plan, opts);
   const results: ResumeResult[] = [];
+  let firstError: unknown;
   for (const item of plan.items) {
     let ids: string[] = [];
     try {
@@ -178,10 +200,18 @@ export async function resumeTasks(ctx: Context, plan: ResumePlan, opts: ResumeOp
             || chatQuotaWait(ctx.config, item, occupied)) return [];
           return reserveStarts(ctx, [item]);
         });
+        // Already started by another resume (or no slot by now): that start reports it.
         if (ids.length) results.push(...await startResumed(ctx, {...plan, items: [item]}, opts));
       });
+    } catch (error) {
+      // TMUXLOSS0328: one failed task is reported as such; the others are still resumed.
+      firstError ??= error;
+      const hint = error instanceof AgentctlError && error.hint ? ` (${error.hint})` : '';
+      results.push({ task: item.task, command: '', outcome: 'failed', detail: `${error instanceof Error ? error.message : String(error)}${hint}` });
     } finally { await releaseStarts(ctx, ids); }
   }
+  // Nothing was started at all: the error itself is the answer (exit code, MCP error, launch-health journal).
+  if (firstError !== undefined && results.every(result => result.outcome === 'failed')) throw firstError;
   return results;
 }
 async function startResumed(ctx: Context, plan: ResumePlan, opts: ResumeOptions): Promise<ResumeResult[]> {
@@ -246,13 +276,16 @@ async function startResumed(ctx: Context, plan: ResumePlan, opts: ResumeOptions)
     if (ready.exitCode !== undefined) {
       const fresh = readTaskRecord(config, c.window) ?? record;
       const cause = await storeLaunchExit(ctx, fresh, ready.exitCode, ready.screen, 'okno zakończyło pracę po wznowieniu', true);
-      ctx.info(`${c.task}: ${launchExitText(cause)}`);
-    } else {
-      await setHeaderFields(runner, taskFile(config, c.window), {prompt_delivery: 'pending'});
-      if (!ready.ready || await deliverPendingPrompt(ctx, c.window) !== 'sent') ctx.info(`${c.task}: prompt pending until idle`);
+      const text = launchExitText(cause);
+      ctx.info(`${c.task}: ${text}`);
+      results.push({ task: c.task, command, outcome: 'exited', detail: text });
+      continue;
     }
-    ctx.info(`${c.task}: window ${config.session}:${c.window} running ${c.agent} (model ${c.model}, effort ${c.effort}) via ${command}`);
-    results.push({ task: c.task, command });
+    await setHeaderFields(runner, taskFile(config, c.window), {prompt_delivery: 'pending'});
+    const sent = ready.ready && await deliverPendingPrompt(ctx, c.window) === 'sent';
+    if (!sent) ctx.info(`${c.task}: prompt pending until idle`);
+    ctx.info(`${c.task}: window ${config.session}:${c.window} ${sent ? 'running' : 'started'} ${c.agent} (model ${c.model}, effort ${c.effort}) via ${command}`);
+    results.push({ task: c.task, command, outcome: runner.dryRun || sent ? 'running' : 'pending' });
   }
   return results;
 }

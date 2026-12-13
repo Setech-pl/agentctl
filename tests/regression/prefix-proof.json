@@ -3048,6 +3048,19 @@
       "TICKBLOCK0322-RESIDUE: a start killed inside git worktree add is repaired and retried on a mounted volume"
     ]
   },
+  "TMUXLOSS0328": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 4,
+    "passed": 0,
+    "failing": [
+      "TMUXLOSS0328-READY: a failed window listing under load is not \"the window ended\" while the agent starts",
+      "TMUXLOSS0328-RESUME: resume reports each task truthfully and a failed task does not stop the others",
+      "TMUXLOSS0328: a lost tmux server is one incident told once (desktop, journal, WALL); its later tasks join silently",
+      "TMUXLOSS0328: a watch that died with its tmux server says so in its one dead-watch notification",
+      "TMUXLOSS0328-READY: a failed window listing under load is not \"the window ended\" while the agent starts"
+    ]
+  },
   "TMUXSNAP0294": {
     "rev": "v0.27.10",
     "outcome": "FAILS",

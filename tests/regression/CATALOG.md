@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| TMUXLOSS0328 | After the tmux server was lost the owner saw only "WATCH NIE DZIAŁA"; resume then said "Resumed" for every task and "okno zakończyło pracę po wznowieniu" for a running agent when a window listing failed under load. | `tests/tmuxloss0328.test.ts` (`^TMUXLOSS0328`) | 0.27.17 | fails on v0.27.16 (4 failing of 4) |
 | STARTRESIDUE0328 | A watch killed mid-start left "unsafe start residue" worktrees its retry refused, and write locks or start reservations of killed processes whose PIDs were recycled after a reboot blocked logs, host state and slots for hours. | `tests/startresidue0328.test.ts` (`^STARTRESIDUE0328`) | 0.27.17 | fails on v0.27.16 (4 failing of 5) |
 | WATCHOVERLOAD0328 | Under host overload every watch stage timed out each tick, each log line rewrote the whole 11 MB watch log under a lock that failed queue starts, the snapshot never became fresh and the owner saw only one events_since line. | `tests/watchoverload0328.test.ts` (`^WATCHOVERLOAD0328`) | 0.27.17 | cannot run on v0.27.16: the code under test did not exist there (import error) |
 | FIFOHANDOFF0326 | A withdrawn draft could still receive Enter, and an unsafe FIFO handoff could replace an active delivery. | `tests/sendclear0321.test.ts` (`^FIFOHANDOFF0326: a withdrawn draft`) | 0.27.16 | fails on v0.27.15 (1 failing of 1) |
