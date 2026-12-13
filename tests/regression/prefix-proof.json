@@ -3008,6 +3008,18 @@
       "SENDREMOTE0309: send --enter-only for the incident record (local window): our exact text stands in the scrolled field, Enter is pressed"
     ]
   },
+  "SESSIONMARK0330": {
+    "rev": "fda7dced6262c70e7ec69082b98e7aee1c83a537",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 1,
+    "failing": [
+      "SESSIONMARK0330: a long-running agent whose ended window shows the refusal text keeps its session",
+      "SESSIONMARK0330: the refusal pattern stays on one line",
+      "SESSIONMARK0330: a long-running agent whose ended window shows the refusal text keeps its session",
+      "SESSIONMARK0330: the refusal pattern stays on one line"
+    ]
+  },
   "SLASHPROOF0326": {
     "rev": "v0.27.15",
     "outcome": "FAILS",

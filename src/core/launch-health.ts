@@ -93,8 +93,9 @@ export async function checkLaunchHealth(ctx: Context, memory: LaunchHealthMemory
           text: `${record.task}: okno zniknęło bez raportu – ${launchExitText(cause)}`, changeId: `exit:${record.task}:${cause.identity}`});
       }
       // CODEXSESSION0328: an agent that answered "no saved session" on a resume marks that session dead: the retry starts afresh in the same
-      // worktree instead of trying the same dead ID again.
-      if (record.agent !== 'unknown' && NO_SAVED_SESSION.test(`${capture?.stdout ?? ''}\n${cause ? [...cause.lines, launchExitText(cause)].join('\n') : ''}`)) {
+      // worktree instead of trying the same dead ID again. SESSIONMARK0330: only a window that ended at launch (the refusal); an agent that
+      // worked for a while and merely showed such text in its conversation keeps its session.
+      if (record.agent !== 'unknown' && cause?.startup && NO_SAVED_SESSION.test(`${capture?.stdout ?? ''}\n${cause ? [...cause.lines, launchExitText(cause)].join('\n') : ''}`)) {
         const id = (readTaskSessions(config, record.window)[record.agent] ?? []).at(-1)?.id;
         if (id) markDeadSession(config, record.window, id);
       }

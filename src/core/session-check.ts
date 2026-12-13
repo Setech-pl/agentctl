@@ -68,7 +68,8 @@ export function markDeadSession(config: Pick<GlobalConfig, 'stateDir'>, window: 
 }
 
 /** The agent's own answer to a resume of a session it no longer has (Codex, Claude). */
-export const NO_SAVED_SESSION = /No saved session found|No conversation found with session ID|session .* not found/i;
+// SESSIONMARK0330: `session <id> not found` names one session ID on one line, not any later "not found" of the screen.
+export const NO_SAVED_SESSION = /No saved session found|No conversation found with session ID|session [\w.:-]+ not found/i;
 
 /** What a fresh start in the same worktree is told before the original task. */
 export function deadSessionNote(agent: string, id: string): string {
