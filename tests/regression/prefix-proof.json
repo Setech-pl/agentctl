@@ -3470,6 +3470,19 @@
       "WATCHHOST0279: a hung remote mirror does not hold status collection; a hung host probe does not block the next sample"
     ]
   },
+  "WATCHOVERLOAD0328": {
+    "rev": "v0.27.16",
+    "outcome": "IMPORT-ERROR",
+    "failed": 4,
+    "passed": 0,
+    "failing": [
+      "WATCHOVERLOAD0328-LOG: a watch log line is appended in place, not by reading and rewriting the whole log",
+      "WATCHOVERLOAD0328: repeated stage timeouts make the watch overloaded; optional stages back off, required ones always run",
+      "WATCHOVERLOAD0328: an overloaded watch still publishes a degraded snapshot, health says degraded (never restart), local starts wait",
+      "WATCHOVERLOAD0328: the owner hears of a degraded watch once per incident (desktop, journal, WALL) and of its end",
+      "WATCHOVERLOAD0328-LOG: a watch log line is appended in place, not by reading and rewriting the whole log"
+    ]
+  },
   "WATCHPEER0319": {
     "rev": "v0.27.13",
     "outcome": "FAILS",

@@ -37,7 +37,7 @@ export function watchSnapshotWarning(at: number, now: number): string | undefine
   if (now - at > WATCH_STALE_MS) return `watch nie odpowiada od ${Math.floor((now - at) / 60_000)} min – agentctl watch --tmux --restart`;
 }
 
-export interface SnapshotTimes { at: number | undefined; publishedAt: number | undefined; degraded: string | undefined }
+export interface SnapshotTimes { at: number | undefined; publishedAt: number | undefined; degraded: string | undefined; /** WATCHOVERLOAD0328: why the watch is overloaded. */ overload?: string | undefined }
 const cached = new Map<string, SnapshotTimes & { version: string }>();
 
 /** BOARDIDLE0318: the three times from one read; a caller that needs more than one asks once (a racy-recent file is not cached). */
@@ -59,7 +59,9 @@ export function snapshotTimes(snap: Record<string, unknown> | null): SnapshotTim
   const at = snap?.version === 1 && Number.isFinite(snap.at) ? snap.at as number : undefined;
   const publishedAt = at !== undefined && snap && Number.isFinite(snap.degraded_at) ? Math.max(at, snap.degraded_at as number) : at;
   const degraded = at !== undefined && snap && typeof snap.degraded === 'string' ? snap.degraded : undefined;
-  return { at, publishedAt, degraded };
+  const load = snap?.overload as { reason?: unknown } | undefined;
+  const overload = at !== undefined && load && typeof load.reason === 'string' ? load.reason : undefined;
+  return { at, publishedAt, degraded, ...(overload ? { overload } : {}) };
 }
 
 /** Share a board parse with readers that only need the times. */

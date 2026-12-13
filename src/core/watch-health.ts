@@ -49,6 +49,8 @@ export interface WatchHealth {
   dataNote?: string;
   /** "Watch: pominięty etap – …" for skipped stages. */
   stepWarning?: string;
+  /** WATCHOVERLOAD0328: the watch is overloaded (stage timeouts, memory pressure): alive, sheds optional stages, holds local starts. */
+  overload?: string;
 }
 
 export interface WatchHealthInput {
@@ -59,6 +61,7 @@ export interface WatchHealthInput {
   resumedAt?: number | undefined;
   sleptMs?: number | undefined;
   alarmMs?: number;
+  overload?: string | undefined;
 }
 
 /** Time since `since` without the sleep the watch noticed after it. */
@@ -69,7 +72,8 @@ const awakeAge = (now: number, since: number, resumedAt: number | undefined, sle
 export function judgeWatch(input: WatchHealthInput, now: number, stepLine?: string): WatchHealth {
   const skipped = [...new Set([...(input.skipped ?? []).map(item => item.step), ...(input.degraded ? [input.degraded] : [])])];
   const sleptMs = input.sleptMs ?? 0;
-  const base = { skipped, restart: false, sleptMs, ...(input.degraded ? { degraded: input.degraded } : {}), ...(stepLine ? { stepWarning: stepLine } : {}) };
+  const base = { skipped, restart: false, sleptMs, ...(input.degraded ? { degraded: input.degraded } : {}), ...(stepLine ? { stepWarning: stepLine } : {}),
+    ...(input.overload ? { overload: input.overload } : {}) };
   if (input.at === undefined) return { ...base, verdict: 'unknown', dataFresh: false };
   const publishedAt = Math.max(input.at, input.publishedAt ?? input.at);
   const dataAgeMs = awakeAge(now, input.at, input.resumedAt, sleptMs);
@@ -77,7 +81,7 @@ export function judgeWatch(input: WatchHealthInput, now: number, stepLine?: stri
   const alarmMs = input.alarmMs ?? DEFAULT_STALE_ALARM_S * 1000;
   const dataFresh = dataAgeMs <= WATCH_STALE_MS;
   const verdict: WatchVerdict = publicationAgeMs > alarmMs ? 'dead' : publicationAgeMs > WATCH_STALE_MS ? 'stale'
-    : !dataFresh || skipped.length > 0 ? 'degraded' : 'ok';
+    : !dataFresh || skipped.length > 0 || input.overload ? 'degraded' : 'ok';
   const warning = publicationAgeMs > WATCH_STALE_MS ? watchSnapshotWarning(now - publicationAgeMs, now) : undefined;
   const dataNote = !warning && !dataFresh ? `Watch działa (publikuje), ale dane są sprzed ${Math.floor(dataAgeMs / 60_000)} min${skipped.length ? ` – pominięty etap: ${skipped.join(', ')}` : ''}.` : undefined;
   return { ...base, verdict, dataAt: input.at, dataAgeMs, publicationAt: publishedAt, publicationAgeMs, dataFresh, restart: verdict === 'dead',
@@ -88,7 +92,7 @@ export function judgeWatch(input: WatchHealthInput, now: number, stepLine?: stri
 export function watchHealth(config: GlobalConfig, now: number, times: SnapshotTimes | undefined = watchSnapshotTimes(config)): WatchHealth {
   const heartbeat = readWatchHeartbeatFile(config);
   return judgeWatch({
-    at: times?.at, publishedAt: times?.publishedAt, degraded: times?.degraded,
+    at: times?.at, publishedAt: times?.publishedAt, degraded: times?.degraded, overload: times?.overload,
     skipped: heartbeat.skipped, resumedAt: heartbeat.resumedAt, sleptMs: heartbeat.sleptMs,
     alarmMs: (config.watch.staleAlarmS ?? DEFAULT_STALE_ALARM_S) * 1000,
   }, now, watchStepWarning(config, now));

@@ -180,7 +180,10 @@ export class RealRunner implements Runner {
   }
 
   async appendFile(file: string, content: string): Promise<void> {
-    await this.writeLocked(file, () => path.basename(file) === 'journal.jsonl' ? appendJournalFile(file, content) : atomicAppendFileAsync(file, content));
+    // WATCHOVERLOAD0328: a log or journal append is one O_APPEND write. The copy-and-replace read and rewrote the whole file (an 11 MB
+    // watch log) with fsync for each line, under the write lock that queue starts also wait for: under load the log alone timed out
+    // every stage. TASK.md (a record with a header) keeps the atomic replace.
+    await this.writeLocked(file, () => path.basename(file) === 'TASK.md' ? atomicAppendFileAsync(file, content) : appendJournalFile(file, content));
   }
 
   async copyFile(src: string, dest: string): Promise<void> {

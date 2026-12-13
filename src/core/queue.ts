@@ -19,6 +19,7 @@ import { heavyBudget, heavyPreviewUsed, heavyWait, isHeavy } from './heavy.ts';
 import { secretRedactor } from './secret-redaction.ts';
 import { activeProviders, perProvider, isActive } from './providers/registry.ts';
 import { commitStart, releaseStarts, reserveStarts, withStartLock } from './start-lock.ts';
+import { watchOverloadHold } from './watch-load.ts';
 import { authorCheckoutBusy, authorTerminal, authorWaitReason, effectiveAfter, findAuthorRecord, repinReview, syncReviewLedger } from './review-gate.ts';
 import { queueFile as promptQueueFile } from './prompt-queue.ts';
 import { closeFailedStartWindow, keepFailedWindow, LaunchExited, saveStartFailureScreen, startFailureScreenFile } from './start-failure.ts';
@@ -1567,6 +1568,15 @@ async function beginStart(ctx: Context, memory: QueueMemory, notifier: Notifier,
     if (memory.held.get(initial.task) !== diskHold) {
       memory.held.set(initial.task, diskHold);
       await opts.log?.(`queue: ${initial.task} ${diskHold}`);
+    }
+    return undefined;
+  }
+  // WATCHOVERLOAD0328: no new local start while the watch is overloaded (stage timeouts, memory pressure); a start on another host goes on.
+  const overload = initial.host ? undefined : watchOverloadHold(config, ctx.runner.now());
+  if (overload) {
+    if (memory.held.get(initial.task) !== overload.replace(/ od \d+ min/, '')) {
+      memory.held.set(initial.task, overload.replace(/ od \d+ min/, ''));
+      await opts.log?.(`queue: ${initial.task} ${overload}`);
     }
     return undefined;
   }

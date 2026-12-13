@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| WATCHOVERLOAD0328 | Under host overload every watch stage timed out each tick, each log line rewrote the whole 11 MB watch log under a lock that failed queue starts, the snapshot never became fresh and the owner saw only one events_since line. | `tests/watchoverload0328.test.ts` (`^WATCHOVERLOAD0328`) | 0.27.17 | cannot run on v0.27.16: the code under test did not exist there (import error) |
 | FIFOHANDOFF0326 | A withdrawn draft could still receive Enter, and an unsafe FIFO handoff could replace an active delivery. | `tests/sendclear0321.test.ts` (`^FIFOHANDOFF0326: a withdrawn draft`) | 0.27.16 | fails on v0.27.15 (1 failing of 1) |
 | SLASHPROOF0326 | Claude slash delivery could confirm an old banner or press Enter into an empty composer. | `tests/sendclear0321.test.ts` (`^SLASHPROOF0326:`) | 0.27.16 | fails on v0.27.15 (1 failing of 1) |
 | SENDCLEAR0321 | `send "/clear"` to Claude stayed confirming forever (no hook, no transcript) and held every later message; withdrawing it only marked it stale. | `tests/sendclear0321.test.ts` (`^SENDCLEAR0321:`) | 0.27.16 | fails on v0.27.10 (3 failing of 6) |

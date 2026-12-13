@@ -49,6 +49,7 @@ export const QUARANTINE: QuarantineEntry[] = [];
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'WATCHOVERLOAD0328', fixedIn: '0.27.17', symptom: 'Under host overload every watch stage timed out each tick, each log line rewrote the whole 11 MB watch log under a lock that failed queue starts, the snapshot never became fresh and the owner saw only one events_since line.', scenarios: [s('watchoverload0328.test.ts', '^WATCHOVERLOAD0328')] },
   { id: 'FIFOHANDOFF0326', fixedIn: '0.27.16', symptom: 'A withdrawn draft could still receive Enter, and an unsafe FIFO handoff could replace an active delivery.', scenarios: [s('sendclear0321.test.ts', '^FIFOHANDOFF0326: a withdrawn draft')] },
   { id: 'SLASHPROOF0326', fixedIn: '0.27.16', symptom: 'Claude slash delivery could confirm an old banner or press Enter into an empty composer.', scenarios: [s('sendclear0321.test.ts', '^SLASHPROOF0326:')] },
   { id: 'SENDCLEAR0321', fixedIn: '0.27.16', proofAgainst: 'v0.27.10', symptom: '`send "/clear"` to Claude stayed confirming forever (no hook, no transcript) and held every later message; withdrawing it only marked it stale.', scenarios: [s('sendclear0321.test.ts', '^SENDCLEAR0321:')] },
