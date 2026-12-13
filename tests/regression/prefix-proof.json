@@ -1387,6 +1387,18 @@
       "HOTSCAN0295: settled panes skip capture and changed panes and reports appear in the next sweep"
     ]
   },
+  "IDENTITYPROBE0330": {
+    "rev": "fda7dced6262c70e7ec69082b98e7aee1c83a537",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "IDENTITYPROBE0330: a failed probe of the own start is not repeated for every write lock",
+      "IDENTITYPROBE0330: the watch's own start reservations are read without probing its own identity",
+      "IDENTITYPROBE0330: a failed probe of the own start is not repeated for every write lock",
+      "IDENTITYPROBE0330: the watch's own start reservations are read without probing its own identity"
+    ]
+  },
   "L1": {
     "rev": "v0.19.0",
     "outcome": "IMPORT-ERROR",

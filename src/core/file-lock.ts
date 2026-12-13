@@ -31,7 +31,18 @@ export function processIdentity(pid: number): { start: string; zombie: boolean }
   return undefined;
 }
 let ownStart: string | undefined;
-const selfStart = (): string | undefined => ownStart ??= processIdentity(process.pid)?.start;
+let ownStartTriedAt = -Infinity;
+/**
+ * IDENTITYPROBE0330: the probe is synchronous (macOS: `ps`, up to 2 s) and every state write lock records the result; a failed probe
+ * waits a minute before it is tried again instead of running again for every lock of an overloaded host.
+ */
+const selfStart = (): string | undefined => {
+  if (ownStart !== undefined) return ownStart;
+  const now = Date.now();
+  if (now - ownStartTriedAt < 60_000) return undefined;
+  ownStartTriedAt = now;
+  return ownStart = processIdentity(process.pid)?.start;
+};
 /** The start identity of this process, recorded next to its PID wherever a later process must tell it from a recycled PID. */
 export const currentProcessStart = (): string | undefined => selfStart();
 
@@ -40,6 +51,8 @@ export const currentProcessStart = (): string | undefined => selfStart();
  * process (other start time, e.g. after a reboot) or is a zombie is not it. Without a recorded start only the PID is checked.
  */
 export function holderAlive(pid: number, start: string | undefined): boolean {
+  // IDENTITYPROBE0330: this process (the watch reading its own reservations) needs no probe; another start with its PID was an earlier process.
+  if (pid === process.pid) { const own = selfStart(); return !start || !own || own === start; }
   try { process.kill(pid, 0); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false; }
   if (!start) return true;
   const identity = processIdentity(pid);
