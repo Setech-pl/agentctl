@@ -164,7 +164,7 @@ export async function appendRecordAsync(file: string, record: string): Promise<v
   } finally { await handle.close(); }
 }
 
-/** For the append-only JSONL journal, with its writer lock held. Existing complete lines survive a failed append. */
+/** For append-only files (the JSONL journal, the watch log), with the writer lock held. Existing complete lines survive a failed append. */
 export async function appendJournalFile(file: string, content: string): Promise<void> {
   const {O_APPEND, O_CREAT, O_NOFOLLOW, O_RDWR} = fs.constants;
   const handle = await fs.promises.open(file, O_APPEND | O_CREAT | O_NOFOLLOW | O_RDWR, 0o600);

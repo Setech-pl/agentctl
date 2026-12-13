@@ -305,7 +305,7 @@ CLI arguments and options are generated in [commands.md](commands.md). MCP argum
 | `peek` | read | `as?`, `task`, `lines?` |
 | `list_reports` | read | `as?`, `all?`, `detail?` |
 | `get_report` | read | `as?`, `task`, `mark_pulled?`, `detail?`, `mode?`, `section?`, `byte_offset?`, `offset?`, `limit?` |
-| `pull_ready` | read | `as?`, `cohort?`, `all?`, `detail?`, `mode?`, `ack?`, `cursor?`, `offset?`, `limit?` |
+| `pull_ready` | read | `as?`, `cohort?`, `all_chats?`, `all?`, `detail?`, `mode?`, `ack?`, `cursor?`, `offset?`, `limit?` |
 | `task_spec` | read | `as?`, `task` |
 | `queue_list` | read | `as?`, `cohort?`, `format?`, `detail?` |
 | `cohort_list` | read | `as?`, `all?` |
@@ -344,8 +344,8 @@ CLI arguments and options are generated in [commands.md](commands.md). MCP argum
 | `report` | read | `as?`, `task` |
 | `queue_retry` | write | `as?`, `task?`, `confirm?`, `preview_token?` |
 | `queue_up` | write | `as?`, `task?`, `confirm?`, `preview_token?` |
-| `queue_pause` | write | `as?`, `confirm?`, `preview_token?` |
-| `queue_resume` | write | `as?`, `confirm?`, `preview_token?` |
+| `queue_pause` | write | `as?`, `reason?`, `confirm?`, `preview_token?` |
+| `queue_resume` | write | `as?`, `cohort?`, `own_chat?`, `reason?`, `confirm?`, `preview_token?` |
 | `unblock` | write | `as?`, `task?`, `drop_after?`, `confirm?`, `preview_token?` |
 | `cohort_add` | write | `as?`, `cohort?`, `tasks?`, `confirm?`, `preview_token?` |
 | `cohort_remove` | write | `as?`, `tasks?`, `confirm?`, `preview_token?` |
@@ -379,6 +379,8 @@ CLI arguments and options are generated in [commands.md](commands.md). MCP argum
 - `new`: `--dry-run`, `--json`, `--reuse`, `--agent &lt;agent&gt;`, `--no-switch`, `--no-agent`, `--no-wait-trust`, `--clip`, `-y, --yes`, `--cohort &lt;name&gt;`
 - `queue`: `--clip`, `--agent &lt;agent&gt;`, `-y, --yes`, `--json`, `--cohort &lt;name&gt;`
 - `queue list`: `--json`, `--cohort &lt;name&gt;`
+- `queue pause`: `--reason &lt;text&gt;`
+- `queue resume`: `--cohort &lt;name&gt;`, `--chat &lt;name&gt;`, `--reason &lt;text&gt;`
 - `unblock`: `--drop-after &lt;task&gt;`
 - `cohort list`: `--json`, `--all`
 - `cohort show`: `--json`
@@ -413,7 +415,7 @@ CLI arguments and options are generated in [commands.md](commands.md). MCP argum
 - `config downgrade-check`: `--to &lt;version&gt;`
 - `upgrade-health`: `--expect &lt;version&gt;`, `--since &lt;ms&gt;`
 - `canary`: `--from &lt;home&gt;`, `--minutes &lt;minutes&gt;`
-- `watch`: `--tmux`, `--restart`, `--no-status-line`, `--supervise`
+- `watch`: `--tmux`, `--restart`, `--no-status-line`, `--health`, `--json`, `--supervise`
 - `board`: `--restart`, `--tmux`
 - `report`: `--from &lt;path&gt;`, `--force`, `--json`, `--dry-run`
 - `away status`: `--json`

@@ -327,7 +327,10 @@ it('W110-MCP-AGE: a recent complete snapshot still serves full queue and limits 
 
 it('WATCHDEAD0279: a watch snapshot older than watch.stale_alarm_s is the first line of status, events_since, doctor and board; one notification per incident', async () => {
   const config = makeConfig(scratch.sub('watch-dead'), 'watch: {stale_alarm_s: 300}\n');
-  const runner = new DiskRunner({dryRun: false, respond: new FakeTmux().respond});
+  // The tmux session lives (only the watch died); a lost tmux server is TMUXLOSS0328.
+  const tmux = new FakeTmux(config.session);
+  tmux.add('board');
+  const runner = new DiskRunner({dryRun: false, respond: tmux.respond});
   const ctx = new Context(runner, config, () => {});
   const notices: string[] = [];
   const deps = {context: () => ctx, notify: async (text: string) => { notices.push(text); }};

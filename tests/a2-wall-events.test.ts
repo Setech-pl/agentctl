@@ -67,3 +67,28 @@ it('A2: known chat receives the open inbox even when task reads exhaust the resp
   try { const result = await pending; assert.match(result.text, /WALL do Ciebie \(open\)/); assert.ok(result.text.includes(`${m.id}: Read me under load (0h)`), result.text); }
   finally {release();}
 });
+
+it('PULLSCOPE0329: pull_ready without a cohort takes and acknowledges only the calling chat\'s reports; all_chats takes the rest', async () => {
+  const fs = await import('node:fs'), path = await import('node:path');
+  const { readTaskRecord } = await import('../src/core/taskstore.ts');
+  const config = makeConfig(scratch.sub('pullscope0329'), 'wall:\n  chats:\n    nc: {channels: [nc, agentctl]}\n    hems: {channels: [hems, agentctl]}\n');
+  const runner = new DiskRunner({dryRun: false, respond: new FakeTmux().respond});
+  const ctx = new Context(runner, config, () => {});
+  for (const [task, owner] of [['OWN-1', 'chat:nc'], ['OTHER-1', 'chat:hems']] as const) {
+    const record = seedTask(config, task, {owner});
+    fs.mkdirSync(path.dirname(record.report), {recursive: true});
+    fs.writeFileSync(record.report, `Werdykt: PASS\nReport of ${task}.\n<!-- agentctl:report-end -->\n`, {flag: 'w'});
+    fs.utimesSync(record.report, new Date(Date.now() - 600_000), new Date(Date.now() - 600_000));
+  }
+  const deps = {context: () => ctx, notify: async () => {}};
+  const pull = MCP_TOOLS.find(tool => tool.name === 'pull_ready')!;
+  const mine = await pull.run(deps, {as: 'chat:nc', ack: true});
+  assert.match(mine.text, /OWN-1/);
+  assert.doesNotMatch(mine.text, /OTHER-1/);
+  await mine.onDelivered?.();
+  assert.equal(readTaskRecord(config, 'other-1')?.pulled, undefined, 'another chat\'s report stays new');
+  const again = await pull.run(deps, {as: 'chat:nc'});
+  assert.match(again.text, /1 new report of other chats not included \(scope chat:nc; all_chats: true takes them\)/);
+  const every = await pull.run(deps, {as: 'chat:nc', all_chats: true});
+  assert.match(every.text, /OTHER-1/);
+});

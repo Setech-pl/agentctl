@@ -7,6 +7,7 @@ import { directReportRows } from './direct-reports.ts';
 import { deliverReportFields, deferReportPage, deliverReportOutputs } from './report-delivery.ts';
 import { gcLocation, pathsOverlap } from './start-paths.ts';
 import { trashOwners } from './trash.ts';
+import { requestedAppliedNote } from './matrix.ts';
 import { chatOwner, effectiveChatCeilings, quotaWarnings } from './chat-quotas.ts';
 import { accountTasks, taskNames } from './task-accounting.ts';
 import { planRemoteGc } from './host-gc.ts';
@@ -110,7 +111,7 @@ import { archiveDir, listArchivedRecords, listTaskRecords, readTaskRecord, readT
 import type { TaskRecord } from './taskstore.ts';
 import { computeStats, markTask, parseResult, RESULTS, selectHistory } from './history.ts';
 import { collectUsage, renderUsage } from './usage-report.ts';
-import { planResume, resumeTasks } from './resume.ts';
+import { planResume, resumedOk, resumeOutcomeText, resumeTasks } from './resume.ts';
 import { planGc, renderGc, gcResultLine, gcView } from './gc.ts';
 import { chatEventScope, collectEvents, renderEvents } from './chat-events.ts';
 import { QUOTA_DECISION_HINT, applySetLimits, chatUsageLine, collectLimits, compactLimits, holdText, parseHoldInput, planSetLimits, readReservations, releasePlaces, reservationLines, reservePlaces } from './limits.ts';
@@ -625,7 +626,8 @@ async function runResume(deps: McpDeps, args: { tasks?: string[] | undefined; al
     if (plan.items.length === 0) return { text: plan.summary.join('\n'), executed: false, announce: '' };
     if (!args.confirm) return { text: `${plan.summary.join('\n')}\n\nNot resumed yet. Show this to the user and ask; if they agree, call resume again with the same arguments and confirm: true.`, executed: false, announce: '' };
     const results = await resumeTasks(ctx, plan, { self: deps.self });
-    return { text: `Resumed: ${results.map((r) => r.task).join(', ')}\n${lines.join('\n')}`.trim(), executed: true, announce: `resume ${results.map((r) => r.task).join(', ')}` };
+    const resumed = results.filter(resumedOk);
+    return { text: `${resumeOutcomeText(results).join('\n')}\n${lines.join('\n')}`.trim(), executed: resumed.length > 0, announce: `resume ${resumed.map((r) => r.task).join(', ')}` };
   });
 }
 
@@ -946,11 +948,18 @@ async function runGetReport(deps: McpDeps, args: { task: string; section?: strin
   return { ...render(r, acknowledge), onDelivered: delivered };
 }
 
-async function runPullReady(deps: McpDeps, args: { cohort?: string | undefined; all?: boolean | undefined; mode?: string; detail?: boolean; offset?: number; limit?: number; ack?: boolean; cursor?: string } = {}): Promise<ToolResult> {
+async function runPullReady(deps: McpDeps, args: { cohort?: string | undefined; all?: boolean | undefined; mode?: string; detail?: boolean; offset?: number; limit?: number; ack?: boolean; cursor?: string; as?: string; all_chats?: boolean } = {}): Promise<ToolResult> {
   const ctx = deps.context(() => {});
   const everyRow = directReportRows(ctx);
-  const rows = args.cohort === undefined ? everyRow : cohortRows(everyRow, findCohort(ctx.config, args.cohort).name);
-  const scope = `${args.cohort ?? ''}:${Boolean(args.all)}:${args.detail ? 'full' : args.mode ?? 'summary'}`;
+  // PULLSCOPE0329: without a cohort, a chat takes (and acknowledges) only its own reports, as events_since shows them; all_chats: true takes every chat's.
+  let who: WallIdentity;
+  try { who = wallIdentity(ctx.config, { as: args.as, client: deps.clientId }); } catch { who = { id: 'unknown', kind: 'unknown' }; }
+  const chat = args.cohort !== undefined || args.all_chats ? undefined : who.kind === 'chat' ? who.id : args.as?.startsWith('chat:') ? chatOwner(args.as) : undefined;
+  const own = chat ? everyRow.filter(chatEventScope(ctx.config, chat)) : everyRow;
+  const rows = args.cohort === undefined ? own : cohortRows(everyRow, findCohort(ctx.config, args.cohort).name);
+  const others = chat ? selectReady(everyRow, Boolean(args.all)).length - selectReady(own, Boolean(args.all)).length : 0;
+  const othersNote = others > 0 ? `\n${others} new report${others === 1 ? '' : 's'} of other chats not included (scope ${chat}; all_chats: true takes them).` : '';
+  const scope = `${args.cohort ?? ''}:${chat ?? '*'}:${Boolean(args.all)}:${args.detail ? 'full' : args.mode ?? 'summary'}`;
   let snapshots = reportSelections.get(deps); if (!snapshots) { snapshots = new Map(); reportSelections.set(deps, snapshots); }
   let selection = snapshots.get(scope);
   if (snapshots.size > 64) snapshots.delete(snapshots.keys().next().value!);
@@ -958,7 +967,7 @@ async function runPullReady(deps: McpDeps, args: { cohort?: string | undefined; 
   let offset = args.offset ?? 0;
   if (args.cursor) { const [id, index] = args.cursor.split(':'); if (id !== selection.id || !/^\d+$/.test(index ?? '')) throw new AgentctlError('expired or invalid report selection cursor; restart from offset 0'); offset = Number(index); }
   const chosen = selection.rows.slice(offset, offset + (args.limit ?? 100));
-  if (chosen.length === 0) return ok(noReadyMessage(rows));
+  if (chosen.length === 0) return ok(`${noReadyMessage(rows)}${othersNote}`);
   if (chosen.some(row => { const current = rows.find(r => r.task === row.task); return !current || current.report !== 'yes' || current.attemptId !== row.attemptId; })) throw new AgentctlError('report selection changed; restart at offset 0 before acknowledging');
 
   for (const row of chosen) {
@@ -1290,7 +1299,8 @@ function acceptedOrders(ctx: Context, raws: RawSpec[], planned: AcceptedOrder[] 
   return raws.map((raw) => plannedOrder({ ...resolveSpec(raw, { config: ctx.config, owner }), ...(owner ? {owner} : {}) }));
 }
 export function plannedOrder(s: ResolvedSpec): AcceptedOrder {
-  return { task: s.task, ...(s.owner ? {owner: s.owner} : {}), agent: s.agent, model: s.model, effort: s.effort, priority: s.priority, after: s.after, ...(s.afterVerdicts ? { afterVerdicts: s.afterVerdicts } : {}), ...(s.reviewOf ? { reviewOf: s.reviewOf } : {}), ...(s.cohort ? { cohort: s.cohort } : {}) };
+  const note = requestedAppliedNote({ ...s, modelClass: s.modelClass });
+  return { task: s.task, ...(s.owner ? {owner: s.owner} : {}), agent: s.agent, model: s.model, effort: s.effort, ...(note && !s.switchedBy ? { orderNote: note.trim() } : {}), priority: s.priority, after: s.after, ...(s.afterVerdicts ? { afterVerdicts: s.afterVerdicts } : {}), ...(s.reviewOf ? { reviewOf: s.reviewOf } : {}), ...(s.cohort ? { cohort: s.cohort } : {}) };
 }
 
 /** Preview metadata that is already in the spec/config, with no runtime census. */
@@ -1349,10 +1359,12 @@ async function runNew(deps: McpDeps, args: NewMcpArgs): Promise<ToolResult> {
           'Nothing was started. Start the watcher ("agentctl watch --tmux" in a terminal, or from the board), then call new again with a fresh preview. A start from the terminal ("agentctl new") runs in place.',
         );
       }
-      const { added, existing } = await acceptSpecs(ctx, raws, acceptedOrders(ctx, raws, args._planned, orderOwner(ctx.config, args.as, deps.clientId)), { direct: { noAgent: Boolean(args.no_agent) }, reuse: Boolean(args.reuse), ...(args._confirmation ? { confirmation: args._confirmation } : {}), ...(args.agent ? { agent: args.agent } : {}) });
+      const newOrders = acceptedOrders(ctx, raws, args._planned, orderOwner(ctx.config, args.as, deps.clientId));
+      const applied = (task: string) => { const note = newOrders.find(o => o.task === task)?.orderNote; return note ? `; ${note}` : ''; };
+      const { added, existing } = await acceptSpecs(ctx, raws, newOrders, { direct: { noAgent: Boolean(args.no_agent) }, reuse: Boolean(args.reuse), ...(args._confirmation ? { confirmation: args._confirmation } : {}), ...(args.agent ? { agent: args.agent } : {}) });
       if (existing.length > 0) return { text: existing.map((e) => directStartText(ctx.config, e, ctx.runner.now())).join('\n'), executed: false, announce: '' };
       return {
-        text: `Registered: ${added.map((e) => `${e.task} (${e.agent} ${e.model}/${e.effort})`).join('; ')} – starting. The ${args.no_agent ? 'worktrees are prepared' : 'task starts'} in the watcher, not in this call: at its next tick (about ${ctx.config.watch.interval} s) it validates the spec, then the checkout, any setup${args.no_agent ? '' : ' and the window'} run there and survive a restart of this server or of the app. ` +
+        text: `Registered: ${added.map((e) => `${e.task} (${e.agent} ${e.model}/${e.effort}${applied(e.task)})`).join('; ')} – starting. The ${args.no_agent ? 'worktrees are prepared' : 'task starts'} in the watcher, not in this call: at its next tick (about ${ctx.config.watch.interval} s) it validates the spec, then the checkout, any setup${args.no_agent ? '' : ' and the window'} run there and survive a restart of this server or of the app. ` +
           `Follow it with events_since (SETUP, START, BŁĄD STARTU) and status/queue_list. A spec the watcher refuses, or a failed start, leaves the task failed with its reason in queue_list and an event; queue_retry tries again. Calling new again for the same task does not start it twice.`,
         executed: true,
         announce: `new ${added.map((e) => e.task).join(', ')}`,
@@ -1415,9 +1427,11 @@ async function runQueue(deps: McpDeps, args: { as?: string; replace?: boolean; _
     if (args.confirm) {
       // P93: durable registration is the response boundary. The confirm records the accepted specs and answers; the watcher validates them at its
       // next tick (git, tmux and the task records are its work), then they wait in the line; a refused spec fails with its reason and an event.
-      const { added } = await acceptSpecs(ctx, raws, acceptedOrders(ctx, raws, args._planned, owner), { ...opts, ...(args._confirmation ? { confirmation: args._confirmation } : {}) });
+      const queueOrders = acceptedOrders(ctx, raws, args._planned, owner);
+      const { added } = await acceptSpecs(ctx, raws, queueOrders, { ...opts, ...(args._confirmation ? { confirmation: args._confirmation } : {}) });
+      const appliedLines = queueOrders.flatMap(o => o.orderNote ? [`${o.task}: ${o.agent} ${o.model}/${o.effort}; ${o.orderNote}`] : []);
       return {
-        text: `Queued: ${added.map((e) => e.task).join(', ')} (accepted). The watcher validates the spec${added.length > 1 ? 's' : ''} at its next tick (about ${ctx.config.watch.interval} s) and then they start by themselves while "agentctl watch" runs, when a window of their provider is free. queue_list shows "${ACCEPTED_TEXT}" until then; a spec it refuses shows as failed there with its reason and an event.`,
+        text: `Queued: ${added.map((e) => e.task).join(', ')} (accepted).${appliedLines.length ? `\n${appliedLines.join('\n')}\n` : ''} The watcher validates the spec${added.length > 1 ? 's' : ''} at its next tick (about ${ctx.config.watch.interval} s) and then they start by themselves while "agentctl watch" runs, when a window of their provider is free. queue_list shows "${ACCEPTED_TEXT}" until then; a spec it refuses shows as failed there with its reason and an event.`,
         executed: true,
         announce: `queue ${added.map((e) => e.task).join(', ')}`,
         data: { tasks: added.map((e) => ({ task: e.task, state: 'accepted' })) },
@@ -1597,10 +1611,10 @@ export const MCP_TOOLS: McpToolDef[] = [
     kind: 'read',
     description:
       'Default: concise verdict, decisions, actions and final Polish summary only (not pulled); detail: true or mode: full includes checks and complete report bodies; ack: true attests full read elsewhere. Summary excerpts (small reports delivered whole; larger excerpts up to 1500 characters each, bounded by mcp.max_response_kb) with task, path, size, first-line verdict and SHA/branch when present. mode: full returns complete report bodies through bounded response_page fragments; offset/limit paginate report selection. Pulled is recorded only after contiguous complete delivery. All reports that are ready and not yet pulled, each under a header with the task and agent, in one answer; they are then marked as pulled (the only thing this tool changes, in agentctl\'s own state). ' +
-      'Use it at the START of discussing the results of finished tasks, instead of asking the user to paste reports. A second call returns only reports that arrived since. cohort: only the reports of that cohort (the others stay new). Cancelled tasks are never included.',
-    input: { cohort: cohortArg.optional(), all: z.boolean().optional(), detail: z.boolean().optional(), mode: z.enum(['summary', 'full']).optional(), ack: z.boolean().optional().describe('Explicitly attest that the full reports were read elsewhere; independent of mark.'), cursor: z.string().max(200).optional(), offset: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(100).optional() },
+      'Use it at the START of discussing the results of finished tasks, instead of asking the user to paste reports. A second call returns only reports that arrived since. Without cohort a chat (as: "chat:<name>" or its mapped client) takes only its own reports; all_chats: true takes the reports of every chat. cohort: only the reports of that cohort (the others stay new). Cancelled tasks are never included.',
+    input: { cohort: cohortArg.optional(), as: wallAsArg, all_chats: z.boolean().optional().describe('Take the new reports of every chat, not only the calling chat\'s own (default false).'), all: z.boolean().optional(), detail: z.boolean().optional(), mode: z.enum(['summary', 'full']).optional(), ack: z.boolean().optional().describe('Explicitly attest that the full reports were read elsewhere; independent of mark.'), cursor: z.string().max(200).optional(), offset: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(100).optional() },
     annotations: { title: 'Take all new reports', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
-    run: (deps, args) => guarded(() => runPullReady(deps, args as { cohort?: string; all?: boolean })),
+    run: (deps, args) => guarded(() => runPullReady(deps, args as { cohort?: string; all?: boolean; as?: string; all_chats?: boolean })),
   }),
   def({
     name: 'task_spec',
@@ -1906,8 +1920,12 @@ MCP_TOOLS.push(
   extraRead('report', 'report <TASK>', 'Inspect report location and candidates', { task: taskArg }, async (ctx, a) => reportInfo(ctx, a.task as string)),
   extraWrite('queue_retry', 'queue retry <TASK>', 'Retry a failed queue start after reading its error and checking residue', { task: taskArg }, async (ctx, a) => retryEntry(ctx, a.task)),
   extraWrite('queue_up', 'queue up <TASK>', 'Move a waiting task to the front of its priority class', { task: taskArg }, async (ctx, a) => moveToFront(ctx, a.task)),
-  extraWrite('queue_pause', 'queue pause', 'Pause automatic queue starts', {}, async (ctx) => ({ changed: await setPaused(ctx, true) })),
-  extraWrite('queue_resume', 'queue resume', 'Resume automatic queue starts', {}, async (ctx) => ({ changed: await setPaused(ctx, false) })),
+  extraWrite('queue_pause', 'queue pause', 'Pause automatic queue starts (an event says who and why)', { reason: optionalText, as: wallAsArg }, async (ctx, a, deps) => ({ changed: await setPaused(ctx, true, { by: `mcp ${a.as ?? deps.clientId ?? 'client'}`, ...(a.reason ? { reason: a.reason as string } : {}) }) })),
+  extraWrite('queue_resume', 'queue resume [--cohort <name>] [--chat <name>]', 'Resume automatic queue starts. With cohort, or own_chat: true (the calling chat), only that work starts and the rest stays paused; with neither, the whole queue resumes', { cohort: optionalText, own_chat: z.boolean().optional(), reason: optionalText, as: wallAsArg }, async (ctx, a, deps) => {
+    const owner = a.own_chat ? orderOwner(ctx.config, a.as as string | undefined, deps.clientId) : undefined;
+    if (a.own_chat && !owner) throw new AgentctlError('own_chat: the calling chat is unknown', 'Pass as: "chat:<name>" (wall.chats), or resume a cohort.');
+    return { changed: await setPaused(ctx, false, { by: `mcp ${a.as ?? deps.clientId ?? 'client'}`, ...(a.cohort ? { cohort: a.cohort as string } : {}), ...(owner ? { owner } : {}), ...(a.reason ? { reason: a.reason as string } : {}) }) };
+  }),
   extraWrite('unblock', 'unblock <TASK> [--drop-after <TASK>]', 'Resume after remounting the volume, or remove blocked dependencies', { task: taskArg, drop_after: optionalText }, async (ctx, a) => unblockEntry(ctx, a.task, { dropAfter: a.drop_after })),
   extraWrite('cohort_add', 'cohort add <NAME> <TASKS...>', 'Put existing tasks in a cohort', { cohort: cohortArg, tasks: z.array(taskArg).min(1).max(100) }, async (ctx, a) => setCohortOf(ctx, a.tasks, await touchCohort(ctx, a.cohort))),
   extraWrite('cohort_remove', 'cohort remove <TASKS...>', 'Remove cohort membership', { tasks: z.array(taskArg).min(1).max(100) }, async (ctx, a) => setCohortOf(ctx, a.tasks, undefined)),
@@ -2314,7 +2332,7 @@ async function confirmationScope(ctx: Context, name: string, args: Record<string
     if (entry.status !== 'failed') throw new AgentctlError(`${entry.task} is ${entry.status}, not failed or queued`);
     if (entry.autoReview) entry = await rebuildAutoReview(ctx, entry, { write: false });
     const spec = resolveSpec(splitSpecs(entry.spec, 'queue retry')[0]!, { config: ctx.config });
-    await checkRetryWorktrees(ctx.runner, spec.repos);
+    await checkRetryWorktrees(ctx.runner, spec.repos, { ctx, task: entry.task, preview: true });
     return { queue: [entry] };
   }
   if (name === 'manager_start' || name === 'manager_stop') return { manager: await managerView(ctx) };
@@ -3062,7 +3080,7 @@ for (const tool of MCP_TOOLS) {
 /** Identity is accepted uniformly. Tools that do not consume it keep it out of confirmation hashes. */
 for (const tool of MCP_TOOLS) {
   tool.input = {as: z.string().max(81).optional().describe('Caller identity for WALL/events; accepted and ignored elsewhere.'), ...tool.input};
-  if (tool.name.startsWith('wall_') || chatUsageTools.has(tool.name) || ['events_since', 'new', 'queue', 'set_limits', 'gc'].includes(tool.name)) continue;
+  if (tool.name.startsWith('wall_') || chatUsageTools.has(tool.name) || ['events_since', 'new', 'queue', 'set_limits', 'gc', 'pull_ready', 'queue_pause', 'queue_resume'].includes(tool.name)) continue;
   const run = tool.run;
   tool.run = (deps, args) => {const {as: _as, ...input} = args; return run(deps, input);};
 }

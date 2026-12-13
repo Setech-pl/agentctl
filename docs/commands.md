@@ -26,8 +26,8 @@ Task IDs are case-insensitive and a unique prefix is enough for `attach`, `peek`
 | [`queue rm`](#agentctl-queue-rm) | Take a task out of the queue (a waiting or a failed one): the same as "agentctl cancel" for a queued task, without a reason. The task is then cancelled. |
 | [`queue up`](#agentctl-queue-up) | Move a waiting task to the front of the line (tasks with priority: high still go first). |
 | [`queue retry`](#agentctl-queue-retry) | Put a failed task back at the end of the line, or clear the hold of a queued task (WSTRZYMANE); it is tried once more (over the worktree the failed start left; a window the failed start kept open is closed first, its saved screen stays). |
-| [`queue pause`](#agentctl-queue-pause) | Stop starting queued tasks (running tasks are not touched; adding and listing still work). |
-| [`queue resume`](#agentctl-queue-resume) | Let the queue start tasks again. |
+| [`queue pause`](#agentctl-queue-pause) | Stop starting queued tasks (running tasks are not touched; adding and listing still work). The pause is an event with who and why. |
+| [`queue resume`](#agentctl-queue-resume) | Let the queue start tasks again; with --cohort or --chat only that work starts and the rest stays paused. |
 | [`unblock`](#agentctl-unblock) | Let a blocked queued task go on after remounting its volume, or drop the blocked dependencies from its "after". |
 | [`cohort`](#agentctl-cohort) | Cohorts: tasks grouped under a name you chose ("cohort: \<name>" in a spec, or --cohort). A task without a name belongs to no cohort. Without a subcommand: list. |
 | [`cohort list`](#agentctl-cohort-list) | The cohorts: how many tasks each has by state (active, queued, reports, closed, cancelled) and since when. |
@@ -57,7 +57,7 @@ Task IDs are case-insensitive and a unique prefix is enough for `attach`, `peek`
 | [`wall reply`](#agentctl-wall-reply) | Reply to a message in its channel (kind answer by default). An answer to an open question marks it answered. |
 | [`wall status`](#agentctl-wall-status) | Record a new status of a message (the history stays). The owner closes decision-request and contract-change; see who set each status with "wall read --id". |
 | [`usage`](#agentctl-usage) | Token usage of the tasks and the state of the plans: per provider the limit used (5 h and weekly window, with the reset) and the tokens today and in the period, the active tasks with their tokens, the cohorts. What a provider does not tell is n/d. |
-| [`resume`](#agentctl-resume) | Reopen a task with its saved worktrees under the same ID. Takes up the saved conversation when one exists, and resends the original prompt if a dead launch established no session. Keeps the provider, model and effort. Tasks whose report is ready are left alone unless --all. Shows the list and asks y/N first. |
+| [`resume`](#agentctl-resume) | Reopen a task with its saved worktrees under the same ID. Takes up the saved conversation when one exists, and resends the original prompt if a dead launch established no session or the saved session is gone (then with a note to recover the work of the previous attempt first). Keeps the provider, model and effort. Tasks whose report is ready are left alone unless --all. Shows the list and asks y/N first. |
 | [`up`](#agentctl-up) | Start of the day: make sure the watcher and the board run in the agentctl session (never a second copy; with manager.autostart the manager too), say which tasks can be resumed, and go to the board (attach, or switch inside tmux). Without a terminal it only prints the command to attach. |
 | [`mark`](#agentctl-mark) | Record the result the user judged. Multiple tasks require a preview and confirmation. |
 | [`dataset`](#agentctl-dataset) | Read-only benchmark datasets |
@@ -474,11 +474,15 @@ agentctl queue retry TASK-42             # after a failed start: back at the end
 
 ## agentctl queue pause
 
-Stop starting queued tasks (running tasks are not touched; adding and listing still work).
+Stop starting queued tasks (running tasks are not touched; adding and listing still work). The pause is an event with who and why.
 
 ```
 agentctl queue pause [options]
 ```
+
+| Option | Meaning | Notes |
+|---|---|---|
+| `--reason <text>` | why (shown in the event and in queue list) |  |
 
 Examples:
 
@@ -488,11 +492,17 @@ agentctl queue pause                  # nothing new starts; running tasks are no
 
 ## agentctl queue resume
 
-Let the queue start tasks again.
+Let the queue start tasks again; with --cohort or --chat only that work starts and the rest stays paused.
 
 ```
 agentctl queue resume [options]
 ```
+
+| Option | Meaning | Notes |
+|---|---|---|
+| `--cohort <name>` | resume only this cohort |  |
+| `--chat <name>` | resume only the tasks of this chat (wall.chats name) |  |
+| `--reason <text>` | why (shown in the event) |  |
 
 Examples:
 
@@ -1140,7 +1150,7 @@ agentctl usage --clip                  # Markdown table to the clipboard
 
 ## agentctl resume
 
-Reopen a task with its saved worktrees under the same ID. Takes up the saved conversation when one exists, and resends the original prompt if a dead launch established no session. Keeps the provider, model and effort. Tasks whose report is ready are left alone unless --all. Shows the list and asks y/N first.
+Reopen a task with its saved worktrees under the same ID. Takes up the saved conversation when one exists, and resends the original prompt if a dead launch established no session or the saved session is gone (then with a note to recover the work of the previous attempt first). Keeps the provider, model and effort. Tasks whose report is ready are left alone unless --all. Shows the list and asks y/N first.
 
 ```
 agentctl resume [options] [tasks...]
@@ -1647,6 +1657,8 @@ agentctl watch [options]
 | `--tmux` | run it in window "watch" of the agentctl session (created if missing) instead of here; also shows the task counts in the status bar of that session |  |
 | `--restart` | with --tmux: restart the window identified by its stable role |  |
 | `--no-status-line` | with --tmux: leave the status bar of the session alone |  |
+| `--health` | print the health verdict of the running watch (ok, degraded, unknown, stale, dead) and exit 0/1/2/3/4; an external watchdog restarts only on dead (exit 4) |  |
+| `--json` | with --health: print the verdict as JSON |  |
 | `--supervise` | run the tmux watch supervisor |  |
 
 Examples:

@@ -257,6 +257,16 @@
       "BOARDSNAP0297: a stale watch snapshot shows the stale marker and never starts a collection loop"
     ]
   },
+  "CAPSTALE0329": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "CAPSTALE0329: a stored stale capacity label ages with the snapshot and never says \"no active session\" while tasks of the provider run",
+      "CAPSTALE0329: a stored stale capacity label ages with the snapshot and never says \"no active session\" while tasks of the provider run"
+    ]
+  },
   "CLAUDEHOOK0266": {
     "rev": "v0.26.3",
     "outcome": "FAILS",
@@ -268,6 +278,32 @@
       "CLAUDEHOOK0266-DELIVERY: Claude 2.1.332 with no hook event at all: the first prompt is pasted on screen readiness and confirmed by its transcript",
       "CLAUDEHOOK0266-DELIVERY: on an SSH host without hook receipts the mirror returns only the transcript that holds this attempt",
       "CLAUDEHOOK0266-SETTINGS: generated Claude settings hold only command hooks (SessionStart included) that 2.1.323 and 2.1.332 accept; foreign prompt-type SessionStart hooks are named at start"
+    ]
+  },
+  "CODEXSESSION0328": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 1,
+    "failing": [
+      "CODEXSESSION0328: a Codex session that no longer exists is not resumed; the task starts afresh in its worktree with a recovery note",
+      "CODEXSESSION0328: a session the agent refused (\"No saved session found\") is never tried again, even if a file says otherwise",
+      "CODEXSESSION0328: Claude resume has the same check (projects/<project>/<id>.jsonl)",
+      "CODEXSESSION0328: a Codex session that no longer exists is not resumed; the task starts afresh in its worktree with a recovery note",
+      "CODEXSESSION0328: a session the agent refused (\"No saved session found\") is never tried again, even if a file says otherwise"
+    ]
+  },
+  "CODEXVERSION0328": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "CODEXVERSION0328: a version check that times out under load is tried once more with a 20 s budget instead of failing the start",
+      "CODEXVERSION0328: the budget is tool_check_timeout_s; a real failure is not retried; two timeouts say what was tried",
+      "CODEXVERSION0328: a successful check is reused by the next start of the same process for ten minutes",
+      "CODEXVERSION0328: a version check that times out under load is tried once more with a 20 s budget instead of failing the start",
+      "CODEXVERSION0328: the budget is tool_check_timeout_s; a real failure is not retried; two timeouts say what was tried"
     ]
   },
   "CONSULT-f1": {
@@ -447,6 +483,16 @@
       "EFFORT0277-PIN: Codex effort above high only with effort_pin and a reason",
       "EFFORT0277-PIN: xhigh, max and ultra without effort_pin run high; the preview says so",
       "EFFORT0277-PIN: effort_pin with a one-line reason keeps xhigh; a pin without a reason is refused"
+    ]
+  },
+  "EFFORTSHOW0329": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "EFFORTSHOW0329: new/queue previews and the queue confirm show requested → applied effort and why",
+      "EFFORTSHOW0329: new/queue previews and the queue confirm show requested → applied effort and why"
     ]
   },
   "F1": {
@@ -1341,6 +1387,18 @@
       "HOTSCAN0295: settled panes skip capture and changed panes and reports appear in the next sweep"
     ]
   },
+  "IDENTITYPROBE0330": {
+    "rev": "fda7dced6262c70e7ec69082b98e7aee1c83a537",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "IDENTITYPROBE0330: a failed probe of the own start is not repeated for every write lock",
+      "IDENTITYPROBE0330: the watch's own start reservations are read without probing its own identity",
+      "IDENTITYPROBE0330: a failed probe of the own start is not repeated for every write lock",
+      "IDENTITYPROBE0330: the watch's own start reservations are read without probing its own identity"
+    ]
+  },
   "L1": {
     "rev": "v0.19.0",
     "outcome": "IMPORT-ERROR",
@@ -1381,6 +1439,16 @@
       "LIMITS0255-SHARES: global changes recompute configured percentages and keep absolute overrides"
     ]
   },
+  "LOADBUDGET0330": {
+    "rev": "fda7dced6262c70e7ec69082b98e7aee1c83a537",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "LOADBUDGET0330: steps cut by a short interval-derived budget never make the watch overloaded; timeouts of a real budget still do",
+      "LOADBUDGET0330: steps cut by a short interval-derived budget never make the watch overloaded; timeouts of a real budget still do"
+    ]
+  },
   "LOCALE0278-WORKTREE": {
     "rev": "v0.27.6",
     "outcome": "FAILS",
@@ -1389,6 +1457,16 @@
     "failing": [
       "LOCALE0278-WORKTREE: an interrupted checkout under a Polish locale (lock \"inicjowanie\") is recovered like an English one",
       "LOCALE0278-WORKTREE: an interrupted checkout under a Polish locale (lock \"inicjowanie\") is recovered like an English one"
+    ]
+  },
+  "LOGIN0329": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "LOGIN0329: an unknown CLI login never holds a start; only a confirmed logged-out CLI does, and the reason says which",
+      "LOGIN0329: an unknown CLI login never holds a start; only a confirmed logged-out CLI does, and the reason says which"
     ]
   },
   "MATRIX0275-ENFORCE": {
@@ -1919,6 +1997,18 @@
       "ready timeout: the window stays, start-failure-screen.txt is saved, the failure line, queue_list and peek name it; queue_retry closes the window and starts again"
     ]
   },
+  "PAUSE0329": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "PAUSE0329: pause and resume are events with who and why; a pause that outlived a restart is said once; a cohort or chat resumes on its own",
+      "PAUSE0329: a chat resumes only its own tasks (owner scope) and a legacy timestamp pause still reads",
+      "PAUSE0329: pause and resume are events with who and why; a pause that outlived a restart is said once; a cohort or chat resumes on its own",
+      "PAUSE0329: a chat resumes only its own tasks (owner scope) and a legacy timestamp pause still reads"
+    ]
+  },
   "PERF0279": {
     "rev": "v0.27.8",
     "outcome": "IMPORT-ERROR",
@@ -1981,6 +2071,16 @@
     "failing": [
       "PRODSHAPE0303: without a native recursive watch the task index never asks for a recursive watch and still sees TASK.md written by another process",
       "PRODSHAPE0303: without a native recursive watch the task index never asks for a recursive watch and still sees TASK.md written by another process"
+    ]
+  },
+  "PULLSCOPE0329": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "PULLSCOPE0329: pull_ready without a cohort takes and acknowledges only the calling chat's reports; all_chats takes the rest",
+      "PULLSCOPE0329: pull_ready without a cohort takes and acknowledges only the calling chat's reports; all_chats takes the rest"
     ]
   },
   "QUEUEHOLD0279": {
@@ -2748,6 +2848,16 @@
       "REMOTESTART0279: a remote start that fails before TASK.md removes the checkout it created"
     ]
   },
+  "RESIDUE0329": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "RESIDUE0329: the checkout of a task's own failed setup goes to the Trash on retry and the task starts again under its ID; foreign residue prints the exact fix",
+      "RESIDUE0329: the checkout of a task's own failed setup goes to the Trash on retry and the task starts again under its ID; foreign residue prints the exact fix"
+    ]
+  },
   "RETAIN0291": {
     "rev": "v0.27.10",
     "outcome": "IMPORT-ERROR",
@@ -2860,6 +2970,16 @@
       "HOTFIX0263-LOCK: an old dead owner is named when its admission lock is reclaimed"
     ]
   },
+  "ROUTE0329": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "ROUTE0329: an automatic order never goes to a host that cannot get a base that exists only in this machine's clone; previews warn",
+      "ROUTE0329: an automatic order never goes to a host that cannot get a base that exists only in this machine's clone; previews warn"
+    ]
+  },
   "ROWSEL0252": {
     "rev": "v0.25.1",
     "outcome": "FAILS",
@@ -2908,6 +3028,18 @@
       "SENDREMOTE0309: an unreadable Claude composer is refused in Claude's name, never by the Codex footer rules",
       "SENDREMOTE0309: send of the 611-character follow-up to an idle Claude (local window, 80 columns) records our paste and presses Enter",
       "SENDREMOTE0309: send --enter-only for the incident record (local window): our exact text stands in the scrolled field, Enter is pressed"
+    ]
+  },
+  "SESSIONMARK0330": {
+    "rev": "fda7dced6262c70e7ec69082b98e7aee1c83a537",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 1,
+    "failing": [
+      "SESSIONMARK0330: a long-running agent whose ended window shows the refusal text keeps its session",
+      "SESSIONMARK0330: the refusal pattern stays on one line",
+      "SESSIONMARK0330: a long-running agent whose ended window shows the refusal text keeps its session",
+      "SESSIONMARK0330: the refusal pattern stays on one line"
     ]
   },
   "SLASHPROOF0326": {
@@ -2982,6 +3114,19 @@
       "SSHPROBE0299: dead mux rotates once, outages take two pings and recovery takes one"
     ]
   },
+  "STARTRESIDUE0328": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 4,
+    "passed": 1,
+    "failing": [
+      "STARTRESIDUE0328-LOCK: a write lock whose holder PID now belongs to another process is reclaimed; a live holder keeps it",
+      "STARTRESIDUE0328-RESERVE: a start reservation of a killed starter whose PID was recycled no longer holds a slot",
+      "STARTRESIDUE0328-CHECKOUT: a start killed before Git registered its worktree leaves an empty directory its retry clears",
+      "STARTRESIDUE0328-CHECKOUT: a start killed mid-checkout is completed by its retry instead of failing as unsafe residue",
+      "STARTRESIDUE0328-LOCK: a write lock whose holder PID now belongs to another process is reclaimed; a live holder keeps it"
+    ]
+  },
   "STATUS0275-FSYNC": {
     "rev": "v0.27.4",
     "outcome": "FAILS",
@@ -3033,6 +3178,19 @@
     "failing": [
       "TICKBLOCK0322-RESIDUE: a start killed inside git worktree add is repaired and retried on a mounted volume",
       "TICKBLOCK0322-RESIDUE: a start killed inside git worktree add is repaired and retried on a mounted volume"
+    ]
+  },
+  "TMUXLOSS0328": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 4,
+    "passed": 0,
+    "failing": [
+      "TMUXLOSS0328-READY: a failed window listing under load is not \"the window ended\" while the agent starts",
+      "TMUXLOSS0328-RESUME: resume reports each task truthfully and a failed task does not stop the others",
+      "TMUXLOSS0328: a lost tmux server is one incident told once (desktop, journal, WALL); its later tasks join silently",
+      "TMUXLOSS0328: a watch that died with its tmux server says so in its one dead-watch notification",
+      "TMUXLOSS0328-READY: a failed window listing under load is not \"the window ended\" while the agent starts"
     ]
   },
   "TMUXSNAP0294": {
@@ -3450,6 +3608,19 @@
       "tests/watch-snapshot.test.ts"
     ]
   },
+  "WATCHDOG0328": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "WATCHDOG0328: an overloaded watch with old data but fresh publications is degraded (exit 1), never a restart",
+      "WATCHDOG0328: stale waits while the watch process runs; a stale watch whose process is gone, or a long silence, is dead (exit 4)",
+      "WATCHDOG0328: the reference watchdog restarts only a dead watch, then holds off for the grace period and backs off",
+      "WATCHDOG0328: an overloaded watch with old data but fresh publications is degraded (exit 1), never a restart",
+      "WATCHDOG0328: stale waits while the watch process runs; a stale watch whose process is gone, or a long silence, is dead (exit 4)"
+    ]
+  },
   "WATCHHEALTH0305": {
     "rev": "v0.27.12",
     "outcome": "FAILS",
@@ -3468,6 +3639,19 @@
     "failing": [
       "WATCHHOST0279: a hung remote mirror does not hold status collection; a hung host probe does not block the next sample",
       "WATCHHOST0279: a hung remote mirror does not hold status collection; a hung host probe does not block the next sample"
+    ]
+  },
+  "WATCHOVERLOAD0328": {
+    "rev": "v0.27.16",
+    "outcome": "IMPORT-ERROR",
+    "failed": 4,
+    "passed": 0,
+    "failing": [
+      "WATCHOVERLOAD0328-LOG: a watch log line is appended in place, not by reading and rewriting the whole log",
+      "WATCHOVERLOAD0328: repeated stage timeouts make the watch overloaded; optional stages back off, required ones always run",
+      "WATCHOVERLOAD0328: an overloaded watch still publishes a degraded snapshot, health says degraded (never restart), local starts wait",
+      "WATCHOVERLOAD0328: the owner hears of a degraded watch once per incident (desktop, journal, WALL) and of its end",
+      "WATCHOVERLOAD0328-LOG: a watch log line is appended in place, not by reading and rewriting the whole log"
     ]
   },
   "WATCHPEER0319": {
@@ -3536,6 +3720,16 @@
       "tests/worktree0278-error.test.ts"
     ]
   },
+  "WORKTREEMARK0330": {
+    "rev": "f4aec3033e05ac28153d64da73b869948c450100",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WORKTREEMARK0330: a timed-out worktree add reports its own error and marks its residue without asking git for the common directory again",
+      "WORKTREEMARK0330: a timed-out worktree add reports its own error and marks its residue without asking git for the common directory again"
+    ]
+  },
   "WRITEQ0298": {
     "rev": "v0.27.10",
     "outcome": "FAILS",
@@ -3584,6 +3778,16 @@
     "failing": [
       "WRITEQ0298B-REPLAY: SIGKILL after claim or after apply leaves exactly one final event",
       "WRITEQ0298B-REPLAY: SIGKILL after claim or after apply leaves exactly one final event"
+    ]
+  },
+  "WRITEQIDLE0330": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 1,
+    "failing": [
+      "WRITEQIDLE0330: idle() of a running loop returns while each pass is slower than the poll interval",
+      "WRITEQIDLE0330: idle() of a running loop returns while each pass is slower than the poll interval"
     ]
   },
   "X1": {

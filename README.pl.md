@@ -26,7 +26,7 @@ Lokalny dispatcher zadań dla Claude Code, OpenAI Codex CLI, Kimi Code CLI i Z.a
 |---|---|
 | [Instalacja i pierwsze zadanie](docs/pl/tutorial.md) | [Konfiguracja/specyfikacje](docs/pl/configuration.md) |
 | [Dostawcy/logowanie](docs/pl/providers.md) | [Wszystkie narzędzia MCP i Accepted](docs/pl/mcp-tools.md) |
-| [Ekonomia tokenów](docs/pl/token-economics.md) | [Problemy/doctor](docs/pl/troubleshooting.md) |
+| [Ekonomia tokenów](docs/pl/token-economics.md) | [Problemy/watchdog](docs/pl/troubleshooting.md) |
 | [Wstawka do instrukcji Projektu](docs/pl/agent-insert.md) | [Przewodnik agenta zlecającego](docs/pl/agent-guide.md) |
 | [Szablon wydajności AGENTS.md](docs/pl/agents-md-efficiency.md) | [Polecenia CLI](docs/commands.md) · [Katalog regresji](tests/regression/CATALOG.md) |
 
@@ -49,7 +49,7 @@ npm run build
 agentctl doctor
 ~~~
 
-`agentctl-update` przyjmuje tag, gałąź lub SHA i kończy się od razu, gdy ref nie istnieje na origin. `./bin/agentctl-dev-update v0.27.16` przebudowuje kopię deweloperską z własnym katalogiem domowym (`--status`, `--rollback`, `--no-restart`, `--skip-ci`). [Bezpieczeństwo wydania, canary i rollback](docs/pl/release-safety.md) · [Informacje o wydaniu 0.27.16](docs/release-notes/0.27.16.pl.md) · [aktualizacja z 0.27.8 i starszych](docs/release-notes/0.27.8.md#upgrade-notes-configuration).
+`agentctl-update` przyjmuje tag, gałąź lub SHA i kończy się od razu, gdy ref nie istnieje na origin. `./bin/agentctl-dev-update v0.27.17` przebudowuje kopię deweloperską z własnym katalogiem domowym (`--status`, `--rollback`, `--no-restart`, `--skip-ci`). [Bezpieczeństwo wydania, canary i rollback](docs/pl/release-safety.md) · [Informacje o wydaniu 0.27.17](docs/release-notes/0.27.17.pl.md) · [aktualizacja z 0.27.8 i starszych](docs/release-notes/0.27.8.md#upgrade-notes-configuration).
 
 ## Granice
 

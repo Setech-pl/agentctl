@@ -337,9 +337,17 @@ export class McpWriteLoop {
     });
   }
 
-  /** Every request scheduled so far has settled. */
+  /**
+   * Every request scheduled so far has settled. WRITEQIDLE0330: the pass running now is awaited (it may schedule requests), but not the
+   * passes the poll starts later: while a pass took longer than the poll interval, a running loop always had a next pass and this never
+   * returned.
+   */
   async idle(): Promise<void> {
-    while (this.passing || this.jobs.size) await Promise.allSettled([this.passing, ...this.jobs]);
+    let pass = this.passing;
+    while (pass || this.jobs.size) {
+      await Promise.allSettled([pass, ...this.jobs]);
+      pass = undefined;
+    }
   }
 
   /** Stop looking; the requests already running finish (a started close is not abandoned half way), the rest stay pending. */

@@ -108,7 +108,9 @@ export async function waitForReady(runner: Runner, tmux: Tmux, window: string, o
   let finalLook = false;
   for (;;) {
     if (opts.signal?.aborted) return { ready: false, trust: inTrust, aborted: true, screen };
-    const infos = opts.trackExit ? await tmux.windows() : undefined;
+    // TMUXLOSS0328: a listing that failed (an overloaded host, tmux briefly unresponsive) says nothing about the window; only a listing
+    // that succeeded, or tmux saying its server or session is gone, may end the wait as "the window closed".
+    const infos = opts.trackExit ? await tmux.windows(true).catch(() => undefined) : undefined;
     const pane = infos && tmux.resolve(window, infos);
     if (infos && !pane) return { ready: false, trust: false, exitCode: null, screen };
     const r = await tmux.capture(window, undefined, infos);

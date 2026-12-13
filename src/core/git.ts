@@ -9,6 +9,8 @@ import type { Runner } from './runner.ts';
 import type { ResolvedRepo } from './spec.ts';
 import { withFileLock } from './file-lock.ts';
 import { AgentctlError } from './util.ts';
+import type { Context } from './context.ts';
+import { readTaskRecordById } from './taskstore.ts';
 
 /** Local metadata only: never fetch or guess a default from an arbitrary feature checkout. */
 export async function missingBaseFailure(runner: Runner, repo: ResolvedRepo): Promise<AgentctlError> {
@@ -33,6 +35,61 @@ async function commonDir(runner: Runner, repo: ResolvedRepo): Promise<string> {
 const startLock = (dir: string) => path.join(dir, 'agentctl-start.lock');
 const checkoutReceipt = (dir: string, worktree: string) => path.join(dir, `agentctl-checkout-${createHash('sha256').update(worktree).digest('hex')}.json`);
 const statEntry = (file: string) => fs.lstatSync(file, { throwIfNoEntry: false });
+/** RESIDUE0329: who created a checkout directory (task and directory identity), written by addWorktree next to Git's metadata. */
+const ownerMarker = (dir: string, worktree: string) => path.join(dir, `agentctl-owner-${createHash('sha256').update(worktree).digest('hex')}.json`);
+
+function writeOwnerMarker(dir: string, worktree: string, task: string): void {
+  const stat = statEntry(worktree);
+  if (!stat?.isDirectory() || stat.isSymbolicLink()) return;
+  atomicWriteFile(ownerMarker(dir, worktree), JSON.stringify({ worktree, task, dev: stat.dev, ino: stat.ino, at: new Date().toISOString() }));
+}
+
+/** The checkout is provably this task's own: its marker names the task and the very same directory (device and inode). */
+function ownedBy(dir: string, worktree: string, task: string): boolean {
+  try {
+    const marker = JSON.parse(fs.readFileSync(ownerMarker(dir, worktree), 'utf8'));
+    const stat = statEntry(worktree);
+    return marker.worktree === worktree && typeof marker.task === 'string' && marker.task.toUpperCase() === task.toUpperCase()
+      && !!stat?.isDirectory() && !stat.isSymbolicLink() && marker.dev === stat.dev && marker.ino === stat.ino;
+  } catch {
+    return false;
+  }
+}
+
+/** The exact commands that clear a failed start's residue by hand (after saving any work in it). */
+export function residueFixCommand(repo: Pick<ResolvedRepo, 'path' | 'worktree'>, task?: string): string {
+  const worktree = path.resolve(repo.worktree);
+  const trash = process.platform === 'darwin' ? `mv ${JSON.stringify(worktree)} ~/.Trash/` : `gio trash ${JSON.stringify(worktree)}`;
+  return `${trash} && git -C ${JSON.stringify(repo.path)} worktree prune${task ? ` && agentctl queue retry ${task}` : ''}`;
+}
+
+/**
+ * RESIDUE0329: a checkout left by a failed setup of the SAME task (ownership marker, same directory, no agent ever got the prompt and no
+ * agent/git process runs in it) goes to the Trash with its Git registration set aside, so the start can run again under the same ID.
+ * Returns false (and changes nothing) for anything it cannot prove.
+ */
+export async function trashOwnedResidue(ctx: Context, repo: ResolvedRepo, task: string): Promise<boolean> {
+  const worktree = path.resolve(repo.worktree);
+  if (!statEntry(worktree) || ctx.runner.dryRun) return false;
+  const dir = await commonDir(ctx.runner, repo);
+  if (!ownedBy(dir, worktree, task)) return false;
+  const record = readTaskRecordById(ctx.config, task);
+  if (record?.deliveryStartedAt || record?.promptSentAt) return false;
+  await assertCheckoutIdle(ctx.runner, [worktree]);
+  const { moveToTrash } = await import('./trash.ts');
+  return withFileLock(startLock(dir), async () => {
+    if (!ownedBy(dir, worktree, task)) return false;
+    const moved = await moveToTrash(ctx, worktree);
+    const saved = path.join(dir, 'agentctl-interrupted-worktrees');
+    for (const registration of registrations(dir, worktree)) {
+      if (!statEntry(saved)) fs.mkdirSync(saved, { mode: 0o700 });
+      fs.renameSync(registration, path.join(saved, `${path.basename(registration)}-${randomUUID()}`));
+    }
+    fs.rmSync(ownerMarker(dir, worktree), { force: true });
+    ctx.info(`${task}: residue of its own failed start ${worktree} moved to the Trash (${moved.target}); starting again`);
+    return true;
+  });
+}
 
 function registrations(dir: string, worktree: string): string[] {
   const root = path.join(dir, 'worktrees');
@@ -93,6 +150,9 @@ async function recoverCheckout(runner: Runner, dir: string, repo: ResolvedRepo, 
   const matches = registrations(dir, worktree);
   if (matches.length > 1) throw new AgentctlError(`multiple Git registrations for ${worktree}; inspect them before retrying`);
   const registration = matches[0];
+  // STARTRESIDUE0328: killed after creating the directory but before Git registered it: an empty directory named by our receipt is ours.
+  const entry = statEntry(worktree);
+  if (!registration && mounted && entry?.isDirectory() && !entry.isSymbolicLink() && fs.readdirSync(worktree).length === 0) fs.rmdirSync(worktree);
   if (registration) {
     const locked = path.join(registration, 'locked'), indexLock = path.join(registration, 'index.lock');
     const initializing = statEntry(locked)?.isFile() && initializingLock(locked);
@@ -132,7 +192,14 @@ export async function interruptedWorktreeVolume(runner: Runner, repos: ResolvedR
 
 export async function recoverInterruptedWorktrees(runner: Runner, repos: ResolvedRepo[], opts: { missingOnly?: boolean } = {}): Promise<void> {
   for (const repo of repos) {
-    if (!repo.worktreeMount) continue;
+    if (!repo.worktreeMount) {
+      // STARTRESIDUE0328: every new worktree has a receipt now; a start killed mid-checkout (a restarted watch) leaves it for the retry.
+      if (opts.missingOnly || runner.dryRun) continue;
+      const dir = await commonDir(runner, repo);
+      if (!statEntry(checkoutReceipt(dir, path.resolve(repo.worktree)))?.isFile()) continue;
+      await withFileLock(startLock(dir), () => recoverCheckout(runner, dir, repo, true));
+      continue;
+    }
     const dir = await commonDir(runner, repo);
     await withFileLock(startLock(dir), async () => {
       const mounted = volumeMounted(repo.worktreeMount!);
@@ -144,11 +211,25 @@ export async function recoverInterruptedWorktrees(runner: Runner, repos: Resolve
 }
 
 /** Never reuse an arbitrary directory after a failed start. A retry may reuse only a registered worktree. */
-export async function checkRetryWorktrees(runner: Runner, repos: ResolvedRepo[]): Promise<void> {
+export async function checkRetryWorktrees(runner: Runner, repos: ResolvedRepo[], owner?: { ctx: Context; task: string; preview?: boolean }): Promise<void> {
   const reused: string[] = [];
-  const opts = { readOnly: true, timeoutMs: 5000 } as const;
   for (const repo of repos) {
     if (!fs.existsSync(repo.worktree)) continue;
+    try {
+      reused.push(...await checkRetryWorktree(runner, repo));
+    } catch (error) {
+      if (!(error instanceof AgentctlError) || !/^unsafe start residue/.test(error.message)) throw error;
+      if (owner && (owner.preview ? ownedBy(await commonDir(runner, repo), path.resolve(repo.worktree), owner.task) : await trashOwnedResidue(owner.ctx, repo, owner.task))) continue;
+      throw new AgentctlError(error.message, `${error.hint ?? ''} The directory is not provably this task's own failed start, so it is kept. After saving any work in it: ${residueFixCommand(repo, owner?.task)}`.trim());
+    }
+  }
+  if (reused.length) await assertCheckoutIdle(runner, reused);
+}
+
+async function checkRetryWorktree(runner: Runner, repo: ResolvedRepo): Promise<string[]> {
+  const reused: string[] = [];
+  const opts = { readOnly: true, timeoutMs: 5000 } as const;
+  {
     const r = await runner.exec('git', ['-C', repo.path, 'worktree', 'list', '--porcelain'], opts);
     const listed = r.code === 0 && r.stdout.split('\n').includes(`worktree ${path.resolve(repo.worktree)}`);
     const head = await runner.exec('git', ['-C', repo.worktree, 'rev-parse', '--show-toplevel'], opts);
@@ -169,7 +250,7 @@ export async function checkRetryWorktrees(runner: Runner, repos: ResolvedRepo[])
     if (repo.branch ? branch.code !== 0 || branch.stdout.trim() !== repo.branch : branch.code === 0) unsafe('branch/detached state differs from spec');
     reused.push(path.resolve(repo.worktree));
   }
-  if (reused.length) await assertCheckoutIdle(runner, reused);
+  return reused;
 }
 
 async function assertCheckoutIdle(runner: Runner, reused: string[]): Promise<void> {
@@ -203,9 +284,12 @@ async function assertCheckoutIdle(runner: Runner, reused: string[]): Promise<voi
 }
 
 /** Serialize checkout per repository, across CLI/new and queue processes. Recover only a dead PID. */
-export async function addWorktree(runner: Runner, repo: ResolvedRepo, timeoutS = 600): Promise<void> {
-  const run = async (): Promise<void> => {
+export async function addWorktree(runner: Runner, repo: ResolvedRepo, timeoutS = 600, task?: string): Promise<void> {
+  // WORKTREEMARK0330: the owner marker goes into the common directory the start lock already resolved; asking git again after a failed
+  // `worktree add` could time out too and replace the real error with "cannot locate git directory".
+  const run = async (dir?: string): Promise<void> => {
     const existed = fs.existsSync(repo.worktree);
+    const mark = () => { if (task && !existed && dir) writeOwnerMarker(dir, path.resolve(repo.worktree), task); };
     const args = ['-C', repo.path, 'worktree', 'add'];
     let createdBranch = false;
     let baseOid = '';
@@ -229,12 +313,14 @@ export async function addWorktree(runner: Runner, repo: ResolvedRepo, timeoutS =
     assertWorktreeVolumes([repo]);
     const r = await runner.exec('git', args, { timeoutMs: timeoutS * 1000, async: true });
     assertWorktreeVolumes([repo]);
-    if (r.code === 0) return;
+    if (r.code === 0) { mark(); return; }
     if (!repo.branch && repo.base) {
       const base = await runner.exec('git', ['-C', repo.path, 'rev-parse', '--verify', '--end-of-options', `${repo.base}^{commit}`], { readOnly: true });
       if (base.code !== 0) throw await missingBaseFailure(runner, repo);
     }
     const residue: string[] = [];
+    // Without the marker a retry only refuses the residue with its exact fix; the worktree add error stays the one reported.
+    if (fs.existsSync(repo.worktree)) try { mark(); } catch { /* keep the original failure */ }
     // Nonempty partial checkouts are kept: a failed checkout cannot prove who wrote their contents.
     if (!existed && !runner.dryRun && fs.existsSync(repo.worktree)) {
       const stat = fs.lstatSync(repo.worktree);
@@ -259,19 +345,23 @@ export async function addWorktree(runner: Runner, repo: ResolvedRepo, timeoutS =
   const dir = await commonDir(runner, repo);
   return withFileLock(startLock(dir), async () => {
     const mount = repo.worktreeMount;
-    if (!mount) return run();
-    assertWorktreeVolumes([repo]);
+    if (mount) assertWorktreeVolumes([repo]);
     const worktree = path.resolve(repo.worktree), receipt = checkoutReceipt(dir, worktree);
-    if (statEntry(receipt)) throw new WorktreeVolumeError(mount);
+    if (statEntry(receipt)) {
+      if (mount) throw new WorktreeVolumeError(mount);
+      // STARTRESIDUE0328: an earlier start of this worktree was killed mid-checkout; repair it (or clear its empty directory) first.
+      await recoverCheckout(runner, dir, repo, true);
+    }
     // A registration which predates this operation, or an existing directory, is never ours to repair.
-    if (statEntry(worktree) || registrations(dir, worktree).length) return run();
-    atomicWriteFile(receipt, JSON.stringify({ worktree, mount }));
+    if (statEntry(worktree) || registrations(dir, worktree).length) return run(dir);
+    // STARTRESIDUE0328: the receipt is the ownership marker of this checkout for every worktree, not only one on a separate volume.
+    atomicWriteFile(receipt, JSON.stringify({ worktree, ...(mount ? { mount } : {}), pid: process.pid, at: new Date().toISOString() }));
     let added = false;
     try {
-      await run();
+      await run(dir);
       added = true;
     } finally {
-      if (!volumeMounted(mount)) {
+      if (mount && !volumeMounted(mount)) {
         await recoverCheckout(runner, dir, repo, false).catch(() => undefined);
         throw new WorktreeVolumeError(mount);
       }

@@ -26,7 +26,7 @@ Local task dispatch for Claude Code, OpenAI Codex CLI, Kimi Code CLI, Z.ai GLM a
 |---|---|
 | [Install and first task](docs/en/tutorial.md) | [Configuration/specs](docs/en/configuration.md) |
 | [Providers/login](docs/en/providers.md) | [All MCP tools and Accepted](docs/en/mcp-tools.md) |
-| [Token economics](docs/en/token-economics.md) | [Troubleshooting/doctor](docs/en/troubleshooting.md) |
+| [Token economics](docs/en/token-economics.md) | [Troubleshooting/doctor/watchdog](docs/en/troubleshooting.md) |
 | [Project instruction insert](docs/en/agent-insert.md) | [Ordering agent guide](docs/en/agent-guide.md) |
 | [AGENTS.md efficiency template](docs/en/agents-md-efficiency.md) | [CLI commands](docs/commands.md) · [Regression catalog](tests/regression/CATALOG.md) |
 
@@ -49,7 +49,7 @@ npm run build
 agentctl doctor
 ~~~
 
-`agentctl-update` accepts a tag, branch or SHA and fails early when the ref is missing on origin. `./bin/agentctl-dev-update v0.27.16` rebuilds a dev copy with its own home (`--status`, `--rollback`, `--no-restart`, `--skip-ci`). [Release safety, shadow canary and upgrade rollback](docs/en/release-safety.md) · [0.27.16 release notes](docs/release-notes/0.27.16.en.md) · [upgrading from 0.27.8 and older](docs/release-notes/0.27.8.md#upgrade-notes-configuration).
+`agentctl-update` accepts a tag, branch or SHA and fails early when the ref is missing on origin. `./bin/agentctl-dev-update v0.27.17` rebuilds a dev copy with its own home (`--status`, `--rollback`, `--no-restart`, `--skip-ci`). [Release safety, shadow canary and upgrade rollback](docs/en/release-safety.md) · [0.27.17 release notes](docs/release-notes/0.27.17.en.md) · [upgrading from 0.27.8 and older](docs/release-notes/0.27.8.md#upgrade-notes-configuration).
 
 ## Boundaries
 

@@ -41,8 +41,71 @@ export async function watchDeadAlarm(ctx: Context, notify?: (text: string) => Pr
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify({ snapshotAt: at, notifiedAt: new Date(ctx.runner.now()).toISOString() }), { flag: 'w' });
   } catch { return line; }
-  await notify?.(line).catch(() => undefined);
+  // TMUXLOSS0328: a watch runs in tmux; when it died because the tmux server went, the alarm says so, and the loss is an event of its own.
+  const session = await ctx.localTmux.hasSession().catch(() => true);
+  const lost = session ? undefined : `⚠ SERWER TMUX UTRACONY? Sesja ${ctx.config.session} nie istnieje, a watch nie publikuje od ${Math.floor((health.publicationAgeMs ?? 0) / 60_000)} min – okna zadań i watch zniknęły razem z serwerem tmux. Uruchom: agentctl up, potem agentctl resume.`;
+  if (lost) await recordJournal(ctx, { kind: 'tmux-server-lost', text: lost }).catch(() => undefined);
+  await notify?.(lost ? `${line}\n${lost}` : line).catch(() => undefined);
   await recordJournal(ctx, { kind: 'watch-dead', text: line }).catch(() => undefined);
   await notifyPhone(ctx, { kind: 'watch-dead', text: line }, { forceActive: true }).catch(() => undefined);
   return line;
+}
+
+/** WATCHOVERLOAD0328: the incident of a live watch that is overloaded or publishes only old data; survives watch restarts. */
+export const watchDegradedIncidentPath = (config: GlobalConfig): string => path.join(config.stateDir, 'watch-degraded-alarm.json');
+interface DegradedIncident { since: number; notifiedAt?: number }
+
+export interface DegradedAlarmHooks {
+  notify?: (text: string) => Promise<void>;
+  /** The owner's WALL. */
+  post?: (subject: string, body: string) => Promise<void>;
+}
+
+/**
+ * WATCHOVERLOAD0328 (prod 12.12: the watch timed out 300–540 stages an hour for hours and the owner saw one line in events_since): a
+ * watch that is alive but overloaded, or whose published data is older than `watch.stale_alarm_s`, tells the owner once per incident
+ * (desktop notice, journal, WALL) after `watch.degraded_alarm_min` minutes (old data: at once). The end of the incident is journaled.
+ * Returns the alarm text when it was sent in this call.
+ */
+export async function watchDegradedAlarm(ctx: Context, overload: { since?: number | undefined; reason?: string | undefined }, hooks: DegradedAlarmHooks = {}): Promise<string | undefined> {
+  if (ctx.runner.dryRun) return undefined;
+  const now = ctx.runner.now();
+  const health = watchHealth(ctx.config, now);
+  if (health.verdict === 'unknown') return undefined;
+  const staleLimitMs = (ctx.config.watch.staleAlarmS ?? DEFAULT_STALE_ALARM_S) * 1000;
+  const oldData = health.dataAgeMs !== undefined && health.dataAgeMs > staleLimitMs;
+  const degraded = overload.since !== undefined || health.verdict !== 'ok' || oldData;
+  const file = watchDegradedIncidentPath(ctx.config);
+  let incident: DegradedIncident | undefined;
+  try { incident = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* no incident */ }
+  const save = (value: DegradedIncident) => {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    fs.writeFileSync(file, JSON.stringify(value));
+  };
+  if (!degraded) {
+    if (!incident) return undefined;
+    fs.rmSync(file, { force: true });
+    if (incident.notifiedAt !== undefined) {
+      const text = `Watch (${instanceName(ctx.config)}) znowu nadąża: dane świeże, bez przeciążenia (incydent od ${new Date(incident.since).toISOString()}).`;
+      await recordJournal(ctx, { kind: 'watch-recovered', text }).catch(() => undefined);
+    }
+    return undefined;
+  }
+  if (!incident || !Number.isFinite(incident.since)) save(incident = { since: overload.since ?? now });
+  if (incident.notifiedAt !== undefined) return undefined;
+  const limitMs = (ctx.config.watch.degradedAlarmMin ?? 10) * 60_000;
+  if (!oldData && now - incident.since < limitMs) return undefined;
+  const minutes = Math.floor((now - incident.since) / 60_000);
+  const parts = [
+    overload.reason ? `przeciążony (${overload.reason})` : undefined,
+    health.dataAgeMs !== undefined && !health.dataFresh ? `dane sprzed ${Math.floor(health.dataAgeMs / 60_000)} min` : undefined,
+    health.skipped.length ? `pominięte etapy: ${health.skipped.slice(0, 6).join(', ')}` : undefined,
+  ].filter(Boolean);
+  const text = `⚠ WATCH ZDEGRADOWANY (${instanceName(ctx.config)}) od ${minutes} min: ${parts.join('; ') || health.verdict}. Watch żyje i publikuje – nie restartuj go; ` +
+    'odciąż maszynę (agentctl queue pause, zamknij zbędne zadania). Nowe lokalne starty czekają.';
+  save({ ...incident, notifiedAt: now });
+  await hooks.notify?.(text).catch(() => undefined);
+  await recordJournal(ctx, { kind: 'watch-degraded', text }).catch(() => undefined);
+  await hooks.post?.('Watch zdegradowany', text).catch(() => undefined);
+  return text;
 }

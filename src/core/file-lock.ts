@@ -2,6 +2,7 @@ import { checkResponseBudget, withoutResponseBudget } from './response-budget.ts
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { execFileSync } from 'node:child_process';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { commandStageRemaining } from './command-stage.ts';
 
@@ -30,7 +31,33 @@ export function processIdentity(pid: number): { start: string; zombie: boolean }
   return undefined;
 }
 let ownStart: string | undefined;
-const selfStart = (): string | undefined => ownStart ??= processIdentity(process.pid)?.start;
+let ownStartTriedAt = -Infinity;
+/**
+ * IDENTITYPROBE0330: the probe is synchronous (macOS: `ps`, up to 2 s) and every state write lock records the result; a failed probe
+ * waits a minute before it is tried again instead of running again for every lock of an overloaded host.
+ */
+const selfStart = (): string | undefined => {
+  if (ownStart !== undefined) return ownStart;
+  const now = Date.now();
+  if (now - ownStartTriedAt < 60_000) return undefined;
+  ownStartTriedAt = now;
+  return ownStart = processIdentity(process.pid)?.start;
+};
+/** The start identity of this process, recorded next to its PID wherever a later process must tell it from a recycled PID. */
+export const currentProcessStart = (): string | undefined => selfStart();
+
+/**
+ * STARTRESIDUE0328: the process that recorded (pid, start) still runs. A PID that answers kill(pid, 0) but now belongs to another
+ * process (other start time, e.g. after a reboot) or is a zombie is not it. Without a recorded start only the PID is checked.
+ */
+export function holderAlive(pid: number, start: string | undefined): boolean {
+  // IDENTITYPROBE0330: this process (the watch reading its own reservations) needs no probe; another start with its PID was an earlier process.
+  if (pid === process.pid) { const own = selfStart(); return !start || !own || own === start; }
+  try { process.kill(pid, 0); } catch (error) { if ((error as NodeJS.ErrnoException).code === 'ESRCH') return false; }
+  if (!start) return true;
+  const identity = processIdentity(pid);
+  return !identity || (!identity.zombie && identity.start === start);
+}
 interface LockRecovery { task: string; staleMs: number; recovered: (owner: Partial<LockOwner>) => void }
 const ownerFile = (file: string): string => `${file}.owner.json`;
 
@@ -51,8 +78,34 @@ function parseOwner(raw: string): Partial<LockOwner> {
   try {
     const owner = JSON.parse(raw);
     const at = typeof owner.at === 'number' ? new Date(owner.at).toISOString() : owner.at;
-    return { pid: Number(owner.pid), ...(typeof owner.task === 'string' ? { task: owner.task } : {}), ...(typeof at === 'string' ? { at } : {}) };
+    return { pid: Number(owner.pid), ...(typeof owner.task === 'string' ? { task: owner.task } : {}), ...(typeof at === 'string' ? { at } : {}),
+      ...(typeof owner.start === 'string' ? { start: owner.start } : {}) };
   } catch { return {}; }
+}
+
+/** A lock file older than the running system was left by a process of a previous boot, whatever its PID answers now. */
+const predatesBoot = (stat: fs.Stats, now: number): boolean => stat.mtimeMs < now - os.uptime() * 1000 - 60_000;
+/** STARTRESIDUE0328: holder identities already compared, per lock inode (a contended write lock is polled every 10 ms). */
+const comparedHolders = new Map<string, boolean>();
+/** A write lock held longer than this by a live PID has that PID's identity compared with the one it recorded. */
+const WRITE_LOCK_IDENTITY_AFTER_MS = 5000;
+
+/**
+ * STARTRESIDUE0328 (prod 12.12: after a reboot "Timed out waiting for …/agentctl-watch.log.write.lock" and "…/hosts/pc.json.write.lock"
+ * for hours): a state write lock records its holder's PID and start time; a holder PID that now belongs to another process (recycled after
+ * a reboot or a killed watch) or to a zombie does not hold the lock.
+ */
+function writerGone(file: string, stat: fs.Stats, pid: number, start: string | undefined, now: number): boolean {
+  if (!start || now - stat.mtimeMs < WRITE_LOCK_IDENTITY_AFTER_MS) return false;
+  // An unlinked lock can hand its inode to the next one: the key includes the time it was taken and the recorded holder.
+  const key = `${stat.dev}:${stat.ino}:${stat.mtimeMs}:${pid}:${start}`;
+  const known = comparedHolders.get(key);
+  if (known !== undefined) return known;
+  const identity = processIdentity(pid);
+  const gone = Boolean(identity && (identity.zombie || identity.start !== start));
+  if (comparedHolders.size > 256) comparedHolders.clear();
+  comparedHolders.set(key, gone);
+  return gone;
 }
 
 function recoverDeadOwner(file: string, recovery?: LockRecovery): void {
@@ -76,6 +129,8 @@ function recoverDeadOwner(file: string, recovery?: LockRecovery): void {
         const identity = processIdentity(pid);
         dead = Boolean(identity && (identity.zombie || owner.start && identity.start !== owner.start));
       }
+      if (!dead && !recovery) dead = predatesBoot(original, now) || writerGone(file, original, pid, owner.start, now);
+      else if (!dead) dead = predatesBoot(original, now);
     }
     if (dead && sameLock(file, original)) {
       if (recovery) clearOwnerDetails(file);
@@ -106,7 +161,9 @@ export function tryFileLock(file: string, recovery?: LockRecovery): (() => void)
         catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ENOENT') throw error; }
       };
       try {
-        fs.writeFileSync(fd, String(process.pid));
+        // STARTRESIDUE0328: a plain write lock carries its holder's start time too (start.lock keeps it in its owner file).
+        const start = recovery ? undefined : selfStart();
+        fs.writeFileSync(fd, start ? JSON.stringify({ pid: process.pid, start }) : String(process.pid));
         if (recovery) {
           clearOwnerDetails(file);
           try {

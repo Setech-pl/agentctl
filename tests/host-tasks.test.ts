@@ -1039,3 +1039,66 @@ it('WATCHPEER0319: a failed pane read leaves other tasks on the same host fresh'
   assert.equal(row(healthy.task)?.window, 'alive');
   assert.doesNotMatch(row(healthy.task)?.hint ?? '', /próbk[ai] hosta/);
 });
+
+it('ROUTE0329: an automatic order never goes to a host that cannot get a base that exists only in this machine\'s clone; previews warn', async () => {
+  const w = world();
+  const now = w.runner.now();
+  w.config.placement.default = 'auto';
+  w.config.placement.prefer = ['pc', 'local'];
+  w.config.hosts.pc!.loadThreshold = 20;
+  // The Mac clone: a feature branch that was never pushed (refs/heads only).
+  const macRepo = path.join(path.dirname(w.remoteHome), 'Users/owner/src/app');
+  const git = path.join(macRepo, '.git');
+  fs.mkdirSync(path.join(git, 'refs/heads/claude'), { recursive: true });
+  fs.writeFileSync(path.join(git, 'HEAD'), 'ref: refs/heads/master\n');
+  fs.writeFileSync(path.join(git, 'refs/heads/claude/ESCORT-INT-14'), `${SHA}\n`);
+  w.config.localHost = { repos: { app: macRepo } };
+  const cli = { id: 'claude' as const, command: 'claude', present: true, loggedIn: 'in' as const };
+  const pc = { name: 'pc', state: 'reachable' as const, probedAt: new Date(now).toISOString(), load: 0, cpus: 10, clis: [cli], tmux: { present: true },
+    disk: { workDir: w.work, freeKb: 80 * 1024 ** 2, totalKb: 256 * 1024 ** 2 }, repos: [{ name: 'app', path: w.clone, present: true }] };
+  await writeHostsCache(w.runner, [pc, { name: 'local', state: 'reachable' as const, probedAt: pc.probedAt, load: 3, cpus: 8, clis: [cli] }]);
+  const text = (host = '') => `---\ntask: ESCORT-FIX-5\n${host}agent: claude\nrepos: [{path: ${macRepo}, base: claude/ESCORT-INT-14, branch: escort-fix-5}]\n---\nFix the escort.`;
+  const plan = await planQueueAdd(w.ctx, splitSpecs(text()));
+  assert.match(plan.summary.join('\n'), /WARNING: host auto skips \[pc\] baza claude\/ESCORT-INT-14 tylko w klonie .*Users\/owner\/src\/app.* → local only/);
+  const entries = await commitQueueAdd(w.ctx, plan.items);
+  const view = () => describeQueue(w.config, entries, [], [], now)[0]!;
+  assert.equal(view().entry.host, undefined, JSON.stringify(view().condition));
+  assert.match(view().entry.placementReason ?? '', /\[local\]/);
+  // Pushed (origin/<base> fetched into the Mac clone): the host can fetch it and the policy prefers it again.
+  fs.mkdirSync(path.join(git, 'refs/remotes/origin/claude'), { recursive: true });
+  fs.writeFileSync(path.join(git, 'refs/remotes/origin/claude/ESCORT-INT-14'), `${SHA}\n`);
+  assert.equal(view().entry.host, 'pc');
+  fs.rmSync(path.join(git, 'refs/remotes'), { recursive: true });
+  // The same from packed-refs; and a host with mac_ssh fetches the Mac-only base itself (NODES0262-BASE).
+  fs.writeFileSync(path.join(git, 'packed-refs'), `# pack-refs with: peeled\n${SHA} refs/remotes/origin/claude/ESCORT-INT-14\n`);
+  assert.equal(view().entry.host, 'pc');
+  fs.rmSync(path.join(git, 'packed-refs'));
+  w.config.hosts.pc!.macSsh = 'owner@fake-mac';
+  assert.equal(view().entry.host, 'pc');
+  delete w.config.hosts.pc!.macSsh;
+  // An explicit host keeps its order; its preview says the start will fail and how to fix it.
+  const pinned = await planQueueAdd(w.ctx, splitSpecs(text('host: pc\n').replace('ESCORT-FIX-5', 'ESCORT-FIX-6')));
+  assert.match(pinned.summary.join('\n'), /WARNING: \[pc\] baza claude\/ESCORT-INT-14 .*the start on pc will fail\. Fix: git -C .*push origin claude\/ESCORT-INT-14/);
+});
+
+it('LOGIN0329: an unknown CLI login never holds a start; only a confirmed logged-out CLI does, and the reason says which', async () => {
+  const w = world('glm');
+  const now = w.runner.now();
+  w.config.placement.prefer = ['pc', 'local'];
+  w.config.hosts.pc!.loadThreshold = 20;
+  const glm = (loggedIn: 'in' | 'out' | 'unknown', present = true) => ({ id: 'glm' as const, command: 'claude-glm', present, loggedIn });
+  const sample = (cli: ReturnType<typeof glm>) => ({ name: 'pc', state: 'reachable' as const, probedAt: new Date(now).toISOString(), load: 0, cpus: 8, clis: [cli], tmux: { present: true },
+    disk: { workDir: w.work, freeKb: 80 * 1024 ** 2, totalKb: 256 * 1024 ** 2 }, repos: [{ name: 'app', path: w.clone, present: true }] });
+  const raws = splitSpecs('---\ntask: GLM-1\nhost: auto\nagent: glm\nmodel: glm-5.3\neffort: high\nrepos: [{path: app, base: origin/main, branch: glm-one}]\n---\nWork.');
+  const entries = await commitQueueAdd(w.ctx, (await planQueueAdd(w.ctx, raws)).items);
+  const view = () => describeQueue(w.config, entries, [], [], now)[0]!;
+  // Only pc can run it (the local host has no sample here, so it is never fresh).
+  await writeHostsCache(w.runner, [sample(glm('unknown'))]);
+  assert.equal(view().entry.host, 'pc', JSON.stringify(view().condition));
+  assert.match(view().entry.placementReason ?? '', /logowanie claude-glm nieznane \(brak sprawdzenia dla glm; start nie jest blokowany\)/);
+  await writeHostsCache(w.runner, [sample(glm('out'))]);
+  assert.match(view().condition.text, /\[pc\] glm: CLI claude-glm wylogowany/);
+  assert.doesNotMatch(view().condition.text, /wymagany CLI i logowanie/);
+  await writeHostsCache(w.runner, [sample(glm('in', false))]);
+  assert.match(view().condition.text, /\[pc\] glm: brak CLI claude-glm/);
+});

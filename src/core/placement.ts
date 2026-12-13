@@ -1,4 +1,5 @@
 import { chatQuotaWait } from './chat-quotas.ts';
+import { remoteBaseProblems } from './base-reach.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { AgentName, GlobalConfig } from './config.ts';
@@ -44,6 +45,7 @@ export function choosePlacement(config: GlobalConfig, order: PlacementOrder, liv
   const eligible: { name: string; running: number }[] = [];
   const reasons: string[] = [];
   let offlineGrace = false;
+  const unknownLogin = new Map<string, string>();
   const source = resolveSpecForPlacement(raw, { config, owner: order.owner });
   const refs = [source.reuseWorktree, source.setupFromTask, ...(source.reviewOfAll ?? [order.reviewOf]), ...source.repos.map(r => /^@([^:]+)/.exec(r.base ?? '')?.[1]), ...order.after];
   if (order.reuse) refs.unshift(order.task);
@@ -68,6 +70,9 @@ export function choosePlacement(config: GlobalConfig, order: PlacementOrder, liv
     if (available) { reasons.push(available); continue; }
     const policy = host ? config.hosts[host] : config.localHost;
     if (host && !policy) { reasons.push(`[${host}] brak konfiguracji`); continue; }
+    // ROUTE0329: an automatic order goes to a host only when that host can get every base (origin, its own fetched-back ref or mac_ssh).
+    const baseProblem = host && auto && !hardAffinity ? remoteBaseProblems(config, host, source.repos) : undefined;
+    if (baseProblem) { reasons.push(`[${name}] ${baseProblem.reason}`); continue; }
     const strict = auto || order.perf || policy?.loadThreshold !== undefined;
     if (!strict && host && sample && sample.state !== 'reachable') { reasons.push(`[${name}] ${sample.state}`); continue; }
     if (strict) {
@@ -87,7 +92,10 @@ export function choosePlacement(config: GlobalConfig, order: PlacementOrder, liv
       }
       if (!freshCapabilities) { reasons.push(`[${name}] brak świeżej próbki możliwości hosta`); continue; }
       const cli = sample.clis?.find(cli => cli.id === order.agent);
-      if (!cli?.present || cli.loggedIn !== 'in') { reasons.push(`[${name}] ${order.agent}: wymagany CLI i logowanie`); continue; }
+      // LOGIN0329: only a confirmed logged-out CLI blocks; `unknown` (no login check known for this CLI, or the check timed out) starts.
+      if (!cli?.present) { reasons.push(`[${name}] ${order.agent}: brak CLI ${cli?.command ?? order.agent} na hoście (próbka ${sample.capabilitiesAt ?? sample.probedAt})`); continue; }
+      if (cli.loggedIn === 'out') { reasons.push(`[${name}] ${order.agent}: CLI ${cli.command} wylogowany (próbka ${sample.capabilitiesAt ?? sample.probedAt}); zaloguj się na hoście`); continue; }
+      if (cli.loggedIn !== 'in') unknownLogin.set(name, `logowanie ${cli.command} nieznane (brak sprawdzenia dla ${order.agent}; start nie jest blokowany)`);
       if (host && (!sample.tmux?.present || source.repos.some(repo => !sample.repos?.some(r => r.present && r.name === (repo.name ?? path.basename(repo.path)))))) {
         reasons.push(`[${name}] brak tmux lub klonu repozytorium`);
         continue;
@@ -111,7 +119,8 @@ export function choosePlacement(config: GlobalConfig, order: PlacementOrder, liv
   const selected = eligible.filter(h => h.name !== 'local' || !offlineGrace || related[0] === 'local')
     .sort((a, b) => Number(b.name === related[0]) - Number(a.name === related[0]) || a.running - b.running || preferred.indexOf(a.name) - preferred.indexOf(b.name))[0];
   if (!selected) return { hold: [...reasons, ...(offlineGrace ? ['[local] czeka na failover'] : [])].join(' · ') || `[${requested}] brak wolnego hosta` };
-  return { host: selected.name === 'local' ? undefined : selected.name, reason: auto
+  const login = unknownLogin.get(selected.name);
+  return { host: selected.name === 'local' ? undefined : selected.name, reason: `${auto
     ? `[${selected.name}] ${selected.name === related[0] ? 'worktree powiązanego zadania' : `wolne limity, ${selected.running} aktywnych zadań`}`
-    : `[${selected.name}] host wskazany w zleceniu` };
+    : `[${selected.name}] host wskazany w zleceniu`}${login ? `; ${login}` : ''}` };
 }

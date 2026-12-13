@@ -47,7 +47,7 @@ export async function tmuxLoss(ctx: Context, record: TaskRecord, alive: boolean,
   const windowOnly = previous?.identity === identity && previous.active && previous.server !== undefined ? !previous.server : sessionAlive;
   const hint = windowOnly
     ? `${WINDOW_GONE}${end ? ` po zakończeniu sesji (SessionEnd: ${end})` : ''}, serwer/sesja tmux działa (the task window is gone; the tmux server lives); wznów: ${recovery}`
-    : `Utracono serwer/sesję tmux (tmux server/session lost); ${recovery}`;
+    : `${SERVER_LOST} (tmux server/session lost); ${recovery}`;
   const load = readyLoadSample();
   if (!readOnly && !ctx.runner.dryRun) await withFileLock(`${file}.lock`, async () => {
     let last: typeof previous;
@@ -57,4 +57,39 @@ export async function tmuxLoss(ctx: Context, record: TaskRecord, alive: boolean,
     await recordJournal(ctx, { kind: 'tmux-lost', task: record.task, text: `${hint}; obciążenie Maca w chwili utraty: ${load.load1.toFixed(1)} (${load.cores} CPU)` });
   });
   return hint;
+}
+
+/** TMUXLOSS0328: the current loss of the tmux server (or session) with the tasks it took; one incident until no task shows it. */
+export const tmuxServerLossPath = (config: GlobalConfig): string => path.join(config.stateDir, 'tmux-server-loss.json');
+export const SERVER_LOST = 'Utracono serwer/sesję tmux';
+
+/**
+ * TMUXLOSS0328 (prod 12.12 ~15:07Z: all six task windows vanished with the tmux server, and the owner saw only "WATCH NIE DZIAŁA"): the
+ * loss of the server is one incident with all its tasks, told once (desktop notice, journal `tmux-server-lost`, WALL); tasks lost later
+ * in the same incident join it silently. Returns the text when the incident was announced in this call.
+ */
+export async function tmuxServerLossTick(ctx: Context, rows: { task: string; tmuxLost?: boolean | null | undefined; hint?: string | null | undefined; closed?: boolean | null | undefined; cancelled?: boolean | null | undefined }[],
+  hooks: { notify?: (text: string) => Promise<void>; post?: (subject: string, body: string) => Promise<void> } = {}): Promise<string | undefined> {
+  if (ctx.runner.dryRun) return undefined;
+  const lost = rows.filter(r => r.tmuxLost && !r.closed && !r.cancelled && r.hint?.startsWith(SERVER_LOST)).map(r => r.task).sort();
+  const file = tmuxServerLossPath(ctx.config);
+  let incident: { at: number; tasks: string[] } | undefined;
+  try { incident = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* no incident */ }
+  if (!lost.length) {
+    if (incident) fs.rmSync(file, { force: true });
+    return undefined;
+  }
+  if (incident && Array.isArray(incident.tasks)) {
+    if (lost.some(task => !incident!.tasks.includes(task))) await ctx.runner.writeFile(file, JSON.stringify({ ...incident, tasks: [...new Set([...incident.tasks, ...lost])].sort() }));
+    return undefined;
+  }
+  await ctx.runner.writeFile(file, JSON.stringify({ at: ctx.runner.now(), tasks: lost }));
+  const load = readyLoadSample();
+  const text = `⚠ SERWER TMUX UTRACONY: ${lost.length} ${lost.length === 1 ? 'okno zadania zniknęło' : 'okien zadań zniknęło naraz'} (${lost.slice(0, 8).join(', ')}${lost.length > 8 ? ', …' : ''}); ` +
+    `obciążenie Maca ${load.load1.toFixed(1)} (${load.cores} CPU). Agenci tych zadań nie działają – sprawdź pamięć/obciążenie, potem agentctl resume.`;
+  // One lost window already has its own per-task desktop notice saying "tmux server/session lost"; the incident notice is for several.
+  if (lost.length > 1) await hooks.notify?.(text).catch(() => undefined);
+  await recordJournal(ctx, { kind: 'tmux-server-lost', text }).catch(() => undefined);
+  await hooks.post?.('Serwer tmux utracony', text).catch(() => undefined);
+  return text;
 }

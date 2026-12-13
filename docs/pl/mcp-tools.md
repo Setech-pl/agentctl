@@ -55,7 +55,7 @@ Argumenty z ? są opcjonalne. Pola dostawców obejmują opcjonalnych; uruchomion
 | `peek` | odczyt | `as?`, `task`, `lines?` | Ostatnie linie okna bez stopki, pytanie, stan kolejki promptów lub zapis błędu startu. |
 | `list_reports` | odczyt | `as?`, `all?`, `detail?` | Lista raportów, rozmiar/czas, źródło i informacja o odebraniu; domyślnie zwięźle w 8 KiB, detail: true pokazuje wszystkie (0.27.9). |
 | `get_report` | odczyt | `as?`, `task`, `mark_pulled?`, `detail?`, `mode?`, `section?`, `byte_offset?`, `offset?`, `limit?` | Raport; podsumowanie/pierwsza pełna strona domyślnie pulled, mark_pulled steruje potwierdzeniem. |
-| `pull_ready` | odczyt | `as?`, `cohort?`, `all?`, `detail?`, `mode?`, `ack?`, `cursor?`, `offset?`, `limit?` | Nowe raporty: domyślnie podsumowanie; full/ack oznacza pełne odebranie. |
+| `pull_ready` | odczyt | `as?`, `cohort?`, `all_chats?`, `all?`, `detail?`, `mode?`, `ack?`, `cursor?`, `offset?`, `limit?` | Nowe raporty: domyślnie podsumowanie; full/ack oznacza pełne odebranie. |
 | `task_spec` | odczyt | `as?`, `task` | Zapisany nagłówek i prompt zadania. |
 | `queue_list` | odczyt | `as?`, `cohort?`, `format?`, `detail?` | Pozycja, stan i warunek startu zadań w kolejce. |
 | `cohort_list` | odczyt | `as?`, `all?` | Kohorty i liczby zadań według stanu. |
@@ -94,8 +94,8 @@ Argumenty z ? są opcjonalne. Pola dostawców obejmują opcjonalnych; uruchomion
 | `report` | odczyt | `as?`, `task` | Kanoniczna ścieżka raportu i kandydaci. |
 | `queue_retry` | zapis | `as?`, `task?`, `confirm?`, `preview_token?` | Ponów nieudany start po sprawdzeniu błędu; zamknij pozostawione okno diagnostyczne. |
 | `queue_up` | zapis | `as?`, `task?`, `confirm?`, `preview_token?` | Przesuń oczekujące zadanie na początek jego klasy priorytetu; oceń zwalniane zależności. |
-| `queue_pause` | zapis | `as?`, `confirm?`, `preview_token?` | Wstrzymaj automatyczne starty kolejki. |
-| `queue_resume` | zapis | `as?`, `confirm?`, `preview_token?` | Wznów automatyczne starty kolejki. |
+| `queue_pause` | zapis | `as?`, `reason?`, `confirm?`, `preview_token?` | Wstrzymaj automatyczne starty kolejki. |
+| `queue_resume` | zapis | `as?`, `cohort?`, `own_chat?`, `reason?`, `confirm?`, `preview_token?` | Wznów automatyczne starty kolejki. |
 | `unblock` | zapis | `as?`, `task?`, `drop_after?`, `confirm?`, `preview_token?` | Wznów start po zamontowaniu woluminu albo usuń zablokowaną zależność z after. |
 | `cohort_add` | zapis | `as?`, `cohort?`, `tasks?`, `confirm?`, `preview_token?` | Przypisz istniejące zadania do kohorty. |
 | `cohort_remove` | zapis | `as?`, `tasks?`, `confirm?`, `preview_token?` | Usuń przypisanie do kohorty. |
