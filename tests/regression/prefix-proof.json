@@ -3760,6 +3760,16 @@
       "WRITEQ0298B-REPLAY: SIGKILL after claim or after apply leaves exactly one final event"
     ]
   },
+  "WRITEQIDLE0330": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 1,
+    "failing": [
+      "WRITEQIDLE0330: idle() of a running loop returns while each pass is slower than the poll interval",
+      "WRITEQIDLE0330: idle() of a running loop returns while each pass is slower than the poll interval"
+    ]
+  },
   "X1": {
     "rev": "v0.18.2",
     "outcome": "IMPORT-ERROR",
