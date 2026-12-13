@@ -2318,7 +2318,7 @@ async function confirmationScope(ctx: Context, name: string, args: Record<string
     if (entry.status !== 'failed') throw new AgentctlError(`${entry.task} is ${entry.status}, not failed or queued`);
     if (entry.autoReview) entry = await rebuildAutoReview(ctx, entry, { write: false });
     const spec = resolveSpec(splitSpecs(entry.spec, 'queue retry')[0]!, { config: ctx.config });
-    await checkRetryWorktrees(ctx.runner, spec.repos);
+    await checkRetryWorktrees(ctx.runner, spec.repos, { ctx, task: entry.task, preview: true });
     return { queue: [entry] };
   }
   if (name === 'manager_start' || name === 'manager_stop') return { manager: await managerView(ctx) };

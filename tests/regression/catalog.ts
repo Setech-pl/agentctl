@@ -456,6 +456,7 @@ export const BUGS: BugEntry[] = [
   { id: 'ROUTE0329', fixedIn: '0.27.17', symptom: 'A task without host: whose base existed only in the Mac clone was routed by placement.prefer to the PC and failed hours later at start: "base … not found"; the preview said nothing.', scenarios: [s('host-tasks.test.ts', '^ROUTE0329:')] },
   { id: 'LOGIN0329', fixedIn: '0.27.17', symptom: 'A GLM task was held as "wymagany CLI i logowanie" while hosts showed glm loggedIn: unknown, although the same CLI ran tasks fine.', scenarios: [s('host-tasks.test.ts', '^LOGIN0329:')] },
   { id: 'PAUSE0329', fixedIn: '0.27.17', symptom: 'The queue stayed paused after a watch restart with no event saying who paused it or why, and the only way out was a global resume that started every chat\'s tasks.', scenarios: [s('queue.test.ts', '^PAUSE0329:')] },
+  { id: 'RESIDUE0329', fixedIn: '0.27.17', symptom: 'A failed setup left its worktree behind and the task could never start again under its ID: every retry ended in "unsafe start residue" with no recovery and no exact fix.', scenarios: [s('residue0329.test.ts', '^RESIDUE0329:')] },
 ];
 
 /** IDs that appear in the CHANGELOG but are not a fixed bug (or have no behaviour to reproduce), with the reason. */

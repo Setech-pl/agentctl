@@ -786,7 +786,7 @@ export async function unblockEntry(ctx: Context, input: string, opts: { dropAfte
           if (hold) throw new AgentctlError(hold);
         } else {
           await recoverInterruptedWorktrees(ctx.runner, spec.repos);
-          await checkRetryWorktrees(ctx.runner, spec.repos);
+          await checkRetryWorktrees(ctx.runner, spec.repos, { ctx, task: fresh.task });
         }
         await writeEntry(ctx, updated);
         await recordJournal(ctx, { kind: 'unblocked', task: fresh.task, text: `${fresh.task}: wznowiono kolejkę po zamontowaniu woluminu ${fresh.volumeBlock}` });
@@ -917,7 +917,7 @@ async function retryEntryLocked(ctx: Context, input: string): Promise<QueueEntry
   }
   if (entry.autoReview) entry = await rebuildAutoReview(ctx, entry, { write: false });
   const spec = resolveSpec(splitSpecs(entry.spec, `queue entry ${entry.task}`)[0] as RawSpec, { config: ctx.config });
-  if (!spec.host && !spec.reviewMode && spec.mergeBaseCheck !== 'candidate') await checkRetryWorktrees(ctx.runner, spec.repos);
+  if (!spec.host && !spec.reviewMode && spec.mergeBaseCheck !== 'candidate') await checkRetryWorktrees(ctx.runner, spec.repos, { ctx, task: entry.task });
   // P96: a failed start keeps its window (start_failure.keep_window); the fresh start needs the name, so the old window goes, its capture stays.
   await closeFailedStartWindow(ctx, entry.task);
   const highest = readQueue(ctx.config).reduce((n, e) => Math.max(n, e.order, e.seq), 0);
@@ -1714,7 +1714,7 @@ async function beginStart(ctx: Context, memory: QueueMemory, notifier: Notifier,
         if (!spec.host && !spec.reviewMode && spec.mergeBaseCheck !== 'candidate') {
           // Repair receipt-backed residue on each retry, outside the queue-wide admission lock.
           await recoverInterruptedWorktrees(ctx.runner, spec.repos);
-          await checkRetryWorktrees(ctx.runner, spec.repos);
+          await checkRetryWorktrees(ctx.runner, spec.repos, { ctx, task: entry.task });
         }
       }
       await newTasks(startCtx, [spec], {

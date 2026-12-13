@@ -2770,6 +2770,16 @@
       "REMOTESTART0279: a remote start that fails before TASK.md removes the checkout it created"
     ]
   },
+  "RESIDUE0329": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "RESIDUE0329: the checkout of a task's own failed setup goes to the Trash on retry and the task starts again under its ID; foreign residue prints the exact fix",
+      "RESIDUE0329: the checkout of a task's own failed setup goes to the Trash on retry and the task starts again under its ID; foreign residue prints the exact fix"
+    ]
+  },
   "RETAIN0291": {
     "rev": "v0.27.10",
     "outcome": "IMPORT-ERROR",
