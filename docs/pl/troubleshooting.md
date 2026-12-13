@@ -112,3 +112,17 @@ Wiadomość wysłana do zajętego agenta zostanie przetworzona po zakończeniu b
 ## Claude Code: „SessionStart:startup hook failed – prompt-type hooks are not supported”
 
 Claude Code 2.1.332 odrzuca hooki SessionStart innego typu niż `command`. Ustawienia zadania agentctl zawierają tylko hooki typu `command` (SessionStart, UserPromptSubmit, Notification, Stop, StopFailure), akceptowane przez każdą obsługiwaną wersję Claude Code. Jeśli komunikat się pojawia, odrzucony hook pochodzi z Twoich lub projektowych ustawień Claude (albo z wtyczki). `agentctl new` wskazuje plik w ostrzeżeniu WARNING, np. `~/.claude/settings.json (prompt)`. Zmień ten hook na `"type": "command"` albo go usuń. Niezależnie od tego pierwszy prompt zostanie dostarczony, gdy okno pokaże gotowe, puste pole. Transkrypt sesji potwierdzi go lokalnie i na hostach SSH, nawet gdy żaden hook się nie uruchomi.
+
+## Zewnętrzny watchdog
+
+Jeśli launchd, systemd lub cron pilnuje `agentctl watch`, oceniaj go wyłącznie przez `agentctl watch --health` (z `--json` po szczegóły). Polecenie tylko czyta pliki stanu i niczego nie zmienia. Kody wyjścia:
+
+| Kod | Werdykt | Co robi watchdog |
+|---|---|---|
+| 0 | `ok` | nic |
+| 1 | `degraded`: żyje i publikuje, ale jest przeciążony lub wolny; dane mogą być stare | nic. Nigdy go nie restartuj: sam odkłada opcjonalne etapy, wstrzymuje nowe starty lokalne i powiadamia właściciela (`watch.degraded_alarm_min`) |
+| 2 | `unknown`: jeszcze brak snapshotu | nic |
+| 3 | `stale`: od pewnego czasu nie publikuje, ale jeszcze nie umarł | czekaj |
+| 4 | `dead`: brak publikacji przez `watch.stale_alarm_s` albo `stale` i proces watcha nie istnieje | `agentctl watch --tmux --restart`, potem okres karencji (10 min) i podwajane odczekanie, gdy dalej umiera |
+
+Nie oceniaj wieku danych w snapshocie ani mtime pliku: przeciążony watch zachowuje stare dane i publikuje snapshoty zdegradowane, a zabicie go w trakcie startów robi szkody. Jeśli samo sprawdzenie nie odpowiada (host przeciążony), nic nie rób. Wzorcowy skrypt zgodny z tymi zasadami: [docs/examples/agentctl-watchdog.sh](../examples/agentctl-watchdog.sh); uruchamiaj go co 2 minuty.

@@ -413,7 +413,7 @@ CLI arguments and options are generated in [commands.md](commands.md). MCP argum
 - `config downgrade-check`: `--to &lt;version&gt;`
 - `upgrade-health`: `--expect &lt;version&gt;`, `--since &lt;ms&gt;`
 - `canary`: `--from &lt;home&gt;`, `--minutes &lt;minutes&gt;`
-- `watch`: `--tmux`, `--restart`, `--no-status-line`, `--supervise`
+- `watch`: `--tmux`, `--restart`, `--no-status-line`, `--health`, `--json`, `--supervise`
 - `board`: `--restart`, `--tmux`
 - `report`: `--from &lt;path&gt;`, `--force`, `--json`, `--dry-run`
 - `away status`: `--json`

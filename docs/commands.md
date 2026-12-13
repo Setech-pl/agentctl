@@ -1647,6 +1647,8 @@ agentctl watch [options]
 | `--tmux` | run it in window "watch" of the agentctl session (created if missing) instead of here; also shows the task counts in the status bar of that session |  |
 | `--restart` | with --tmux: restart the window identified by its stable role |  |
 | `--no-status-line` | with --tmux: leave the status bar of the session alone |  |
+| `--health` | print the health verdict of the running watch (ok, degraded, unknown, stale, dead) and exit 0/1/2/3/4; an external watchdog restarts only on dead (exit 4) |  |
+| `--json` | with --health: print the verdict as JSON |  |
 | `--supervise` | run the tmux watch supervisor |  |
 
 Examples:

@@ -3502,6 +3502,19 @@
       "tests/watch-snapshot.test.ts"
     ]
   },
+  "WATCHDOG0328": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "WATCHDOG0328: an overloaded watch with old data but fresh publications is degraded (exit 1), never a restart",
+      "WATCHDOG0328: stale waits while the watch process runs; a stale watch whose process is gone, or a long silence, is dead (exit 4)",
+      "WATCHDOG0328: the reference watchdog restarts only a dead watch, then holds off for the grace period and backs off",
+      "WATCHDOG0328: an overloaded watch with old data but fresh publications is degraded (exit 1), never a restart",
+      "WATCHDOG0328: stale waits while the watch process runs; a stale watch whose process is gone, or a long silence, is dead (exit 4)"
+    ]
+  },
   "WATCHHEALTH0305": {
     "rev": "v0.27.12",
     "outcome": "FAILS",

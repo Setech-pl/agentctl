@@ -44,6 +44,9 @@ import { renderChecks, renderStatusHints, renderStatusTable } from './render.ts'
 import { adoptTask } from './core/adopt.ts';
 import { attachTask, showWindow, switchAttachedClient } from './core/attach.ts';
 import { findResumable, planResume, resumedOk, resumeOutcomeText, resumeTasks } from './core/resume.ts';
+import { watchHealthReport } from './core/watch-health.ts';
+import { readWatchProgress } from './core/watch-snapshot.ts';
+import { pidAlive } from './core/native-state.ts';
 import { Alerts } from './core/alert.ts';
 import { archiveClosed, parseAge } from './core/archive.ts';
 import { appendStartLog, describeTerminal, loggedRun, startLogPath, waitForSize } from './core/boardstart.ts';
@@ -1637,10 +1640,25 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
     .option('--tmux', `run it in window "${WATCH_WINDOW}" of the agentctl session (created if missing) instead of here; also shows the task counts in the status bar of that session`)
     .option('--restart', 'with --tmux: restart the window identified by its stable role')
     .option('--no-status-line', 'with --tmux: leave the status bar of the session alone')
+    .option('--health', 'print the health verdict of the running watch (ok, degraded, unknown, stale, dead) and exit 0/1/2/3/4; an external watchdog restarts only on dead (exit 4)')
+    .option('--json', 'with --health: print the verdict as JSON')
     .addOption(new Option('--supervise', 'run the tmux watch supervisor').hideHelp())
     .action(
-      guarded(async (opts: { tmux?: boolean; statusLine?: boolean; restart?: boolean; supervise?: boolean }) => {
+      guarded(async (opts: { tmux?: boolean; statusLine?: boolean; restart?: boolean; supervise?: boolean; health?: boolean; json?: boolean }) => {
         const ctx = contextFor(false);
+        if (opts.health) {
+          // WATCHDOG0328: what an external watchdog asks; it reads only state files, never starts or stops anything.
+          const report = watchHealthReport(ctx.config, ctx.runner.now(), pidAlive, readWatchProgress(ctx.config));
+          if (opts.json) line(JSON.stringify(report));
+          else {
+            line(report.verdict);
+            line([report.publicationAgeS !== undefined ? `last publication ${report.publicationAgeS} s ago` : undefined, report.dataAgeS !== undefined ? `data ${report.dataAgeS} s old` : undefined,
+              report.pid !== undefined ? `pid ${report.pid} ${report.processAlive ? 'running' : 'not running'}` : undefined, report.overload ? `overloaded: ${report.overload}` : undefined,
+              report.skipped.length ? `skipped: ${report.skipped.join(', ')}` : undefined, report.note].filter(Boolean).join('; '));
+          }
+          exitCode = report.exitCode;
+          return;
+        }
         // WATCHCWD0279: watch (supervisor, workers, auto-restart) never works in the caller's directory, which gc may remove.
         const pinCwd = ctx.runner instanceof RealRunner ? undefined : deps.cwdOps;
         if (ctx.runner instanceof RealRunner || pinCwd) enterStableDir(ctx.config, pinCwd);

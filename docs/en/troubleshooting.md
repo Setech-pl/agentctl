@@ -112,3 +112,17 @@ A follow-up sent while the agent was busy is processed when the current turn end
 ## Claude Code: "SessionStart:startup hook failed – prompt-type hooks are not supported"
 
 Claude Code 2.1.332 refuses SessionStart hooks that are not command-type. agentctl's task settings contain only command hooks (SessionStart, UserPromptSubmit, Notification, Stop, StopFailure), which every supported Claude Code version accepts. If the message appears, the rejected hook comes from your own or the project's Claude settings (or a plugin). `agentctl new` names the file in a WARNING, for example `~/.claude/settings.json (prompt)`. Change that hook to `"type": "command"` or remove it. Either way, the first prompt is delivered once the window shows a ready, empty input. It is confirmed by the session transcript, locally and on SSH hosts, even when no hook runs.
+
+## External watchdog
+
+If launchd, systemd or cron watches `agentctl watch`, judge it only by `agentctl watch --health` (add `--json` for details). It reads state files and changes nothing. Exit codes:
+
+| Exit | Verdict | What the watchdog does |
+|---|---|---|
+| 0 | `ok` | nothing |
+| 1 | `degraded`: alive and publishing, but overloaded or slow; its data may be old | nothing. Never restart it: it sheds optional stages, holds new local starts and tells the owner itself (`watch.degraded_alarm_min`) |
+| 2 | `unknown`: no snapshot yet | nothing |
+| 3 | `stale`: has not published for a while, but is not dead yet | wait |
+| 4 | `dead`: no publication for `watch.stale_alarm_s`, or stale and the watch process is gone | `agentctl watch --tmux --restart`, then a grace period (10 min) and a doubling back-off while it keeps dying |
+
+Do not judge the age of the snapshot's data or the file's mtime: an overloaded watch keeps the old data and publishes degraded snapshots, and killing it in the middle of starts causes the damage. If the health check itself does not answer (the host is overloaded), do nothing. A reference script that follows these rules: [docs/examples/agentctl-watchdog.sh](../examples/agentctl-watchdog.sh); run it every 2 minutes.
