@@ -49,7 +49,7 @@ it('RESIDUE0329: the checkout of a task\'s own failed setup goes to the Trash on
   const spec = `---\ntask: ESCORT-FIX-5\nagent: claude\nsetup: [${JSON.stringify(setup)}]\nrepos: [{path: ${repo}, worktree: ${worktree}, branch: escort-fix-5}]\n---\nFix the escort.\n`;
   await commitQueueAdd(ctx, (await planQueueAdd(ctx, splitSpecs(spec, 'test'))).items);
   await tick();
-  assert.equal(readQueue(config)[0]!.status, 'failed', readQueue(config)[0]!.error);
+  assert.equal(readQueue(config)[0]!.status, 'failed', readQueue(config)[0]!.error ?? '');
   assert.ok(fs.existsSync(worktree));
   fs.writeFileSync(path.join(root, 'fixed'), '');
 
