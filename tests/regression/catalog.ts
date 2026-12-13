@@ -458,6 +458,7 @@ export const BUGS: BugEntry[] = [
   { id: 'PAUSE0329', fixedIn: '0.27.17', symptom: 'The queue stayed paused after a watch restart with no event saying who paused it or why, and the only way out was a global resume that started every chat\'s tasks.', scenarios: [s('queue.test.ts', '^PAUSE0329:')] },
   { id: 'RESIDUE0329', fixedIn: '0.27.17', symptom: 'A failed setup left its worktree behind and the task could never start again under its ID: every retry ended in "unsafe start residue" with no recovery and no exact fix.', scenarios: [s('residue0329.test.ts', '^RESIDUE0329:')] },
   { id: 'PULLSCOPE0329', fixedIn: '0.27.17', symptom: 'pull_ready called by one chat without a cohort pulled and acknowledged the reports of other chats.', scenarios: [s('a2-wall-events.test.ts', '^PULLSCOPE0329:')] },
+  { id: 'CAPSTALE0329', fixedIn: '0.27.17', symptom: 'The Codex capacity line kept "brak aktywnej sesji od 1.0 h (odczyt z 16:07)" long after Codex worked again: the age was frozen in the snapshot and the line claimed no session while tasks ran.', scenarios: [s('production-0174.test.ts', '^CAPSTALE0329:')] },
 ];
 
 /** IDs that appear in the CHANGELOG but are not a fixed bug (or have no behaviour to reproduce), with the reason. */

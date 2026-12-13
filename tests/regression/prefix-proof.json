@@ -257,6 +257,16 @@
       "BOARDSNAP0297: a stale watch snapshot shows the stale marker and never starts a collection loop"
     ]
   },
+  "CAPSTALE0329": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "CAPSTALE0329: a stored stale capacity label ages with the snapshot and never says \"no active session\" while tasks of the provider run",
+      "CAPSTALE0329: a stored stale capacity label ages with the snapshot and never says \"no active session\" while tasks of the provider run"
+    ]
+  },
   "CLAUDEHOOK0266": {
     "rev": "v0.26.3",
     "outcome": "FAILS",

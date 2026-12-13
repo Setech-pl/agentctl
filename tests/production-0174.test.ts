@@ -207,3 +207,17 @@ it('P1 idle confirmation survives a new CLI context and an old Stop cannot overr
   assert.equal((await sample())[0]!.state, 'working'); pane.screen = '❯ \n';
   assert.equal((await sample())[0]!.state, 'working'); assert.equal((await sample())[0]!.state, 'waiting');
 });
+it('CAPSTALE0329: a stored stale capacity label ages with the snapshot and never says "no active session" while tasks of the provider run', async () => {
+  const { ageCapacityReadings } = await import('../src/core/capacity.ts');
+  const f = fixture('capstale0329'); setClaudePlan(f.config.path, f.runner.now(), { session: 20, week: 30 }, 3_600_000);
+  const data = await collectCapacity(f.ctx);
+  assert.match(data.providers[0]!.staleDescription ?? '', /Claude: brak aktywnej sesji od 1.0 h/);
+  // Three hours later the same snapshot is read again: the label says 4.0 h, not the frozen 1.0 h.
+  const later = ageCapacityReadings(data, f.runner.now() + 3 * 3_600_000);
+  assert.match(later.providers[0]!.staleDescription ?? '', /Claude: brak aktywnej sesji od 4.0 h/);
+  // The provider works again (a task of it is active): the old reading is named as old, not as an idle provider.
+  const working = { ...data, providers: data.providers.map(p => ({ ...p, taskCounts: { ...p.taskCounts, active: ['NC-1'] } })) };
+  const label = ageCapacityReadings(working, f.runner.now() + 60_000).providers[0]!.staleDescription ?? '';
+  assert.match(label, /Claude: odczyt planu nieaktualny \(sprzed 1.0 h, z \d{2}:\d{2}\) mimo 1 aktywnych zadań/);
+  assert.doesNotMatch(label, /brak aktywnej sesji/);
+});
