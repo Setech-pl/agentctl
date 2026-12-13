@@ -270,6 +270,19 @@
       "CLAUDEHOOK0266-SETTINGS: generated Claude settings hold only command hooks (SessionStart included) that 2.1.323 and 2.1.332 accept; foreign prompt-type SessionStart hooks are named at start"
     ]
   },
+  "CODEXSESSION0328": {
+    "rev": "v0.27.16",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 1,
+    "failing": [
+      "CODEXSESSION0328: a Codex session that no longer exists is not resumed; the task starts afresh in its worktree with a recovery note",
+      "CODEXSESSION0328: a session the agent refused (\"No saved session found\") is never tried again, even if a file says otherwise",
+      "CODEXSESSION0328: Claude resume has the same check (projects/<project>/<id>.jsonl)",
+      "CODEXSESSION0328: a Codex session that no longer exists is not resumed; the task starts afresh in its worktree with a recovery note",
+      "CODEXSESSION0328: a session the agent refused (\"No saved session found\") is never tried again, even if a file says otherwise"
+    ]
+  },
   "CONSULT-f1": {
     "rev": "v0.21.0",
     "outcome": "FAILS",

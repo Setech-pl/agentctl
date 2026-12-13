@@ -7,6 +7,8 @@ import type { Notifier } from './notify.ts';
 import { readQueue } from './queue.ts';
 import { inspectReport } from './report-state.ts';
 import { planResume, resumedOk, resumeTasks } from './resume.ts';
+import { NO_SAVED_SESSION, markDeadSession } from './session-check.ts';
+import { readTaskSessions } from './usage.ts';
 import { expectedStartClosure, inLaunchGrace, launchExitText, launchIdentity, legacyLaunch, readLaunchExit, storeLaunchExit } from './start-failure.ts';
 import { pendingStarts } from './start-lock.ts';
 import { readRecordFileAsync, readTaskRecord, setHeaderFields, TaskRecordIndex, taskFile } from './taskstore.ts';
@@ -89,6 +91,12 @@ export async function checkLaunchHealth(ctx: Context, memory: LaunchHealthMemory
           pane ? 'proces agenta zakończył pracę' : 'okno zniknęło przed zapisaniem kodu wyjścia', early);
         await recordJournalOnce(ctx, {kind: 'dead', task: record.task, launch: cause,
           text: `${record.task}: okno zniknęło bez raportu – ${launchExitText(cause)}`, changeId: `exit:${record.task}:${cause.identity}`});
+      }
+      // CODEXSESSION0328: an agent that answered "no saved session" on a resume marks that session dead: the retry starts afresh in the same
+      // worktree instead of trying the same dead ID again.
+      if (record.agent !== 'unknown' && NO_SAVED_SESSION.test(`${capture?.stdout ?? ''}\n${cause ? [...cause.lines, launchExitText(cause)].join('\n') : ''}`)) {
+        const id = (readTaskSessions(config, record.window)[record.agent] ?? []).at(-1)?.id;
+        if (id) markDeadSession(config, record.window, id);
       }
       if (pane && (await withCommandStage(3000, signal, () => tmux.killWindow(record.window, pane.id))).code !== 0) continue;
       if (report.ready || !cause?.startup || legacyLaunch(record)) continue;

@@ -30,6 +30,7 @@ import type { StatusRow } from './status.ts';
 import { readTaskPrompt, readTaskRecord, setHeaderFields, snapshotRecords, taskDir, taskFile } from './taskstore.ts';
 import type { TaskRecord } from './taskstore.ts';
 import { readTaskSessions } from './usage.ts';
+import { NO_SAVED_SESSION, deadSessionNote, markDeadSession, savedSessionPresence } from './session-check.ts';
 import { assertAgentSpawnAllowed, openAgentWindow } from './window-guard.ts';
 import { AgentctlError, plural } from './util.ts';
 import { banReplacement } from './matrix.ts';
@@ -62,6 +63,8 @@ export interface ResumeCandidate {
   banned?: { from: string; glob: string };
   /** The recorded model is banned and the matrix has no allowed replacement: the task is not resumed. */
   bannedError?: string;
+  /** CODEXSESSION0328: the recorded session no longer exists: a fresh start in the same worktree with the original task and a recovery note. */
+  deadSession?: string;
 }
 
 /** Active tasks with a worktree and no window. Without `all`, the ones whose report is ready are left out. */
@@ -98,12 +101,15 @@ export async function findResumable(ctx: Context, opts: { all?: boolean; rows?: 
     const hasReport = row.report === 'yes';
     if (hasReport && !opts.all) continue;
     const sessions = readTaskSessions(ctx.config, record.window);
-    const sessionId = (sessions[record.agent] ?? []).at(-1)?.id;
-    const originalPrompt = !sessionId && !row.tmuxLost && (Boolean(row.launchExit) || record.promptDelivery === 'launching' || Boolean(record.launchAt && record.pendingPrompt && record.promptKind !== 'followup'));
+    const recorded = (sessions[record.agent] ?? []).at(-1)?.id;
+    // CODEXSESSION0328: a session the agent no longer has (gone after a reboot, or refused before) is never resumed again.
+    const deadSession = recorded && savedSessionPresence(ctx.config, record, recorded) === 'missing' ? recorded : undefined;
+    const sessionId = deadSession ? undefined : recorded;
+    const originalPrompt = Boolean(deadSession) || !sessionId && !row.tmuxLost && (Boolean(row.launchExit) || record.promptDelivery === 'launching' || Boolean(record.launchAt && record.pendingPrompt && record.promptKind !== 'followup'));
     // A task started on a model banned since (gpt-6.2-* under 0.27.5) resumes on the matrix cell of its class.
     const ban = banReplacement(ctx.config, record.agent, record.model, record.modelClass);
     const order = ban && !('error' in ban) ? { model: ban.model, effort: ban.effort, banned: { from: `${record.model}/${record.effort}`, glob: ban.glob } } : { model: record.model, effort: record.effort };
-    out.push({ ...(exclusivePerf(record.perf) ? { perf: true } : {}), owner: record.owner, host: record.host, task: row.task, window: record.window, agent: record.agent, ...order, worktree, ...(sessionId ? { sessionId } : {}), ...(originalPrompt ? {originalPrompt} : {}), ...(legacyLaunch(record) ? {explicitOnly: true} : {}), ...(ban && 'error' in ban ? { bannedError: ban.error } : {}), hasReport });
+    out.push({ ...(exclusivePerf(record.perf) ? { perf: true } : {}), owner: record.owner, host: record.host, task: row.task, window: record.window, agent: record.agent, ...order, worktree, ...(sessionId ? { sessionId } : {}), ...(originalPrompt ? {originalPrompt} : {}), ...(legacyLaunch(record) ? {explicitOnly: true} : {}), ...(ban && 'error' in ban ? { bannedError: ban.error } : {}), ...(deadSession ? { deadSession } : {}), hasReport });
   }
   return out;
 }
@@ -149,7 +155,7 @@ export async function planResume(ctx: Context, typed: string[], opts: { all?: bo
   }
   const summary = [
     items.length === 0 ? 'Nothing to resume.' : `Resume ${items.length} task${items.length === 1 ? '' : 's'}:`,
-    ...items.map((c) => `  ${c.task}  ${c.agent}/${c.model}/${c.effort}  ${c.sessionId ? `session ${c.sessionId.slice(0, 8)}` : c.originalPrompt ? 'original prompt' : provider(c.agent).resumeLabel()}  in ${c.worktree}${c.hasReport ? '  (has a report)' : ''}${c.banned ? `\n    rewritten: ${c.agent} ${c.banned.from} → ${c.model}/${c.effort} (banned)` : ''}`),
+    ...items.map((c) => `  ${c.task}  ${c.agent}/${c.model}/${c.effort}  ${c.deadSession ? `fresh start, original prompt (session ${c.deadSession.slice(0, 8)} is gone)` : c.sessionId ? `session ${c.sessionId.slice(0, 8)}` : c.originalPrompt ? 'original prompt' : provider(c.agent).resumeLabel()}  in ${c.worktree}${c.hasReport ? '  (has a report)' : ''}${c.banned ? `\n    rewritten: ${c.agent} ${c.banned.from} → ${c.model}/${c.effort} (banned)` : ''}`),
     ...skipped.map((s) => `  skipped ${s.task}: ${s.reason}`),
   ];
   return { items, skipped, summary };
@@ -257,7 +263,10 @@ async function startResumed(ctx: Context, plan: ResumePlan, opts: ResumeOptions)
     const argv = c.originalPrompt ? buildAgentArgv(launch, settings, hooks) : buildResumeArgv(launch, settings, hooks, c.sessionId);
     const command = await writeLaunchScript(execution, record.remoteDir ?? taskDir(config, c.window), argv, launchEnv, !c.host, true);
     const report = record.remoteReport ?? record.report;
-    const note = pending && previousAttempt ? pending.replaceAll(previousAttempt, attempt.attemptId)
+    // CODEXSESSION0328: a fresh start after a lost session gets the original TASK.md with a note to recover the previous attempt's work first.
+    const recovery = c.deadSession ? `${deadSessionNote(c.agent, c.deadSession)}\n\n` : '';
+    const note = c.deadSession ? promptWithHeader({ model: c.model, effort: order.effort, prompt: `${recovery}${prompt ?? pending ?? ''}`, report, reviewOf: record.reviewOf, ...promptExtras(config, { agent: c.agent, owner: record.owner, cohort: record.cohort }) }, attempt.attemptId)
+      : pending && previousAttempt ? pending.replaceAll(previousAttempt, attempt.attemptId)
       : c.originalPrompt ? promptWithHeader({ model: c.model, effort: order.effort, prompt: prompt ?? pending!, report, reviewOf: record.reviewOf, ...promptExtras(config, { agent: c.agent, owner: record.owner, cohort: record.cohort }) }, attempt.attemptId)
       : reportInstructions(attempt.attemptId, report, record.reviewOf != null);
     await queuePrompt(ctx, record, note, 'launching');
@@ -274,6 +283,8 @@ async function startResumed(ctx: Context, plan: ResumePlan, opts: ResumeOptions)
     const ready = await withCommandStage(5000, opts.signal,
       () => waitForReady(execution, tmux, c.window, { pattern: settings.readyPattern, emptyInput: true, trustPattern: settings.trustPattern, timeoutMs: Math.min(5000, settings.readyTimeout * 1000), trackExit: Boolean(windowId), signal: opts.signal }));
     if (ready.exitCode !== undefined) {
+      // CODEXSESSION0328: the agent says it has no such session: that ID is dead; the next resume (or the watch's retry) starts afresh.
+      if (c.sessionId && NO_SAVED_SESSION.test(ready.screen ?? '')) markDeadSession(config, c.window, c.sessionId);
       const fresh = readTaskRecord(config, c.window) ?? record;
       const cause = await storeLaunchExit(ctx, fresh, ready.exitCode, ready.screen, 'okno zakończyło pracę po wznowieniu', true);
       const text = launchExitText(cause);

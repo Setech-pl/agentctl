@@ -1256,7 +1256,7 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
 
   program
     .command('resume')
-    .description('Reopen a task with its saved worktrees under the same ID. Takes up the saved conversation when one exists, and resends the original prompt if a dead launch established no session. Keeps the provider, model and effort. Tasks whose report is ready are left alone unless --all. Shows the list and asks y/N first.')
+    .description('Reopen a task with its saved worktrees under the same ID. Takes up the saved conversation when one exists, and resends the original prompt if a dead launch established no session or the saved session is gone (then with a note to recover the work of the previous attempt first). Keeps the provider, model and effort. Tasks whose report is ready are left alone unless --all. Shows the list and asks y/N first.')
     .argument('[tasks...]', 'task IDs; a unique prefix is enough. Default: every task that can be resumed')
     .option('--all', 'also tasks that already have a report')
     .option('-y, --yes', 'do not ask')

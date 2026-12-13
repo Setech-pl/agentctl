@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| CODEXSESSION0328 | After a reboot every Codex task was resumed with a session that no longer existed ("No saved session found", pane exit 1) and the watch retried the same dead session ID; Claude resume had the same gap. | `tests/codexsession0328.test.ts` (`^CODEXSESSION0328`) | 0.27.17 | fails on v0.27.16 (3 failing of 4) |
 | TMUXLOSS0328 | After the tmux server was lost the owner saw only "WATCH NIE DZIAŁA"; resume then said "Resumed" for every task and "okno zakończyło pracę po wznowieniu" for a running agent when a window listing failed under load. | `tests/tmuxloss0328.test.ts` (`^TMUXLOSS0328`) | 0.27.17 | fails on v0.27.16 (4 failing of 4) |
 | STARTRESIDUE0328 | A watch killed mid-start left "unsafe start residue" worktrees its retry refused, and write locks or start reservations of killed processes whose PIDs were recycled after a reboot blocked logs, host state and slots for hours. | `tests/startresidue0328.test.ts` (`^STARTRESIDUE0328`) | 0.27.17 | fails on v0.27.16 (4 failing of 5) |
 | WATCHOVERLOAD0328 | Under host overload every watch stage timed out each tick, each log line rewrote the whole 11 MB watch log under a lock that failed queue starts, the snapshot never became fresh and the owner saw only one events_since line. | `tests/watchoverload0328.test.ts` (`^WATCHOVERLOAD0328`) | 0.27.17 | cannot run on v0.27.16: the code under test did not exist there (import error) |

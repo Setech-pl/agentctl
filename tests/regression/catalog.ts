@@ -49,6 +49,7 @@ export const QUARANTINE: QuarantineEntry[] = [];
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'CODEXSESSION0328', fixedIn: '0.27.17', symptom: 'After a reboot every Codex task was resumed with a session that no longer existed ("No saved session found", pane exit 1) and the watch retried the same dead session ID; Claude resume had the same gap.', scenarios: [s('codexsession0328.test.ts', '^CODEXSESSION0328')] },
   { id: 'TMUXLOSS0328', fixedIn: '0.27.17', symptom: 'After the tmux server was lost the owner saw only "WATCH NIE DZIAŁA"; resume then said "Resumed" for every task and "okno zakończyło pracę po wznowieniu" for a running agent when a window listing failed under load.', scenarios: [s('tmuxloss0328.test.ts', '^TMUXLOSS0328')] },
   { id: 'STARTRESIDUE0328', fixedIn: '0.27.17', symptom: 'A watch killed mid-start left "unsafe start residue" worktrees its retry refused, and write locks or start reservations of killed processes whose PIDs were recycled after a reboot blocked logs, host state and slots for hours.', scenarios: [s('startresidue0328.test.ts', '^STARTRESIDUE0328')] },
   { id: 'WATCHOVERLOAD0328', fixedIn: '0.27.17', symptom: 'Under host overload every watch stage timed out each tick, each log line rewrote the whole 11 MB watch log under a lock that failed queue starts, the snapshot never became fresh and the owner saw only one events_since line.', scenarios: [s('watchoverload0328.test.ts', '^WATCHOVERLOAD0328')] },
