@@ -280,6 +280,16 @@
       "CLAUDEHOOK0266-SETTINGS: generated Claude settings hold only command hooks (SessionStart included) that 2.1.323 and 2.1.332 accept; foreign prompt-type SessionStart hooks are named at start"
     ]
   },
+  "CLISCOPE0331": {
+    "rev": "v0.27.17",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "CLISCOPE0331: pull_ready of a chat also takes reports of tasks without a chat owner (CLI-created), never another chat's",
+      "CLISCOPE0331: pull_ready of a chat also takes reports of tasks without a chat owner (CLI-created), never another chat's"
+    ]
+  },
   "CODEXSESSION0328": {
     "rev": "v0.27.16",
     "outcome": "FAILS",
@@ -410,6 +420,16 @@
       "D6: wall_reply restores arguments with matching as; guards identity/session/TTL and replays once",
       "D6: wall_set_status restores arguments with matching as; guards identity/session/TTL and replays once",
       "D6: away also supports preview and token-only confirmation without a preview side effect"
+    ]
+  },
+  "DEGRADEDTEXT0331": {
+    "rev": "v0.27.17",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "DEGRADEDTEXT0331: the degraded alarm says new local starts wait only when the watch is overloaded",
+      "DEGRADEDTEXT0331: the degraded alarm says new local starts wait only when the watch is overloaded"
     ]
   },
   "DIALOG0278-BENIGN": {
@@ -1060,6 +1080,16 @@
       "tests/field0279-gc.test.ts"
     ]
   },
+  "GIOTRASH0331": {
+    "rev": "v0.27.17",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "GIOTRASH0331: without gio the residue of a failed start stays untouched and the error gives the exact manual command",
+      "GIOTRASH0331: without gio the residue of a failed start stays untouched and the error gives the exact manual command"
+    ]
+  },
   "GITCACHE0294": {
     "rev": "v0.27.10",
     "outcome": "FAILS",
@@ -1551,6 +1581,16 @@
       "NATIVE0275-CAPTURE: settled windows are not captured on every status collection",
       "NATIVE0275-CAPTURE: 12 working Claude windows: the second collection captures none of them",
       "NATIVE0275-CAPTURE: idle Claude windows after a finished turn keep their state without another capture"
+    ]
+  },
+  "NOAGENTRESIDUE0331": {
+    "rev": "v0.27.17",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "NOAGENTRESIDUE0331: the checkout of a finished --no-agent start (a person's edits) never goes to the Trash as start residue",
+      "NOAGENTRESIDUE0331: the checkout of a finished --no-agent start (a person's edits) never goes to the Trash as start residue"
     ]
   },
   "NODES0262-BASE": {
@@ -2981,6 +3021,16 @@
       "HOTFIX0263-LOCK: an old dead owner is named when its admission lock is reclaimed"
     ]
   },
+  "ROLLOUTWALK0331": {
+    "rev": "v0.27.17",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "ROLLOUTWALK0331: the Codex session lookup of resume planning yields to the event loop instead of walking the tree synchronously",
+      "ROLLOUTWALK0331: the Codex session lookup of resume planning yields to the event loop instead of walking the tree synchronously"
+    ]
+  },
   "ROUTE0329": {
     "rev": "v0.27.16",
     "outcome": "FAILS",
@@ -3824,6 +3874,16 @@
     "failing": [
       "WRITEQIDLE0330: idle() of a running loop returns while each pass is slower than the poll interval",
       "WRITEQIDLE0330: idle() of a running loop returns while each pass is slower than the poll interval"
+    ]
+  },
+  "WSLSLEEP0331": {
+    "rev": "v0.27.17",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WSLSLEEP0331: a live holder keeps its lock taken before a WSL2 sleep, although the lock looks older than the boot",
+      "WSLSLEEP0331: a live holder keeps its lock taken before a WSL2 sleep, although the lock looks older than the boot"
     ]
   },
   "X1": {

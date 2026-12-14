@@ -85,6 +85,17 @@ function parseOwner(raw: string): Partial<LockOwner> {
 
 /** A lock file older than the running system was left by a process of a previous boot, whatever its PID answers now. */
 const predatesBoot = (stat: fs.Stats, now: number): boolean => stat.mtimeMs < now - os.uptime() * 1000 - 60_000;
+/**
+ * WSLSLEEP0331: on WSL2 the uptime does not count the time the VM slept while the wall clock does, so a lock taken before a sleep looks
+ * older than the boot. A holder whose live PID still has the start time it recorded is that very process: it keeps the lock.
+ */
+const recordedHolderAlive = (pid: number, start: string | undefined): boolean => {
+  if (!start) return false;
+  const identity = processIdentity(pid);
+  return Boolean(identity && !identity.zombie && identity.start === start);
+};
+const leftByPreviousBoot = (stat: fs.Stats, now: number, pid: number, start: string | undefined): boolean =>
+  predatesBoot(stat, now) && !recordedHolderAlive(pid, start);
 /** STARTRESIDUE0328: holder identities already compared, per lock inode (a contended write lock is polled every 10 ms). */
 const comparedHolders = new Map<string, boolean>();
 /** A write lock held longer than this by a live PID has that PID's identity compared with the one it recorded. */
@@ -129,8 +140,8 @@ function recoverDeadOwner(file: string, recovery?: LockRecovery): void {
         const identity = processIdentity(pid);
         dead = Boolean(identity && (identity.zombie || owner.start && identity.start !== owner.start));
       }
-      if (!dead && !recovery) dead = predatesBoot(original, now) || writerGone(file, original, pid, owner.start, now);
-      else if (!dead) dead = predatesBoot(original, now);
+      if (!dead && !recovery) dead = leftByPreviousBoot(original, now, pid, owner.start) || writerGone(file, original, pid, owner.start, now);
+      else if (!dead) dead = leftByPreviousBoot(original, now, pid, owner.start);
     }
     if (dead && sameLock(file, original)) {
       if (recovery) clearOwnerDetails(file);

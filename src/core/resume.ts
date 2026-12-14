@@ -104,7 +104,7 @@ export async function findResumable(ctx: Context, opts: { all?: boolean; rows?: 
     const sessions = readTaskSessions(ctx.config, record.window);
     const recorded = (sessions[record.agent] ?? []).at(-1)?.id;
     // CODEXSESSION0328: a session the agent no longer has (gone after a reboot, or refused before) is never resumed again.
-    const deadSession = recorded && savedSessionPresence(ctx.config, record, recorded) === 'missing' ? recorded : undefined;
+    const deadSession = recorded && await savedSessionPresence(ctx.config, record, recorded) === 'missing' ? recorded : undefined;
     const sessionId = deadSession ? undefined : recorded;
     const originalPrompt = Boolean(deadSession) || !sessionId && !row.tmuxLost && (Boolean(row.launchExit) || record.promptDelivery === 'launching' || Boolean(record.launchAt && record.pendingPrompt && record.promptKind !== 'followup'));
     // A task started on a model banned since (gpt-6.2-* under 0.27.5) resumes on the matrix cell of its class.

@@ -29,7 +29,7 @@ import { touchCohort } from './cohort.ts';
 import { planEventWiring } from './events.ts';
 import type { SelfArgv } from './events.ts';
 import { providerCommand } from './providers/registry.ts';
-import { addWorktree, trashOwnedResidue } from './git.ts';
+import { addWorktree, markHandedOver, trashOwnedResidue } from './git.ts';
 import { applyLinks, checkLinkTargets, planLinks } from './links.ts';
 import { planBatch } from './plan.ts';
 import type { PlanOptions } from './plan.ts';
@@ -334,6 +334,7 @@ async function startTasks(ctx: Context, requested: ResolvedSpec[], opts: NewOpti
     if (!spec.host) prepared.set(spec.task, spec.repos);
 
     if (opts.noAgent) {
+      if (!spec.host && !spec.reviewMode) for (const repo of spec.repos) await markHandedOver(runner, repo);
       ctx.info(`${spec.task}: --no-agent: worktree ${primary} is ready (setup and links done), no window started`);
       results.push({
         task: spec.task,

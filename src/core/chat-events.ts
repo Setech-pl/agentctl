@@ -16,7 +16,7 @@ import type { AwayView } from './away.ts';
 import { secretRedactor } from './secret-redaction.ts';
 import { readJournal } from './journal.ts';
 import type { JournalEntry } from './journal.ts';
-import { readQueue, waiting } from './queue.ts';
+import { readQueue, waiting, type QueueEntry } from './queue.ts';
 import { accountTasks, taskNames } from './task-accounting.ts';
 import { collectStatus } from './status.ts';
 import { AgentctlError, cohortKey, formatLocalTime, isObject, plural } from './util.ts';
@@ -145,6 +145,25 @@ export function chatEventScope(config: GlobalConfig, chat: string, records?: Tas
   return (item: { task?: string; cohort?: string | null; owner?: string }) =>
     item.owner?.startsWith('chat:') ? item.owner === chat
       : Boolean(item.task && tasks.has(item.task)) || Boolean(item.cohort && cohorts.has(cohortKey(item.cohort)));
+}
+
+/**
+ * CLISCOPE0331: the scope of a chat's pull_ready: its own tasks (chatEventScope), and the tasks that belong to no chat (started from the
+ * CLI, a spec without owner:) unless their cohort is assigned to another chat. Another chat's task is never taken.
+ */
+export function chatPullScope(config: GlobalConfig, chat: string) {
+  const items = [...listArchivedRecords(config), ...listTaskRecords(config), ...readQueue(config)];
+  const mine = chatEventScope(config, chat, items.filter((item): item is TaskRecord => 'window' in item), items.filter((item): item is QueueEntry => !('window' in item)));
+  const owners = new Map(items.map(item => [item.task, item.owner]));
+  const otherCohorts = new Set([
+    ...Object.entries(config.quotas?.cohorts ?? {}).filter(([, owner]) => owner !== chat).map(([cohort]) => cohortKey(cohort)),
+    ...items.filter(item => item.owner?.startsWith('chat:') && item.owner !== chat && item.cohort).map(item => cohortKey(item.cohort!)),
+  ]);
+  return (item: { task?: string; cohort?: string | null; owner?: string }) => {
+    if (mine(item)) return true;
+    const owner = item.owner ?? (item.task ? owners.get(item.task) : undefined);
+    return !owner?.startsWith('chat:') && !(item.cohort && otherCohorts.has(cohortKey(item.cohort)));
+  };
 }
 
 export async function collectEvents(ctx: Context, opts: { client: EventClient; since?: string | undefined; cohort?: string | undefined; keep?: boolean | undefined; cursor?: string; limit?: number; maxBytes?: number; chat?: string; /** WALL events only of these channels (the caller's subscriptions); undefined: every channel (the owner). */ wallIdentity?: string; wallOpenChannels?: ReadonlySet<string>; wallChannels?: ReadonlySet<string> | undefined }): Promise<EventsReport> {

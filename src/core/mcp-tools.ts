@@ -114,7 +114,7 @@ import { computeStats, markTask, parseResult, RESULTS, selectHistory } from './h
 import { collectUsage, renderUsage } from './usage-report.ts';
 import { planResume, resumedOk, resumeOutcomeText, resumeTasks } from './resume.ts';
 import { planGc, renderGc, gcResultLine, gcView } from './gc.ts';
-import { chatEventScope, collectEvents, renderEvents } from './chat-events.ts';
+import { chatEventScope, chatPullScope, collectEvents, renderEvents } from './chat-events.ts';
 import { QUOTA_DECISION_HINT, applySetLimits, chatUsageLine, collectLimits, compactLimits, holdText, parseHoldInput, planSetLimits, readReservations, releasePlaces, reservationLines, reservePlaces } from './limits.ts';
 import type { LimitAssignments } from './limits.ts';
 import { requestLimitChange } from './limit-requests.ts';
@@ -956,7 +956,8 @@ async function runPullReady(deps: McpDeps, args: { cohort?: string | undefined; 
   let who: WallIdentity;
   try { who = wallIdentity(ctx.config, { as: args.as, client: deps.clientId }); } catch { who = { id: 'unknown', kind: 'unknown' }; }
   const chat = args.cohort !== undefined || args.all_chats ? undefined : who.kind === 'chat' ? who.id : args.as?.startsWith('chat:') ? chatOwner(args.as) : undefined;
-  const own = chat ? everyRow.filter(chatEventScope(ctx.config, chat)) : everyRow;
+  // CLISCOPE0331: tasks without a chat owner (CLI-created) belong to no other chat, so every chat takes them.
+  const own = chat ? everyRow.filter(chatPullScope(ctx.config, chat)) : everyRow;
   const rows = args.cohort === undefined ? own : cohortRows(everyRow, findCohort(ctx.config, args.cohort).name);
   const others = chat ? selectReady(everyRow, Boolean(args.all)).length - selectReady(own, Boolean(args.all)).length : 0;
   const othersNote = others > 0 ? `\n${others} new report${others === 1 ? '' : 's'} of other chats not included (scope ${chat}; all_chats: true takes them).` : '';
@@ -1612,7 +1613,7 @@ export const MCP_TOOLS: McpToolDef[] = [
     kind: 'read',
     description:
       'Default: concise verdict, decisions, actions and final Polish summary only (not pulled); detail: true or mode: full includes checks and complete report bodies; ack: true attests full read elsewhere. Summary excerpts (small reports delivered whole; larger excerpts up to 1500 characters each, bounded by mcp.max_response_kb) with task, path, size, first-line verdict and SHA/branch when present. mode: full returns complete report bodies through bounded response_page fragments; offset/limit paginate report selection. Pulled is recorded only after contiguous complete delivery. All reports that are ready and not yet pulled, each under a header with the task and agent, in one answer; they are then marked as pulled (the only thing this tool changes, in agentctl\'s own state). ' +
-      'Use it at the START of discussing the results of finished tasks, instead of asking the user to paste reports. A second call returns only reports that arrived since. Without cohort a chat (as: "chat:<name>" or its mapped client) takes only its own reports; all_chats: true takes the reports of every chat. cohort: only the reports of that cohort (the others stay new). Cancelled tasks are never included.',
+      'Use it at the START of discussing the results of finished tasks, instead of asking the user to paste reports. A second call returns only reports that arrived since. Without cohort a chat (as: "chat:<name>" or its mapped client) takes only its own reports and those of tasks without a chat owner (CLI-created); all_chats: true takes the reports of every chat. cohort: only the reports of that cohort (the others stay new). Cancelled tasks are never included.',
     input: { cohort: cohortArg.optional(), as: wallAsArg, all_chats: z.boolean().optional().describe('Take the new reports of every chat, not only the calling chat\'s own (default false).'), all: z.boolean().optional(), detail: z.boolean().optional(), mode: z.enum(['summary', 'full']).optional(), ack: z.boolean().optional().describe('Explicitly attest that the full reports were read elsewhere; independent of mark.'), cursor: z.string().max(200).optional(), offset: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(100).optional() },
     annotations: { title: 'Take all new reports', readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false },
     run: (deps, args) => guarded(() => runPullReady(deps, args as { cohort?: string; all?: boolean; as?: string; all_chats?: boolean })),

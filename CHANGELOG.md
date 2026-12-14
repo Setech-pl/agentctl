@@ -4,6 +4,18 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- DEGRADEDTEXT0331: The degraded-watch alarm (desktop, journal, WALL) says "Nowe lokalne starty czekają" only when the watch is overloaded, which is when the queue really holds new local starts; for old data alone it says the queue keeps starting tasks.
+
+- WSLSLEEP0331 (internal): A state write lock or start lock taken before a WSL2 sleep is no longer stolen from its live holder because the lock looks older than the boot (the uptime does not count the sleep); a holder whose PID still has its recorded start time keeps the lock.
+
+- GIOTRASH0331: When the residue of a task's own failed start cannot go to the Trash (no `gio` on a minimal Linux or WSL), nothing is changed and the error gives the exact manual command for this machine (`mkdir -p ~/.local/share/Trash/files && mv … && git -C … worktree prune && agentctl queue retry <TASK>`); the unsafe-residue hint uses the same command when `gio` is missing.
+
+- NOAGENTRESIDUE0331: The checkout of a finished `--no-agent` start is marked as handed over to a person, so a later start with the same task ID never moves it (and the person's edits) to the Trash as start residue. Not covered: `--no-agent` checkouts created before this version carry no such mark.
+
+- CLISCOPE0331: `pull_ready` of a chat without a cohort also takes the reports of tasks without a chat owner (started from the CLI or a spec without `owner:`), unless their cohort belongs to another chat; another chat's reports still need `all_chats: true`.
+
+- ROLLOUTWALK0331 (internal): The check that a Codex session still exists before resume walks `$CODEX_HOME/sessions` asynchronously, newest day first, and keeps its answer for a minute, instead of a synchronous walk of the whole tree on every watch and board refresh.
+
 - VANISH0331: A remote host that is briefly unreachable no longer produces a false "okno zniknęło bez raportu" (13.12 14:27, ACTL-0330 kept running). A failed window listing, or tmux's "no server running"/"can't find session" while the host wakes up, is unknown: the last window and screen stay and the row says "stan nieznany, potwierdzam przed oznaczeniem jako zniknięte". A window is marked vanished only when the host's tmux server lists its windows without it, or when the not-conclusive answer lasts 60 s. `resume` (CLI and MCP) asks the host live, so a remote task whose window really ended is accepted at once instead of "cannot be resumed" until the watch marks it dead.
 
 - DISKHEALTH0331: The `agentctl-update` post-upgrade health check no longer fails right after `watch --tmux --restart` on the placeholder disk line "Disk: unknown; free ; agentctl worktrees n/d" (seen on 0.27.15 and 0.27.17). It keeps reading the watch snapshot until the first real disk reading arrives, within the same 3–5 minute deadline; a watch that never measures the disk fails with "watch has not published its first disk reading yet" instead of a regex mismatch.
