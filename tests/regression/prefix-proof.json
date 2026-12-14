@@ -2070,6 +2070,16 @@
       "PERF0279: the perf holder is shown with its state, said once after holder_wait_max, freed by its report; exclusive: false shares the host"
     ]
   },
+  "PERFSLOT0332": {
+    "rev": "74c79cfd3b6d36ca8c359880118b7aee30270f43",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "PERFSLOT0332: a report released while its screen still works frees the slot, never the exclusive perf reservation",
+      "PERFSLOT0332: a report released while its screen still works frees the slot, never the exclusive perf reservation"
+    ]
+  },
   "PIDLOCK0323": {
     "rev": "d761baf64d36bfce408c20a5f867c7498a5cae69",
     "outcome": "FAILS",

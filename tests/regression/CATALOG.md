@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| PERFSLOT0332 | A pulled or grace-released report (RRSLOT0331) also dropped the exclusive perf reservation and the perf wait of a window whose screen still worked, so a second perf task could start next to a running benchmark. | `tests/rrslot0331.test.ts` (`^PERFSLOT0332`) | 0.27.18 | fails on 74c79cfd3b6d36ca8c359880118b7aee30270f43 (1 failing of 1) |
 | ROLLOUTWALK0331 | Resume planning (every watch and board refresh) walked the whole Codex sessions tree synchronously to check a recorded session, holding the event loop. | `tests/review0331.test.ts` (`^ROLLOUTWALK0331`) | 0.27.18 | fails on v0.27.17 (1 failing of 1) |
 | CLISCOPE0331 | pull_ready of a chat without a cohort hid the reports of CLI-created tasks (no chat owner) unless all_chats was set. | `tests/review0331.test.ts` (`^CLISCOPE0331`) | 0.27.18 | fails on v0.27.17 (1 failing of 1) |
 | NOAGENTRESIDUE0331 | A later start with the same task ID moved the checkout of a finished --no-agent start, with the person's edits, to the Trash as start residue. | `tests/review0331.test.ts` (`^NOAGENTRESIDUE0331`) | 0.27.18 | fails on v0.27.17 (1 failing of 1) |
