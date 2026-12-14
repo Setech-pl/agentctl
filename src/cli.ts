@@ -1446,6 +1446,7 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
     .option('--keep-cache <tasks...>', 'keep all cache entries for these task IDs')
     .addOption(new Option('--force-dirty <tasks...>', 'include worktrees with uncommitted changes or unpushed commits in these task IDs').conflicts('forceDirtyAll'))
     .option('--force-dirty-all', 'include worktrees with uncommitted changes or unpushed commits in the selection (apply requires y/N)')
+    .option('--committed', 'also every finished worktree with 0 dirty files whose unpushed commits are on a named branch: the branches stay, only the worktrees go (preview first)')
     .option('--force-links', 'CLI only: allow removing a worktree referenced by links (other protections stay)')
     .option('--apply', 'do it (after showing the list and asking y/N); without it nothing is changed')
     .option('--older-than <age>', 'age of the files next to the reports before they go: 12h, 7d, 2w (default 7d)')
@@ -1454,13 +1455,13 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
     .option('-y, --yes', 'with --apply: do not ask')
     .option('--json', 'machine-readable output (the plan, or the result with --apply)')
     .action(
-      guarded(async (opts: { preview?: boolean; dryRun?: boolean; verbose?: boolean; offset: string; limit: string; forceLinks?: boolean; purgeTrash?: boolean; forceDirty?: string[]; forceDirtyAll?: boolean; includeCache?: boolean; keepCache?: string[]; keep?: string[]; apply?: boolean; olderThan?: string; branches?: boolean; cohort?: string; yes?: boolean; json?: boolean }) => {
+      guarded(async (opts: { preview?: boolean; dryRun?: boolean; verbose?: boolean; offset: string; limit: string; forceLinks?: boolean; purgeTrash?: boolean; forceDirty?: string[]; forceDirtyAll?: boolean; committed?: boolean; includeCache?: boolean; keepCache?: string[]; keep?: string[]; apply?: boolean; olderThan?: string; branches?: boolean; cohort?: string; yes?: boolean; json?: boolean }) => {
         const ctx = contextFor(false, { migrate: false });
         if (opts.apply && (opts.preview || opts.dryRun)) throw new AgentctlError("--apply cannot be combined with --preview or --dry-run");
         const view = { detail: Boolean(opts.verbose), offset: Number(opts.offset), limit: Number(opts.limit) };
         if (!Number.isInteger(view.offset) || view.offset < 0 || !Number.isInteger(view.limit) || view.limit < 1 || view.limit > 100) throw new AgentctlError("offset must be >=0 and limit must be 1–100");
         const taskIds = (values?: string[]) => values?.flatMap(value => value.split(',').map(id => id.trim()).filter(Boolean));
-        const plan = await planGc(ctx, { purgeTrash: opts.purgeTrash, olderThan: opts.olderThan, branches: opts.branches, cohort: opts.cohort, forceLinks: opts.forceLinks, forceDirty: opts.forceDirtyAll || taskIds(opts.forceDirty), includeCache: opts.includeCache, keepCache: taskIds(opts.keepCache), keep: taskIds(opts.keep) });
+        const plan = await planGc(ctx, { purgeTrash: opts.purgeTrash, olderThan: opts.olderThan, branches: opts.branches, cohort: opts.cohort, forceLinks: opts.forceLinks, forceDirty: opts.forceDirtyAll || taskIds(opts.forceDirty), committed: opts.committed, includeCache: opts.includeCache, keepCache: taskIds(opts.keepCache), keep: taskIds(opts.keep) });
         if (!opts.apply) {
           if (opts.json) return line(JSON.stringify(gcView(plan, view), null, 2));
           for (const l of renderGc(plan, view)) line(l);

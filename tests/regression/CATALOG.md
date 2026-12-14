@@ -445,6 +445,7 @@ No test is quarantined.
 
 CHANGELOG identifiers that are features, improvements or studies rather than fixed bugs:
 
+- COMMITTEDGC0331: feature: gc committed: true / --committed removes clean committed worktrees in bulk and keeps their branches (covered by committedgc0331.test.ts)
 - MATRIX0276-V18: superseded: the owner revoked the gpt-6.2 ban of MODEL-MATRIX v1.8 on 29.11 07:46; MODEL-MATRIX v1.9 is MATRIX0277-V19
 - QUOTA0250: feature: central quotas for chats sharing one instance; admission, owner and edit contracts are tracked above
 - FIX0227-W4-harness: harness assertion aligned with the intentional A3 snapshot contract; production unchanged, covered by W4 in a3-snapshot.test.ts

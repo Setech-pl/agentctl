@@ -514,6 +514,7 @@ interface GcPreviewArgs {
   keep_cache?: string[];
   keep?: string[];
   force_dirty?: string[];
+  committed?: boolean;
   older_than?: string;
   branches?: boolean;
   cohort?: string;
@@ -581,7 +582,7 @@ async function planMcpGc(ctx: Context, args: GcPreviewArgs, refreshHosts = false
     return recheckIntegrationGc(ctx, saved.plan);
   }
   const options = { purgeTrash: args.purge_trash, olderThan: args.older_than, branches: args.branches, cohort: args.cohort,
-    forceDirty: args.force_dirty, includeCache: args.include_cache, keepCache: args.keep_cache, keep: args.keep };
+    forceDirty: args.force_dirty, committed: args.committed, includeCache: args.include_cache, keepCache: args.keep_cache, keep: args.keep };
   if (refreshHosts && !args.purge_trash) await planRemoteGc(ctx, options, parseAge(args.older_than ?? '7d'));
   return planGc(ctx, { ...options, cachedSizes: true });
 }
@@ -1525,7 +1526,7 @@ export const MCP_TOOLS: McpToolDef[] = [
     description:
       'What "agentctl gc" would free now, without doing anything: git worktrees of closed, cancelled and archived tasks without uncommitted changes, only with owner-confirmed include_cache: true, old unreferenced cache entries (keep_cache tasks stay); state folders to archive, merged branches (merged: true), each with its size, and what is skipped and why. ' +
       'Use purge_trash: true to list previously trashed agentctl items. Use the separately allowed gc tool to apply the preview with confirm: true (branches default false).',
-    input: { purge_trash: z.boolean().optional().describe('Select Trash items with receipts and separately listed, ownership-marked legacy items.'), include_cache: z.boolean().optional().describe('Explicit owner confirmation to delete old unreferenced cache entries; default false.'), keep_cache: z.array(taskArg).optional(), keep: z.array(taskArg).optional(), force_dirty: z.array(taskArg).optional().describe('Owner-authorized tasks whose dirty/unpushed worktrees may be removed.'), request_id: z.string().optional().describe('Read a GC preview accepted by watch: the request UUID from Accepted.'), detail: z.boolean().optional(), offset: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(100).optional(), older_than: z.string().max(10).optional().describe('Age of the files next to the reports before they count: 12h, 7d, 2w. Default 7d.'), merged: z.boolean().optional().describe('true: also list merged branches of finished tasks.'), cohort: cohortArg.optional() },
+    input: { purge_trash: z.boolean().optional().describe('Select Trash items with receipts and separately listed, ownership-marked legacy items.'), include_cache: z.boolean().optional().describe('Explicit owner confirmation to delete old unreferenced cache entries; default false.'), keep_cache: z.array(taskArg).optional(), keep: z.array(taskArg).optional(), force_dirty: z.array(taskArg).optional().describe('Owner-authorized tasks whose dirty/unpushed worktrees may be removed.'), committed: z.boolean().optional().describe('Bulk, owner-authorized: also every finished worktree with 0 dirty files whose unpushed commits are on a named branch (e.g. ahead of a parent task branch). The branches stay with all commits; only the worktrees go. Preview first.'), request_id: z.string().optional().describe('Read a GC preview accepted by watch: the request UUID from Accepted.'), detail: z.boolean().optional(), offset: z.number().int().min(0).optional(), limit: z.number().int().min(1).max(100).optional(), older_than: z.string().max(10).optional().describe('Age of the files next to the reports before they count: 12h, 7d, 2w. Default 7d.'), merged: z.boolean().optional().describe('true: also list merged branches of finished tasks.'), cohort: cohortArg.optional() },
     annotations: readOnly('Preview of the clean-up'),
     run: (deps, args) => guarded(() => runGcPreview(deps, args as { older_than?: string; merged?: boolean; cohort?: string })),
   }),

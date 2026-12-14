@@ -218,6 +218,10 @@
               "description": "Task ID such as NC-42; case does not matter and a unique prefix is enough."
             }
           },
+          "committed": {
+            "description": "Bulk, owner-authorized: also every finished worktree with 0 dirty files whose unpushed commits are on a named branch (e.g. ahead of a parent task branch). The branches stay with all commits; only the worktrees go. Preview first.",
+            "type": "boolean"
+          },
           "request_id": {
             "description": "Read a GC preview accepted by watch: the request UUID from Accepted.",
             "type": "string"

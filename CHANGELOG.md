@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- COMMITTEDGC0331: `agentctl gc --committed` and MCP `gc_preview`/`gc` with `committed: true` free, in one owner-authorized run, every finished worktree with 0 dirty files whose unpushed commits are on a named branch (for example ahead of a parent task branch; the dev preview of 14.12 listed 147 such worktrees, ~18.6 GB, which needed `force_dirty` per task ID). The branches stay with every commit; only the worktrees go, without `--force`. Detached checkouts and dirty worktrees are never selected. The preview shows them as "committed worktrees (branches kept)"; apply rechecks branch, commit and clean state and journals what it kept.
+
 - DEGRADEDTEXT0331: The degraded-watch alarm (desktop, journal, WALL) says "Nowe lokalne starty czekają" only when the watch is overloaded, which is when the queue really holds new local starts; for old data alone it says the queue keeps starting tasks.
 
 - WSLSLEEP0331 (internal): A state write lock or start lock taken before a WSL2 sleep is no longer stolen from its live holder because the lock looks older than the boot (the uptime does not count the sleep); a holder whose PID still has its recorded start time keeps the lock.
