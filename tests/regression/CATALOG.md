@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| VANISH0331 | A briefly unreachable remote host produced a false "okno zniknęło bez raportu" for a running task, and a remote task whose window had ended stayed "working" and resume refused it ("cannot be resumed") until the watch marked it dead. | `tests/host-tasks.test.ts` (`^VANISH0331`) | 0.27.18 | fails on v0.27.17 (2 failing of 2) |
 | DISKHEALTH0331 | The agentctl-update post-upgrade health check failed right after watch --tmux --restart: "Disk: unknown; free ; agentctl worktrees n/d" did not match /Disk: .*free \d/. | `tests/update.test.ts` (`^DISKHEALTH0331`) | 0.27.18 | fails on v0.27.17 (1 failing of 1) |
 | RRSLOT0331 | Tasks with a complete report held their provider and host slots until someone closed them (2 Claude, 2 Codex, 3 GLM slots while 12 tasks waited): only a window whose screen read idle released its slot. | `tests/rrslot0331.test.ts` (`^RRSLOT0331`) | 0.27.18 | fails on v0.27.17 (3 failing of 3) |
 | WATCHDOG0328 | An external watchdog judged the watch by snapshot data age and killed a live, overloaded (degraded) watch every ten minutes in the middle of starts; agentctl gave it no verdict to use. | `tests/watchdog0328.test.ts` (`^WATCHDOG0328`) | 0.27.17 | fails on v0.27.16 (3 failing of 3) |

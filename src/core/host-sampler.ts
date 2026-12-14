@@ -13,6 +13,12 @@ import type { Capture } from './tmux.ts';
 export const HOST_SAMPLE_STEP_MS = 12_000;
 /** A host sample older than this is shown as stale on its rows. */
 export const HOST_SAMPLE_STALE_MS = 60_000;
+/**
+ * VANISH0331 (prod 13.12, ACTL-0330 kept running): a window that a listing which is not conclusive no longer shows stays as it was for
+ * this long before the sample records it gone. Not conclusive: tmux's "no server running" / "can't find session" (a host waking from
+ * sleep), or a listing in which every task window of the previous sample is missing at once.
+ */
+export const HOST_ABSENCE_CONFIRM_MS = 60_000;
 
 const inFlight = new Map<string, Promise<void>>();
 
@@ -29,6 +35,9 @@ async function sampleHost(ctx: Context, host: string, records: readonly TaskReco
   const tmux = hosts.tmux(host);
   const byWindow = new Map(windows.map(info => [info.plain, info]));
   const updates = new Map<string, HostTaskSample>();
+  const previous = hosts.sampledTasks(host) ?? {};
+  const seenBefore = records.filter(record => previous[record.window]?.window && previous[record.window]!.identity === hostSampleIdentity(record));
+  const conclusive = connection.listing?.answered === true && connection.listing.at >= at && (seenBefore.length === 0 || seenBefore.some(record => byWindow.has(record.window)));
   let next = 0;
   // Limit concurrent transfers and keep successful observations independent of a failed read on the same host.
   await Promise.all(Array.from({ length: Math.min(4, records.length) }, async () => {
@@ -36,6 +45,12 @@ async function sampleHost(ctx: Context, host: string, records: readonly TaskReco
       try {
         if (!await syncRemoteOnce(ctx, record)) continue;
         const info = byWindow.get(record.window);
+        const before = previous[record.window];
+        if (!info && !conclusive && before?.window && before.identity === hostSampleIdentity(record)) {
+          const since = before.absentSince ?? at;
+          // Unknown, not vanished: keep the last window and screen (with their age) until the absence is confirmed.
+          if (at - since < HOST_ABSENCE_CONFIRM_MS) { updates.set(record.window, { ...before, absentSince: since }); continue; }
+        }
         let screen: Capture | undefined;
         if (info && info.exitCode === undefined) {
           const capture = await tmux.capture(record.window, undefined, windows, info.id);
@@ -90,7 +105,8 @@ export async function sampleRemoteHosts(ctx: Context, records: readonly TaskReco
 }
 
 /** The stale marker of a remote row read from the sample: undefined while the sample is fresh. */
-export function hostSampleNote(host: string, at: number | undefined, now: number): string | undefined {
+export function hostSampleNote(host: string, at: number | undefined, now: number, absentSince?: number): string | undefined {
+  if (absentSince !== undefined) return `okna nie widać na hoście ${host} od ${Math.max(0, Math.floor((now - absentSince) / 1000))} s – stan nieznany, potwierdzam przed oznaczeniem jako zniknięte`;
   if (at === undefined || at > now) return `brak próbki hosta ${host} – stan niepotwierdzony`;
   const age = now - at;
   if (age > HOST_SAMPLE_STALE_MS) return `próbka hosta ${host} sprzed ${Math.floor(age / 1000)} s – dane mogą być nieaktualne`;

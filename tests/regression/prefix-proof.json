@@ -3401,6 +3401,18 @@
       "UX0228: queued selection closes its cohort and manager selection has no implicit cohort"
     ]
   },
+  "VANISH0331": {
+    "rev": "v0.27.17",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "VANISH0331: an unreachable or not answering host is unknown, never a vanished window; absence needs confirmation",
+      "VANISH0331: resume asks the host live and accepts a remote task whose window is really gone, before the watch marks it",
+      "VANISH0331: an unreachable or not answering host is unknown, never a vanished window; absence needs confirmation",
+      "VANISH0331: resume asks the host live and accepts a remote task whose window is really gone, before the watch marks it"
+    ]
+  },
   "VANISHED0279": {
     "rev": "v0.27.8",
     "outcome": "FAILS",

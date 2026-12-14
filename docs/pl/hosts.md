@@ -49,6 +49,8 @@ Zdalny raport kanoniczny to `<work_dir>/reports/<task>/<TASK>.md`. Pole speca `r
 
 Utrata SSH ustawia `host-unreachable`, zachowuje aktywne zadanie i jego slot, generuje zdarzenie/powiadomienie oraz ponawia połączenie po 5 sekundach, z wykładniczo rosnącą przerwą do 5 minut. Po odzyskaniu połączenia śledzenie wraca. Watch sam nie zamyka zdalnych okien. Jawne operacje zgłaszają awarię połączenia i nie oznaczają wtedy żywego zadania jako zamkniętego/anulowanego.
 
+Host, który nie odpowiada, odpowiada bez swojego serwera tmux („no server running”, „can't find session” podczas wybudzania) albo z nieudaną listą okien, ma stan nieznany, a nie zniknięte okno: watch zachowuje ostatnie okno i ekran oraz pokazuje „stan nieznany, potwierdzam przed oznaczeniem jako zniknięte”. Okno jest oznaczane jako zniknięte („okno zniknęło bez raportu”) dopiero, gdy serwer tmux wypisze swoje okna bez niego albo gdy niejednoznaczna odpowiedź trwa 60 s. `resume` zadania zdalnego pyta host na żywo: gdy jego serwer tmux odpowie bez tego okna, zadanie można wznowić od razu, bez czekania na następną próbkę watch.
+
 Zadanie zdalne liczy się do limitu konta razem z lokalnymi zadaniami i rezerwacjami; `hosts.<name>.limits` dodaje limit host/dostawca.
 
 ## 0.23.0: utrzymanie, limity i restart
