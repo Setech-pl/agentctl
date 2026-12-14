@@ -98,6 +98,16 @@
       "A9: placeholder references are findings and never published while valid entries survive"
     ]
   },
+  "AMBIGUOUS0333": {
+    "rev": "ff1290b0cc868ae90fbc03ca1b23a44d3ce0fee1",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "AMBIGUOUS0333: resume does not take a remote window as gone while the server lists windows of its name it cannot attribute",
+      "AMBIGUOUS0333: resume does not take a remote window as gone while the server lists windows of its name it cannot attribute"
+    ]
+  },
   "AUTOGC0266-CLI": {
     "rev": "v0.26.3",
     "outcome": "FAILS",
@@ -1478,6 +1488,16 @@
     "failing": [
       "LIMITS0255-SHARES: global changes recompute configured percentages and keep absolute overrides",
       "LIMITS0255-SHARES: global changes recompute configured percentages and keep absolute overrides"
+    ]
+  },
+  "LISTING0333": {
+    "rev": "v0.27.17",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "LISTING0333: a \"no server running\" listing outside the sampler keeps the stored windows of the host",
+      "LISTING0333: a \"no server running\" listing outside the sampler keeps the stored windows of the host"
     ]
   },
   "LOADBUDGET0330": {

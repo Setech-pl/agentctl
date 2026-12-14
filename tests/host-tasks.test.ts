@@ -716,6 +716,38 @@ it('VANISH0331: resume asks the host live and accepts a remote task whose window
 });
 
 /*
+ * LISTING0333 (0.27.18 review, low): a live listing outside the sampler (status, limits, peek) stored tmux's "no server running" as an
+ * empty window list, so limits and cached reads freed the host's slots while the host was only waking up (VANISH0331 keeps them).
+ */
+it('LISTING0333: a "no server running" listing outside the sampler keeps the stored windows of the host', async () => {
+  const w = world(); await startAtTrust(w); await acceptTrust(w);
+  const stored = async () => (await w.ctx.hosts.windows(true)).map(info => info.plain);
+  await w.ctx.hosts.windows();
+  assert.deepEqual(await stored(), ['r-1']);
+  w.listing({ code: 1, stdout: '', stderr: 'no server running on /tmp/tmux-1000/default' });
+  assert.deepEqual((await w.ctx.hosts.windows()).map(info => info.plain), [], 'the live caller still gets what tmux answered');
+  assert.deepEqual(await stored(), ['r-1'], 'an answer that is not the server\'s own list must not empty the stored windows');
+  // The server's own list (here: without the window) does replace them.
+  w.listing(); w.tmux.windows.length = 0; w.tmux.add('other', '$ ');
+  await w.ctx.hosts.windows();
+  assert.deepEqual(await stored(), []);
+});
+
+/*
+ * AMBIGUOUS0333 (0.27.18 review, low): resume's live absence check (VANISH0331) took a task window as gone when the server listed two
+ * windows of its name and neither carried the recorded window ID, so resume could start a second agent next to a running one.
+ */
+it('AMBIGUOUS0333: resume does not take a remote window as gone while the server lists windows of its name it cannot attribute', async () => {
+  const { withResponseBudget } = await import('../src/core/response-budget.ts');
+  const { sampleRemoteHosts } = await import('../src/core/host-sampler.ts');
+  const w = world(); await startAtTrust(w); await acceptTrust(w);
+  await sampleRemoteHosts(w.ctx, [w.record()]);
+  // The recorded window is replaced by two windows of the same name (a restart next to a leftover): the identity is ambiguous.
+  w.tmux.windows.length = 0; w.tmux.add('r-1', '$ '); w.tmux.add('r-1', '$ ');
+  await assert.rejects(withResponseBudget(() => planResume(w.ctx, ['R-1']), () => { throw new Error('response budget'); }), /cannot be resumed/);
+});
+
+/*
  * REMOTEENV0279 (agentctl-692): a remote Codex task got CODEX_HOME of the Mac (usage.codex_dir, agents.codex.env, env:) in its launch
  * script, so codex on the host looked for its sessions and config in a Mac directory. The host keeps hosts.<h>.env or the CLI default.
  */

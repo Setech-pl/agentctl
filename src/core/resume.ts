@@ -126,7 +126,8 @@ async function confirmRemoteAbsence(ctx: Context, rows: StatusRow[]): Promise<St
   const listings = new Map(await Promise.all([...new Set(open.map(row => row.host!))].map(async host => [host, await ctx.hosts.liveWindows(host)] as const)));
   return rows.map(row => {
     const listing = row.host && open.includes(row) ? listings.get(row.host) : undefined;
-    if (!listing?.answered || listing.windows.some(info => info.plain === row.windowName)) return row;
+    // AMBIGUOUS0333: a window of that name the server listed but could not attribute (two of one name) is not proof of absence.
+    if (!listing?.answered || listing.windows.some(info => info.plain === row.windowName) || listing.names.has(row.windowName)) return row;
     return { ...row, window: 'gone', windowId: null, finished: true, state: row.report === 'yes' ? 'report-ready' : 'dead' };
   });
 }
