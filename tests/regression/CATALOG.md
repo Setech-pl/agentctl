@@ -10,6 +10,16 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| PERFSLOT0332 | A pulled or grace-released report (RRSLOT0331) also dropped the exclusive perf reservation and the perf wait of a window whose screen still worked, so a second perf task could start next to a running benchmark. | `tests/rrslot0331.test.ts` (`^PERFSLOT0332`) | 0.27.18 | fails on 74c79cfd3b6d36ca8c359880118b7aee30270f43 (1 failing of 1) |
+| ROLLOUTWALK0331 | Resume planning (every watch and board refresh) walked the whole Codex sessions tree synchronously to check a recorded session, holding the event loop. | `tests/review0331.test.ts` (`^ROLLOUTWALK0331`) | 0.27.18 | fails on v0.27.17 (1 failing of 1) |
+| CLISCOPE0331 | pull_ready of a chat without a cohort hid the reports of CLI-created tasks (no chat owner) unless all_chats was set. | `tests/review0331.test.ts` (`^CLISCOPE0331`) | 0.27.18 | fails on v0.27.17 (1 failing of 1) |
+| NOAGENTRESIDUE0331 | A later start with the same task ID moved the checkout of a finished --no-agent start, with the person's edits, to the Trash as start residue. | `tests/review0331.test.ts` (`^NOAGENTRESIDUE0331`) | 0.27.18 | fails on v0.27.17 (1 failing of 1) |
+| GIOTRASH0331 | Without gio the residue cleanup of a failed start failed with "Trash unavailable: spawn gio ENOENT" and the suggested fix was again a gio command. | `tests/review0331.test.ts` (`^GIOTRASH0331`) | 0.27.18 | fails on v0.27.17 (1 failing of 1) |
+| WSLSLEEP0331 | A state or start lock held across a WSL2 sleep looked older than the boot and was taken from its live holder. | `tests/review0331.test.ts` (`^WSLSLEEP0331`) | 0.27.18 | fails on v0.27.17 (1 failing of 1) |
+| DEGRADEDTEXT0331 | The degraded-watch alarm said "Nowe lokalne starty czekają" also when only the data was old and the queue kept starting tasks. | `tests/review0331.test.ts` (`^DEGRADEDTEXT0331`) | 0.27.18 | fails on v0.27.17 (1 failing of 1) |
+| VANISH0331 | A briefly unreachable remote host produced a false "okno zniknęło bez raportu" for a running task, and a remote task whose window had ended stayed "working" and resume refused it ("cannot be resumed") until the watch marked it dead. | `tests/host-tasks.test.ts` (`^VANISH0331`) | 0.27.18 | fails on v0.27.17 (2 failing of 2) |
+| DISKHEALTH0331 | The agentctl-update post-upgrade health check failed right after watch --tmux --restart: "Disk: unknown; free ; agentctl worktrees n/d" did not match /Disk: .*free \d/. | `tests/update.test.ts` (`^DISKHEALTH0331`) | 0.27.18 | fails on v0.27.17 (1 failing of 1) |
+| RRSLOT0331 | Tasks with a complete report held their provider and host slots until someone closed them (2 Claude, 2 Codex, 3 GLM slots while 12 tasks waited): only a window whose screen read idle released its slot. | `tests/rrslot0331.test.ts` (`^RRSLOT0331`) | 0.27.18 | fails on v0.27.17 (3 failing of 3) |
 | WATCHDOG0328 | An external watchdog judged the watch by snapshot data age and killed a live, overloaded (degraded) watch every ten minutes in the middle of starts; agentctl gave it no verdict to use. | `tests/watchdog0328.test.ts` (`^WATCHDOG0328`) | 0.27.17 | fails on v0.27.16 (3 failing of 3) |
 | CODEXVERSION0328 | On a loaded Mac after a reboot queued starts failed with "codex CLI version check failed (exit 1): ETIMEDOUT after 5000ms" (and "tmux not found or not working"): a fixed 5 s check with no retry. | `tests/codexversion0328.test.ts` (`^CODEXVERSION0328`) | 0.27.17 | fails on v0.27.16 (3 failing of 3) |
 | CODEXSESSION0328 | After a reboot every Codex task was resumed with a session that no longer existed ("No saved session found", pane exit 1) and the watch retried the same dead session ID; Claude resume had the same gap. | `tests/codexsession0328.test.ts` (`^CODEXSESSION0328`) | 0.27.17 | fails on v0.27.16 (3 failing of 4) |
@@ -436,6 +446,7 @@ No test is quarantined.
 
 CHANGELOG identifiers that are features, improvements or studies rather than fixed bugs:
 
+- COMMITTEDGC0331: feature: gc committed: true / --committed removes clean committed worktrees in bulk and keeps their branches (covered by committedgc0331.test.ts)
 - MATRIX0276-V18: superseded: the owner revoked the gpt-6.2 ban of MODEL-MATRIX v1.8 on 29.11 07:46; MODEL-MATRIX v1.9 is MATRIX0277-V19
 - QUOTA0250: feature: central quotas for chats sharing one instance; admission, owner and edit contracts are tracked above
 - FIX0227-W4-harness: harness assertion aligned with the intentional A3 snapshot contract; production unchanged, covered by W4 in a3-snapshot.test.ts

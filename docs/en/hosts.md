@@ -49,6 +49,8 @@ The canonical remote report is `<work_dir>/reports/<task>/<TASK>.md`. The spec's
 
 SSH loss changes the task to `host-unreachable`, keeps it active and occupying a slot, emits an event and notification, and retries after 5 seconds with exponential backoff capped at 5 minutes. Tracking resumes when the host answers. Watch never closes remote windows by itself. Explicit operations report connection failures without marking a live remote task closed/cancelled.
 
+A host that does not answer, or answers without its tmux server ("no server running", "can't find session" while it wakes from sleep) or with a failed listing, is unknown, never a vanished window: the watch keeps the last window and screen and shows "stan nieznany, potwierdzam przed oznaczeniem jako zniknięte". A window is marked gone ("okno zniknęło bez raportu") only when the tmux server lists its windows without it, or when the not-conclusive answer lasts 60 s. `resume` of a remote task asks the host live: when its tmux server answers without the window, the task is resumable at once, before the watch's next sample.
+
 Every remote task uses the provider account limit alongside local tasks and reservations; `hosts.<name>.limits` adds a host/provider cap. See the complete maintenance and restart behavior below.
 
 ## 0.23.0 maintenance, limits and restart

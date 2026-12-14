@@ -57,10 +57,42 @@ function ownedBy(dir: string, worktree: string, task: string): boolean {
 }
 
 /** The exact commands that clear a failed start's residue by hand (after saving any work in it). */
-export function residueFixCommand(repo: Pick<ResolvedRepo, 'path' | 'worktree'>, task?: string): string {
+export function residueFixCommand(repo: Pick<ResolvedRepo, 'path' | 'worktree'>, task?: string, gio = commandOnPath('gio')): string {
   const worktree = path.resolve(repo.worktree);
-  const trash = process.platform === 'darwin' ? `mv ${JSON.stringify(worktree)} ~/.Trash/` : `gio trash ${JSON.stringify(worktree)}`;
+  // GIOTRASH0331: without gio (a minimal Linux or WSL install) the freedesktop Trash folder is used directly.
+  const trash = process.platform === 'darwin' ? `mv ${JSON.stringify(worktree)} ~/.Trash/`
+    : gio ? `gio trash ${JSON.stringify(worktree)}`
+    : `mkdir -p ~/.local/share/Trash/files && mv ${JSON.stringify(worktree)} ~/.local/share/Trash/files/${JSON.stringify(`${path.basename(worktree)}-agentctl`)}`;
   return `${trash} && git -C ${JSON.stringify(repo.path)} worktree prune${task ? ` && agentctl queue retry ${task}` : ''}`;
+}
+
+function commandOnPath(name: string): boolean {
+  return (process.env.PATH ?? '').split(path.delimiter).some(dir => {
+    try { fs.accessSync(path.join(dir || '.', name), fs.constants.X_OK); return true; } catch { return false; }
+  });
+}
+
+/**
+ * NOAGENTRESIDUE0331: a --no-agent start that finished (setup and links done) hands its checkout to a person. Its owner marker says so,
+ * and the residue cleanup of a later start with the same task ID never takes that checkout (with the person's edits) to the Trash.
+ */
+export async function markHandedOver(runner: Runner, repo: ResolvedRepo): Promise<void> {
+  if (runner.dryRun) return;
+  const dir = await commonDir(runner, repo);
+  const file = ownerMarker(dir, path.resolve(repo.worktree));
+  try {
+    const marker = JSON.parse(fs.readFileSync(file, 'utf8'));
+    atomicWriteFile(file, JSON.stringify({ ...marker, handedOver: new Date().toISOString() }));
+  } catch { /* no marker: nothing would treat it as residue */ }
+}
+
+async function previewOwned(runner: Runner, repo: ResolvedRepo, task: string): Promise<boolean> {
+  const dir = await commonDir(runner, repo), worktree = path.resolve(repo.worktree);
+  return ownedBy(dir, worktree, task) && !handedOver(dir, worktree);
+}
+
+function handedOver(dir: string, worktree: string): boolean {
+  try { return Boolean(JSON.parse(fs.readFileSync(ownerMarker(dir, worktree), 'utf8')).handedOver); } catch { return false; }
 }
 
 /**
@@ -72,14 +104,21 @@ export async function trashOwnedResidue(ctx: Context, repo: ResolvedRepo, task: 
   const worktree = path.resolve(repo.worktree);
   if (!statEntry(worktree) || ctx.runner.dryRun) return false;
   const dir = await commonDir(ctx.runner, repo);
-  if (!ownedBy(dir, worktree, task)) return false;
+  if (!ownedBy(dir, worktree, task) || handedOver(dir, worktree)) return false;
   const record = readTaskRecordById(ctx.config, task);
   if (record?.deliveryStartedAt || record?.promptSentAt) return false;
   await assertCheckoutIdle(ctx.runner, [worktree]);
   const { moveToTrash } = await import('./trash.ts');
   return withFileLock(startLock(dir), async () => {
-    if (!ownedBy(dir, worktree, task)) return false;
-    const moved = await moveToTrash(ctx, worktree);
+    if (!ownedBy(dir, worktree, task) || handedOver(dir, worktree)) return false;
+    let moved: Awaited<ReturnType<typeof moveToTrash>>;
+    try { moved = await moveToTrash(ctx, worktree); }
+    catch (error) {
+      // GIOTRASH0331: the residue stays untouched; the owner gets the exact command that works on this machine.
+      const missing = /ENOENT|not found|exit 127/i.test((error as Error).message);
+      throw new AgentctlError(`${task}: the residue of its own failed start ${worktree} could not be moved to the Trash (${(error as Error).message}); nothing was changed`,
+        `Clear it by hand after saving any work in it: ${residueFixCommand(repo, task, missing ? false : undefined)}`);
+    }
     const saved = path.join(dir, 'agentctl-interrupted-worktrees');
     for (const registration of registrations(dir, worktree)) {
       if (!statEntry(saved)) fs.mkdirSync(saved, { mode: 0o700 });
@@ -219,7 +258,7 @@ export async function checkRetryWorktrees(runner: Runner, repos: ResolvedRepo[],
       reused.push(...await checkRetryWorktree(runner, repo));
     } catch (error) {
       if (!(error instanceof AgentctlError) || !/^unsafe start residue/.test(error.message)) throw error;
-      if (owner && (owner.preview ? ownedBy(await commonDir(runner, repo), path.resolve(repo.worktree), owner.task) : await trashOwnedResidue(owner.ctx, repo, owner.task))) continue;
+      if (owner && (owner.preview ? await previewOwned(runner, repo, owner.task) : await trashOwnedResidue(owner.ctx, repo, owner.task))) continue;
       throw new AgentctlError(error.message, `${error.hint ?? ''} The directory is not provably this task's own failed start, so it is kept. After saving any work in it: ${residueFixCommand(repo, owner?.task)}`.trim());
     }
   }

@@ -101,8 +101,9 @@ export async function watchDegradedAlarm(ctx: Context, overload: { since?: numbe
     health.dataAgeMs !== undefined && !health.dataFresh ? `dane sprzed ${Math.floor(health.dataAgeMs / 60_000)} min` : undefined,
     health.skipped.length ? `pominięte etapy: ${health.skipped.slice(0, 6).join(', ')}` : undefined,
   ].filter(Boolean);
+  // DEGRADEDTEXT0331: only an overloaded watch holds new local starts (watchOverloadHold); old data alone does not.
   const text = `⚠ WATCH ZDEGRADOWANY (${instanceName(ctx.config)}) od ${minutes} min: ${parts.join('; ') || health.verdict}. Watch żyje i publikuje – nie restartuj go; ` +
-    'odciąż maszynę (agentctl queue pause, zamknij zbędne zadania). Nowe lokalne starty czekają.';
+    (overload.since !== undefined ? 'odciąż maszynę (agentctl queue pause, zamknij zbędne zadania). Nowe lokalne starty czekają.' : 'sprawdź obciążenie maszyny. Kolejka startuje zadania dalej.');
   save({ ...incident, notifiedAt: now });
   await hooks.notify?.(text).catch(() => undefined);
   await recordJournal(ctx, { kind: 'watch-degraded', text }).catch(() => undefined);

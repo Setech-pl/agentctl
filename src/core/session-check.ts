@@ -18,28 +18,41 @@ export type SessionPresence = 'present' | 'missing' | 'unknown';
 
 const isDir = (dir: string): boolean => { try { return fs.statSync(dir).isDirectory(); } catch { return false; } };
 
-function codexRollout(root: string, id: string): boolean {
-  const walk = (dir: string, depth: number): boolean => {
+/**
+ * ROLLOUTWALK0331: the Codex sessions tree (one folder per day, thousands of rollouts) is walked asynchronously, newest day first, and
+ * the answer is kept for a minute: resume planning runs on every watch and board refresh and must not hold the event loop.
+ */
+const ROLLOUT_CACHE_MS = 60_000;
+const rolloutAnswers = new Map<string, { at: number; found: boolean }>();
+async function codexRollout(root: string, id: string, now = Date.now()): Promise<boolean> {
+  const key = `${root}\0${id}`;
+  const known = rolloutAnswers.get(key);
+  if (known && now - known.at >= 0 && now - known.at < ROLLOUT_CACHE_MS) return known.found;
+  const walk = async (dir: string, depth: number): Promise<boolean> => {
     if (depth > 3) return false;
     let items: fs.Dirent[];
-    try { items = fs.readdirSync(dir, { withFileTypes: true }); } catch { return false; }
-    for (const item of items) {
-      if (item.isFile() && item.name.startsWith('rollout-') && item.name.endsWith(`-${id}.jsonl`)) return true;
-      if (item.isDirectory() && walk(path.join(dir, item.name), depth + 1)) return true;
+    try { items = await fs.promises.readdir(dir, { withFileTypes: true }); } catch { return false; }
+    if (items.some(item => item.isFile() && item.name.startsWith('rollout-') && item.name.endsWith(`-${id}.jsonl`))) return true;
+    for (const item of items.filter(item => item.isDirectory()).sort((a, b) => b.name.localeCompare(a.name))) {
+      if (await walk(path.join(dir, item.name), depth + 1)) return true;
     }
     return false;
   };
-  return walk(root, 0);
+  const found = await walk(root, 0);
+  if (rolloutAnswers.size > 512) rolloutAnswers.clear();
+  rolloutAnswers.set(key, { at: now, found });
+  return found;
 }
 
-export function savedSessionPresence(config: GlobalConfig, record: Pick<TaskRecord, 'agent' | 'host' | 'env' | 'repos' | 'window'>, id: string): SessionPresence {
+export async function savedSessionPresence(config: GlobalConfig, record: Pick<TaskRecord, 'agent' | 'host' | 'env' | 'repos' | 'window'>, id: string): Promise<SessionPresence> {
   if (record.host || !id) return 'unknown';
   if (deadSessions(config, record.window).includes(id)) return 'missing';
   if (record.agent === 'codex') {
     const home = record.env.CODEX_HOME ?? agentHomes(config).codex;
     const roots = [path.join(home, 'sessions'), path.join(home, 'archived_sessions')].filter(isDir);
     if (!roots.length) return 'unknown';
-    return roots.some(root => codexRollout(root, id)) ? 'present' : 'missing';
+    for (const root of roots) if (await codexRollout(root, id)) return 'present';
+    return 'missing';
   }
   if (record.agent === 'claude' || record.agent === 'glm') {
     const homeEnv = provider(record.agent).usage.homeEnv;

@@ -7,6 +7,7 @@ import { exclusivePerf } from './perf-spec.ts';
 import { provider, alternatives } from './providers/registry.ts';
 import { pendingStarts } from './start-lock.ts';
 import { inspectReport } from './report-state.ts';
+import { reportSlotRelease } from './report-slot.ts';
 import { resolveTaskBases } from './base-ref.ts';
 import fs from 'node:fs';
 import { missingWorktreeVolume } from './worktree-volume.ts';
@@ -73,18 +74,21 @@ export async function liveWindows(ctx: Context, knownRows?: StatusRow[], ignoreR
     return Boolean(r?.pendingPrompt && r.promptDelivery === 'needs-attention' && !r.deliveryStartedAt);
   };
   const rows = knownRows ?? (records.some(r => inspectReport(ctx.config, r, ctx.runner.now(), !r.attemptId).ready) ? await collectStatus(ctx, { progress: false, cachedOnly: true, records: { current: records, archived: [] }, orphans: false }) : []);
+  const now = ctx.runner.now();
   const windows = names.flatMap((window): LiveWindow[] => {
     const agent = agentByWindow.get(window);
     const record = recordByWindow.get(window);
     if (record?.closed || record?.cancelled) return [];
-    const reportReady = rows.some(r => r.windowName === window && r.state === 'report-ready');
-    return [agent ? { window, agent, host: record?.host, perf: exclusivePerf(record?.perf), ...(record?.owner ? {owner: record.owner} : {}), ...(neverReady(window) ? { counted: false } : reportReady ? { reportReady: true, counted: configCountsReady(ctx) } : {}) } : { window }];
+    const row = rows.find(r => r.windowName === window && !r.closed && !r.cancelled);
+    const released = row ? reportSlotRelease(ctx.config, row, now) : undefined;
+    // PERFSLOT0332: `reportReady` stays "the screen reads idle": host perf exclusivity and the perf wait count every window that may still
+    // run something (a background shell after a pulled or grace-released report); only the provider/host slot (`counted`) is released.
+    const reportReady = row?.state === 'report-ready';
+    return [agent ? { window, agent, host: record?.host, perf: exclusivePerf(record?.perf), ...(record?.owner ? {owner: record.owner} : {}), ...(neverReady(window) ? { counted: false } : reportReady || released ? { ...(reportReady ? { reportReady: true } : {}), counted: released === undefined, ...(released ? { released } : {}) } : {}) } : { window }];
   });
   // Places held by the user (`limits reserve`) and sessions outside agentctl count against the limit like its own windows.
   return [...windows, ...pendingStarts(ctx.config).filter(r => r.id !== ignoreReservation && !names.includes(r.window)).map(r => ({ window: r.window, agent: r.agent, host: r.host, perf: r.perf, ...(r.owner ? {owner: r.owner} : {}), kind: 'starting' as const })), ...(await slotHolders(ctx))];
 }
-
-function configCountsReady(ctx: Context): boolean { return ctx.config.countReportReady; }
 
 function switchTo(spec: ResolvedSpec, to: Order, by: 'flag' | 'limit'): ResolvedSpec {
   // Remote Control is Claude only: a task that goes to Codex loses it (a switch always changes the provider).

@@ -59,6 +59,8 @@ export interface GcItem {
   unpushedCommits?: number;
   head?: string;
   dead?: boolean;
+  /** COMMITTEDGC0331: a clean worktree whose unpushed commits stay on this branch (kept); only the worktree goes. */
+  keepBranch?: string;
 }
 
 export interface GcSkip {
@@ -94,6 +96,8 @@ export interface GcPlan {
   keepCache?: string[];
   keep?: string[];
   forceDirty?: string[];
+  /** COMMITTEDGC0331: the plan selected clean finished worktrees with commits kept on their branches. */
+  committed?: boolean;
 }
 
 export interface GcOptions {
@@ -110,6 +114,11 @@ export interface GcOptions {
   keepCache?: string[];
   keep?: string[];
   forceDirty?: boolean | string[];
+  /**
+   * COMMITTEDGC0331: also finished worktrees with 0 dirty files whose unpushed commits (for example against a parent task branch) are on
+   * a named branch: the branch stays with every commit, only the checkout goes. Detached checkouts are never selected.
+   */
+  committed?: boolean;
   /** CLI-only override for link references, never dirty/active/protected worktrees. */
   forceLinks?: boolean;
 }
@@ -134,6 +143,15 @@ async function worktreeRisk(ctx: Context, wt: string, base?: string, againstBase
   const ahead = await git(ctx, ['-C', wt, 'rev-list', '--count', `${comparison}..HEAD`]);
   if (ahead.code !== 0 || !/^\d+$/.test(ahead.out)) throw new Error(`cannot check unpushed commits against ${comparison}: ${ahead.err || 'no count'}`);
   return { dirtyFiles: status.out ? status.out.split('\n').length : 0, unpushedCommits: Number(ahead.out), comparison };
+}
+
+/** COMMITTEDGC0331: the named branch the clean checkout is on, and the commit it points at; undefined for a detached or unborn HEAD. */
+async function committedBranch(ctx: Context, wt: string): Promise<{ branch: string; head: string } | undefined> {
+  const branch = await git(ctx, ['-C', wt, 'symbolic-ref', '--quiet', '--short', 'HEAD']);
+  if (branch.code !== 0 || !branch.out || PROTECTED.has(branch.out)) return undefined;
+  const head = await git(ctx, ['-C', wt, 'rev-parse', '--verify', '--quiet', 'HEAD']);
+  const ref = await git(ctx, ['-C', wt, 'rev-parse', '--verify', '--quiet', `refs/heads/${branch.out}`]);
+  return head.code === 0 && head.out && ref.out === head.out ? { branch: branch.out, head: head.out } : undefined;
 }
 
 const permitsDirty = (tasks: boolean | string[] | undefined, task: string) => tasks === true || Array.isArray(tasks) && tasks.some(t => t.toLowerCase() === task.toLowerCase());
@@ -177,7 +195,7 @@ export async function planGc(ctx: Context, opts: GcOptions = {}): Promise<GcPlan
   const { config, runner } = ctx;
   const selected = (kind: GcKind) => !opts.localKinds || opts.localKinds.has(kind);
   if (opts.purgeTrash) {
-    if (opts.cohort || opts.branches || opts.olderThan || opts.includeCache || opts.keepCache?.length || opts.keep?.length || opts.forceDirty || opts.forceLinks) throw new AgentctlError('purge-trash selects only Trash items; remove other GC selection options');
+    if (opts.cohort || opts.branches || opts.olderThan || opts.includeCache || opts.keepCache?.length || opts.keep?.length || opts.forceDirty || opts.committed || opts.forceLinks) throw new AgentctlError('purge-trash selects only Trash items; remove other GC selection options');
     const items = planTrashPurge(ctx).map(trash => ({
       kind: 'trash' as const, task: '-', target: trash.target, bytes: 0, trash, detail: `original: ${trash.original}${trash.legacyMarker ? `; legacy marker: ${trash.legacyMarker}` : ''}`,
     }));
@@ -256,8 +274,17 @@ export async function planGc(ctx: Context, opts: GcOptions = {}): Promise<GcPlan
         skipped.push({ task: record.task, kind: 'worktree', target: wt, repo: repo.path, ...risk, bytes: await size(wt), reason: `dead worktree contains changes, commits or a report (${detail}); kept` });
         continue;
       }
+      const committedOnly = !risk.dirtyFiles && risk.unpushedCommits > 0 && !permitsDirty(opts.forceDirty, record.task);
+      const onBranch = committedOnly && opts.committed ? await committedBranch(ctx, wt) : undefined;
+      if (onBranch) {
+        items.push({ kind: 'worktree', task: record.task, target: wt, bytes: await size(wt), ...risk, head: onBranch.head, keepBranch: onBranch.branch,
+          detail: `${record.cancelled ? 'cancelled task' : 'closed task'}, ${detail}; branch ${onBranch.branch} kept with its commits (only the worktree goes)`, repo: repo.path, ...(repo.base ? { base: repo.base } : {}) });
+        removing.add(key);
+        continue;
+      }
       if ((risk.dirtyFiles || risk.unpushedCommits) && !permitsDirty(opts.forceDirty, record.task)) {
-        skipped.push({ task: record.task, kind: 'worktree', target: wt, repo: repo.path, ...risk, bytes: await size(wt), reason: `uncommitted changes / unpushed work (${detail}); requires force_dirty: [${record.task}] / --force-dirty ${record.task}` });
+        const bulk = committedOnly ? opts.committed ? '; detached checkout: its commits would be lost, so committed does not take it' : '; all such clean worktrees at once: committed: true / --committed (branches kept)' : '';
+        skipped.push({ task: record.task, kind: 'worktree', target: wt, repo: repo.path, ...risk, bytes: await size(wt), reason: `uncommitted changes / unpushed work (${detail}); requires force_dirty: [${record.task}] / --force-dirty ${record.task}${bulk}` });
         continue;
       }
       const bytes = await size(wt);
@@ -392,7 +419,7 @@ export async function planGc(ctx: Context, opts: GcOptions = {}): Promise<GcPlan
   items.splice(0, items.length, ...protectInstances(items, skipped, await protectedInstancePaths(ctx)));
   const freeBytes = items.reduce((n, i) => n + i.bytes, 0);
   const foreignWorktrees = skipped.filter(s => s.kind === 'worktree-foreign').length;
-  return { deleteMode: config.gc.deleteMode, keep: opts.keep ?? [], includeCache: opts.includeCache === true, keepCache: opts.keepCache ?? [], forceDirty: mine.filter(r => permitsDirty(opts.forceDirty, r.task)).map(r => r.task), ...(opts.cachedSizes ? { cachedSizes: true } : {}), autoCacheFreedBytes: all.filter(r => cohort === undefined || (r.cohort && cohortKey(r.cohort) === cohortKey(cohort))).reduce((sum, r) => sum + worktreeCacheFreed(ctx, r), 0), ...(opts.forceLinks ? { forceLinks: true } : {}), items, skipped: cohort === undefined ? skipped : skipped.filter(s => s.kind !== 'worktree-foreign'), freeBytes, olderThanMs, unknownCacheDirs, ...(cohort !== undefined ? { foreignWorktrees } : {}) };
+  return { deleteMode: config.gc.deleteMode, keep: opts.keep ?? [], includeCache: opts.includeCache === true, keepCache: opts.keepCache ?? [], forceDirty: mine.filter(r => permitsDirty(opts.forceDirty, r.task)).map(r => r.task), ...(opts.committed ? { committed: true } : {}), ...(opts.cachedSizes ? { cachedSizes: true } : {}), autoCacheFreedBytes: all.filter(r => cohort === undefined || (r.cohort && cohortKey(r.cohort) === cohortKey(cohort))).reduce((sum, r) => sum + worktreeCacheFreed(ctx, r), 0), ...(opts.forceLinks ? { forceLinks: true } : {}), items, skipped: cohort === undefined ? skipped : skipped.filter(s => s.kind !== 'worktree-foreign'), freeBytes, olderThanMs, unknownCacheDirs, ...(cohort !== undefined ? { foreignWorktrees } : {}) };
 }
 
 async function inspectAutomaticTree(target: string, device: string, run: AutoGcRun): Promise<{ bytes: number; newest: number }> {
@@ -608,11 +635,19 @@ export async function applyGc(ctx: Context, plan: GcPlan, space = new GcSpace())
           if (users.length && !plan.forceLinks) throw new Error(`links target used by ${users.join(', ')}`);
           const risk = await worktreeRisk(ctx, item.target, item.base, item.dead);
           const forced = !item.dead && permitsDirty(plan.forceDirty, item.task);
-          if ((risk.dirtyFiles || risk.unpushedCommits) && !forced) throw new Error(`worktree has ${risk.dirtyFiles} dirty files and ${risk.unpushedCommits} unpushed commits; kept`);
+          if (item.keepBranch !== undefined) {
+            // COMMITTEDGC0331: still clean, still on the same branch at the same commit as in the preview; the branch is never touched.
+            if (!plan.committed || item.dead) throw new Error('committed worktree removal requires committed: true; kept');
+            const onBranch = await committedBranch(ctx, item.target);
+            if (risk.dirtyFiles || !onBranch || onBranch.branch !== item.keepBranch || onBranch.head !== item.head || risk.unpushedCommits !== item.unpushedCommits) throw new Error('worktree changed since preview (dirty files, branch or commits); kept');
+          } else if ((risk.dirtyFiles || risk.unpushedCommits) && !forced) throw new Error(`worktree has ${risk.dirtyFiles} dirty files and ${risk.unpushedCommits} unpushed commits; kept`);
           if (forced && (risk.dirtyFiles !== item.dirtyFiles || risk.unpushedCommits !== item.unpushedCommits)) throw new Error('worktree risk counts changed since preview; kept');
           if (!runner.dryRun) await space.before(item.target);
           const forceRemove = forced && risk.dirtyFiles > 0;
-          if (forceRemove || forced && risk.unpushedCommits > 0) await recordJournal(ctx, {
+          if (item.keepBranch !== undefined) await recordJournal(ctx, {
+            kind: 'gc-force-dirty', task: item.task, text: `Owner-authorized committed worktree removal: ${item.target} (0 dirty files, ${risk.unpushedCommits} commits kept on branch ${item.keepBranch} at ${item.head})`,
+          });
+          else if (forceRemove || forced && risk.unpushedCommits > 0) await recordJournal(ctx, {
             kind: 'gc-force-dirty', task: item.task, text: `Owner-authorized worktree removal: ${item.target} (${risk.dirtyFiles} dirty files, ${risk.unpushedCommits} unpushed commits)`,
           });
           await assertUnpinned();
@@ -665,6 +700,8 @@ export function gcView(plan: GcPlan, opts: GcViewOptions = {}) {
   if (plan.items.some(item => item.kind === 'trash')) kinds.push('trash');
   if (plan.items.some(item => item.kind === 'node-modules')) kinds.push('node-modules');
   const categories = kinds.map(kind => ({ category: kind === 'branch' ? 'merged branches' : kind === 'node-modules' ? 'node_modules store' : kind, count: plan.items.filter(i => i.kind === kind).length, bytes: plan.items.filter(i => i.kind === kind).reduce((n, i) => n + i.bytes, 0) }));
+  const committed = plan.items.filter(i => i.keepBranch !== undefined);
+  if (committed.length) categories.push({ category: 'committed worktrees (branches kept)', count: committed.length, bytes: committed.reduce((n, i) => n + i.bytes, 0) });
   const reasons = new Map<string, { reason: string; count: number; bytes: number }>();
   for (const s of plan.skipped) { const key = s.reason.startsWith('newer than ') ? s.reason : s.reason.startsWith('links target ') ? 'links target in use (see detail)' : s.reason.replace(/also used by .*/, 'also used by unfinished task'); const group = reasons.get(key) ?? { reason: key, count: 0, bytes: 0 }; group.count++; group.bytes += s.bytes ?? 0; reasons.set(key, group); }
   const cohorts = new Map<string, { cohort: string; count: number; bytes: number; skipped: number; skippedBytes: number }>();
