@@ -273,7 +273,7 @@ export function collectLimits(config: GlobalConfig, live: readonly LiveWindow[],
       const taskOf = (window: string): string => rows?.find(r => r.windowName === window)?.task ?? window.toUpperCase();
       const released = [...releasedWindows].map(taskOf);
       const releasing = (rows ?? []).filter(r => r.agent === agent && r.slotReleaseAt !== undefined && mine.some(w => w.window === r.windowName && w.counted !== false)).map(r => ({ task: r.task, at: r.slotReleaseAt! }));
-      const working = rows ? facts.working.filter(r => !releasedWindows.has(r.windowName)).map(r => r.task) : mine.filter(w => w.kind === undefined && !w.reportReady).map(w => w.window);
+      const working = rows ? facts.working.filter(r => !releasedWindows.has(r.windowName)).map(r => r.task) : mine.filter(w => w.kind === undefined && !w.reportReady && !w.released).map(w => w.window);
       const reportReady = rows ? facts.reports.map(r => r.task) : mine.filter(w => w.reportReady).map(w => w.window);
       const starting = mine.filter(w => w.kind === 'starting').length;
       const reserved = mine.filter((w) => w.kind === 'reserved').length;

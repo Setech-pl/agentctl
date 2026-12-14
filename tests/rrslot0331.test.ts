@@ -27,10 +27,10 @@ function world(name: string, yaml = '') {
   return { config, tmux, runner, ctx: new Context(runner, config, () => {}) };
 }
 
-function readyTask(w: ReturnType<typeof world>, opts: { pulled?: boolean; ageMin?: number } = {}) {
+function readyTask(w: ReturnType<typeof world>, opts: { pulled?: boolean; ageMin?: number; perf?: boolean } = {}) {
   const now = w.runner.now();
   const reportAt = now - (opts.ageMin ?? 1) * 60_000;
-  const record = seedTask(w.config, 'READY', { attemptStarted: new Date(reportAt - 3600_000).toISOString(), ...(opts.pulled ? { pulled: new Date(reportAt + 1000).toISOString() } : {}) });
+  const record = seedTask(w.config, 'READY', { attemptStarted: new Date(reportAt - 3600_000).toISOString(), ...(opts.pulled ? { pulled: new Date(reportAt + 1000).toISOString() } : {}), ...(opts.perf ? { perf: { exclusive: true } as never } : {}) });
   fs.mkdirSync(path.dirname(record.report), { recursive: true });
   fs.writeFileSync(record.report, 'Werdykt: PASS\n<!-- agentctl:report-end -->\n');
   fs.utimesSync(record.report, reportAt / 1000, reportAt / 1000);
@@ -84,4 +84,17 @@ it('RRSLOT0331: the grace is configurable; report_ready_grace_m: off and count_r
   assert.equal(collectLimits(all.config, await liveWindows(all.ctx)).providers.find(p => p.agent === 'claude')!.used, 1);
   assert.equal(world('default').config.reportReadyGraceM, 30);
   assert.throws(() => makeConfig(scratch.sub('bad'), 'limits: {report_ready_grace_m: -1}\n'), /report_ready_grace_m/);
+});
+
+it('PERFSLOT0332: a report released while its screen still works frees the slot, never the exclusive perf reservation', async () => {
+  const w = world('perf');
+  readyTask(w, { pulled: true, perf: true });
+  const live = await liveWindows(w.ctx);
+  const slot = live.find(s => s.window === 'ready')!;
+  assert.deepEqual([slot.counted, slot.released, slot.perf, slot.reportReady], [false, 'pulled', true, undefined]);
+  const host = { ...w.config, localHost: { limits: { claude: 2 }, maxTotal: 2 } } as never;
+  // The slot is free for an ordinary start, but the window may still run its benchmark: perf stays exclusive.
+  assert.equal(checkHostLimit(host, { agent: 'claude' }, live), 'host local limit reached: exclusive perf reservation');
+  assert.match(checkHostLimit(host, { agent: 'claude', perf: true }, live.map(s => s.window === 'ready' ? { ...s, perf: false } : s)) ?? '', /perf waiting for 1 running task/);
+  assert.equal(collectLimits(w.config, live).providers.find(p => p.agent === 'claude')!.working.length, 0);
 });

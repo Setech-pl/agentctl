@@ -81,8 +81,10 @@ export async function liveWindows(ctx: Context, knownRows?: StatusRow[], ignoreR
     if (record?.closed || record?.cancelled) return [];
     const row = rows.find(r => r.windowName === window && !r.closed && !r.cancelled);
     const released = row ? reportSlotRelease(ctx.config, row, now) : undefined;
-    const reportReady = row?.state === 'report-ready' || released !== undefined;
-    return [agent ? { window, agent, host: record?.host, perf: exclusivePerf(record?.perf), ...(record?.owner ? {owner: record.owner} : {}), ...(neverReady(window) ? { counted: false } : reportReady ? { reportReady: true, counted: released === undefined, ...(released ? { released } : {}) } : {}) } : { window }];
+    // PERFSLOT0332: `reportReady` stays "the screen reads idle": host perf exclusivity and the perf wait count every window that may still
+    // run something (a background shell after a pulled or grace-released report); only the provider/host slot (`counted`) is released.
+    const reportReady = row?.state === 'report-ready';
+    return [agent ? { window, agent, host: record?.host, perf: exclusivePerf(record?.perf), ...(record?.owner ? {owner: record.owner} : {}), ...(neverReady(window) ? { counted: false } : reportReady || released ? { ...(reportReady ? { reportReady: true } : {}), counted: released === undefined, ...(released ? { released } : {}) } : {}) } : { window }];
   });
   // Places held by the user (`limits reserve`) and sessions outside agentctl count against the limit like its own windows.
   return [...windows, ...pendingStarts(ctx.config).filter(r => r.id !== ignoreReservation && !names.includes(r.window)).map(r => ({ window: r.window, agent: r.agent, host: r.host, perf: r.perf, ...(r.owner ? {owner: r.owner} : {}), kind: 'starting' as const })), ...(await slotHolders(ctx))];

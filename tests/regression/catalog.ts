@@ -49,6 +49,7 @@ export const QUARANTINE: QuarantineEntry[] = [];
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'PERFSLOT0332', fixedIn: '0.27.18', proofAgainst: '74c79cfd3b6d36ca8c359880118b7aee30270f43', symptom: 'A pulled or grace-released report (RRSLOT0331) also dropped the exclusive perf reservation and the perf wait of a window whose screen still worked, so a second perf task could start next to a running benchmark.', scenarios: [s('rrslot0331.test.ts', '^PERFSLOT0332')] },
   { id: 'ROLLOUTWALK0331', fixedIn: '0.27.18', symptom: "Resume planning (every watch and board refresh) walked the whole Codex sessions tree synchronously to check a recorded session, holding the event loop.", scenarios: [s('review0331.test.ts', '^ROLLOUTWALK0331')] },
   { id: 'CLISCOPE0331', fixedIn: '0.27.18', symptom: "pull_ready of a chat without a cohort hid the reports of CLI-created tasks (no chat owner) unless all_chats was set.", scenarios: [s('review0331.test.ts', '^CLISCOPE0331')] },
   { id: 'NOAGENTRESIDUE0331', fixedIn: '0.27.18', symptom: "A later start with the same task ID moved the checkout of a finished --no-agent start, with the person's edits, to the Trash as start residue.", scenarios: [s('review0331.test.ts', '^NOAGENTRESIDUE0331')] },
