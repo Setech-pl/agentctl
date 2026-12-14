@@ -34,6 +34,13 @@ for (const [agent, mode] of [['claude','claude-spinner'],['claude','hook'],['cod
     check('P Claude spinner requires one paste and one Enter',entries().filter(e=>e.paste).length===1 && entries().filter(e=>e.enter).length===1);
    } else {
     // Delivery is asynchronous now: the uncertainty hint opens when the watcher delivers and closes on the hook or delivery_confirm_s.
+    // HOTFIX0173P0333: MCP confirm only registers (P34); the watcher accepts at its next tick, adds the worktree, opens the window and
+    // launches the agent before it pastes. That start took 4-6 s of the old 8 s window on a quiet host (more under the release gate's
+    // load), so the window is measured from the paste, as before P34, after the same 25 s start budget the spinner case uses.
+    const confirmed=Date.now(),startEnd=confirmed+25000;
+    while(!entries().some(e=>e.paste)&&Date.now()<startEnd)await pause(150);
+    console.log(`P ${agent}/${mode}: confirm to first paste ${Date.now()-confirmed} ms`);
+    check(`P ${agent}/${mode}: watcher starts the task and pastes the prompt`,entries().some(e=>e.paste));
     const early=Date.now()+8000;let uncertainty=false,earlyAttention=false;
     while(Date.now()<early){const row=JSON.parse(h.agentctl(['status','--json']).stdout)[0];if((row?.hint??'').includes('dostarczenie niepotwierdzone')){uncertainty=true;break;}if(sent())break;if(fs.existsSync(taskFile)&&fs.readFileSync(taskFile,'utf8').includes('prompt_delivery: needs-attention')){earlyAttention=true;break;}await pause(150);}
     check(`P ${agent}/${mode}: uncertainty warning, no immediate attention`,(uncertainty||sent())&&!earlyAttention);
