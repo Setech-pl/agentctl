@@ -48,7 +48,7 @@ Per-chat ceilings and floor-first admission are configured in `quotas:`. See the
 | `providers` | global | `[claude, codex]` | Active providers in order; both claude and codex are required, without duplicates. |
 | `providers_config` | mapping | `{}` | g | Per-provider launch overrides: `providers_config.glm.command` and `providers_config.glm.env` (see [GLM](#glm-zai-glm-coding-plan)). |
 | `providers_config.<p>.enforce_matrix` | boolean | `true` for codex, `false` for the others | g | Rewrite a spec whose model/effort is outside the [model matrix](#model-matrix-enforcement) cell of its class to that cell (unless the spec says `model_pin: true`). |
-| `providers_config.<p>.banned_models` | list of globs | `[]` (no model is banned since 0.27.7) | g | Model IDs that never run; a banned model is replaced by the matrix cell of its class even with `model_pin: true` (see [Banned models](#banned-models)). |
+| `providers_config.<p>.banned_models` | list of globs | codex `[gpt-6-astra, gpt-6.1-astra, gpt-6.2-astra]`, others `[]` (0.27.18) | g | Model IDs that never run; a banned model is replaced by the matrix cell of its class even with `model_pin: true` (see [Banned models](#banned-models)). |
 | `providers_config.<p>.allowed_speeds` | list | `[standard]` for codex, unguarded for the others | g | Speeds a task may run at (`standard`, `fast`, `ultrafast`, `flex`). Codex starts with the Standard overrides unless the list allows fast/ultrafast; another reading makes the task needs-attention and holds Codex starts on its host (see [Speed guard](#speed-guard-codex)). |
 | `providers_config.<p>.prompt_preamble` | string | codex: the Standard-speed gate; none for the others | g | The paragraph agentctl puts before every task prompt of the provider (new, queue, auto-review, resume with the original prompt), above the `Model: …` header. Codex default: ``Run on the default Codex service tier only. If the Codex footer shows another tier, stop and report `Werdykt: BLOCKED – speed <tier>`.``; `""` switches it off; at most 2000 characters. |
 | `providers_config.codex.hooks` | boolean | `false` | g | Also wire Codex hooks (SessionStart, UserPromptSubmit, PermissionRequest, Stop) as per-task `-c hooks.*` with one stable command (`agentctl event --from-env --agent codex`; the task travels in `AGENTCTL_TASK`). Codex runs them only after you trust that command once in Codex (`/hooks`); agentctl never bypasses hook trust. `agentctl doctor` shows the `trustStatus`. `notify` stays on either way. |
@@ -785,7 +785,7 @@ top, and then your `model_matrix:` cells.
 | visual-compare | `gpt-6.1-terra/medium` |
 | feature, bugfix (`-FIX-n`), merge, creative, review | `gpt-6.2-sol/medium` |
 | hard, sim, visual, design | `gpt-6.2-sol/high` |
-| escalate | `gpt-6.2-astra/high` |
+| escalate | `gpt-6.3-astra/high` |
 
 Claude, Kimi and GLM keep the class table. The default equivalents table used by `move` and `--agent` stays the shipped class table.
 
@@ -870,11 +870,13 @@ providers_config:
 
 Since 0.27.6 `providers_config.<p>.banned_models` lists model-ID globs that never run (`*` any run of characters, `?` one character,
 case-insensitive). The 0.27.6 default banned the gpt-6.2 line for Codex; the owner revoked that on 29.11 07:46, so since 0.27.7 no
-provider bans anything by default. A spec, a configured default, `resume` of an older task or a `move` translation that lands on a
+provider banned anything by default. Since 0.27.18 (owner decision 14.12) Codex bans `gpt-6-astra`, `gpt-6.1-astra` and
+`gpt-6.2-astra` by default: of the Astra models only `gpt-6.3-astra` (the escalate cell, explicit-only) runs; a configured
+`banned_models` list replaces this default. A spec, a configured default, `resume` of an older task or a `move` translation that lands on a
 banned model runs the matrix cell of its class instead (feature when the class has no cell for the provider), even with `model_pin: true` or
 `enforce_matrix: false`. The preview shows `rewritten: codex X → Y (banned)`; TASK.md keeps the order as written (`requested`) and records
 `banned_rewritten: <glob>`, and `stats --json` counts `banned_rewritten` per group. Every launch checks the ban again and refuses a banned
-model. A `model_matrix` cell that names a banned model is a config error; `banned_models: []` (the default) bans nothing.
+model. A `model_matrix` cell that names a banned model is a config error; `banned_models: []` bans nothing (also lifting the Codex Astra default).
 
 ```yaml
 providers_config:

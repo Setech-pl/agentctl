@@ -212,7 +212,7 @@ export async function planBatch(ctx: Context, specs: ResolvedSpec[], opts: PlanO
     }
     try { validateLaunch(config, spec, spec.env); } catch (e) { p.add((e as Error).message); }
     if (spec.switchedBy && explicitOnlyModel(spec.agent, spec.model)) {
-      p.add(`${at} the switch landed on the restricted ${spec.agent} ${spec.model}: k3.1-pro* and gpt-6-astra never come from a translation; order such a model with an explicit model: in the spec, or with an explicit-only class (visual, escalate)`);
+      p.add(`${at} the switch landed on the restricted ${spec.agent} ${spec.model}: k3.1-pro* and gpt-6*-astra never come from a translation; order such a model with an explicit model: in the spec, or with an explicit-only class (visual, escalate)`);
     }
     if (spec.host && !config.hosts[spec.host]?.providers.includes(spec.agent)) p.add(`${at} host ${spec.host} has no ${spec.agent} provider`);
     if (!opts.ignoreLimits && !opts.previewOnly) {

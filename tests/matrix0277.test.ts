@@ -20,7 +20,7 @@ const order = (s: { model: string; effort: string }) => `${s.model}/${s.effort}`
 const V19: Record<string, string> = {
   report: 'gpt-6-luna/low', simple: 'gpt-6-luna/medium', gate: 'gpt-6.2-sol/low', smoke: 'gpt-6-luna/medium', 'visual-compare': 'gpt-6.1-terra/medium',
   feature: 'gpt-6.2-sol/medium', bugfix: 'gpt-6.2-sol/medium', merge: 'gpt-6.2-sol/medium', creative: 'gpt-6.2-sol/medium', review: 'gpt-6.2-sol/medium',
-  hard: 'gpt-6.2-sol/high', sim: 'gpt-6.2-sol/high', visual: 'gpt-6.2-sol/high', design: 'gpt-6.2-sol/high', escalate: 'gpt-6.2-astra/high',
+  hard: 'gpt-6.2-sol/high', sim: 'gpt-6.2-sol/high', visual: 'gpt-6.2-sol/high', design: 'gpt-6.2-sol/high', escalate: 'gpt-6.3-astra/high',
 };
 
 describe('MATRIX0277-V19: the Codex column of MODEL-MATRIX v1.9', () => {

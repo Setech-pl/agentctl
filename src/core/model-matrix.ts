@@ -103,7 +103,7 @@ export const GENERATED_MODEL_MATRIX = {
     },
     "escalate": {
       "explicit": true,
-      "codex": "gpt-6-astra/high",
+      "codex": "gpt-6.3-astra/high",
       "claude": "claude-fable-5-1/medium",
       "kimi": "k3.1-pro/max",
       "glm": "glm-5.3/max",

@@ -125,7 +125,7 @@ export async function planMove(ctx: Context, taskArg: string, opts: MoveOptions 
   const ban = banReplacement(config, t.order.agent, t.order.model, from.modelClass);
   if (ban && 'error' in ban) throw new AgentctlError(`${from.task}: ${ban.error}`);
   if (ban) t.order = { ...t.order, model: ban.model, effort: ban.effort };
-  if (explicitOnlyModel(t.order.agent, t.order.model)) throw new AgentctlError(`${from.task}: the move would land on the restricted ${t.order.agent} ${t.order.model}: k3.1-pro* and gpt-6-astra never come from a translation`, 'Start a new task with an explicit model: (or an explicit-only class: visual, escalate) instead.');
+  if (explicitOnlyModel(t.order.agent, t.order.model)) throw new AgentctlError(`${from.task}: the move would land on the restricted ${t.order.agent} ${t.order.model}: k3.1-pro* and gpt-6*-astra never come from a translation`, 'Start a new task with an explicit model: (or an explicit-only class: visual, escalate) instead.');
   validateLaunch(config, { task: from.task, ...t.order }, from.env);
   if (from.repos.length === 0) throw new AgentctlError(`${from.task} has no worktree recorded, so there is nothing for the new agent to continue from`, 'Start a new task by hand.');
 

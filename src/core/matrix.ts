@@ -18,7 +18,7 @@ export interface MatrixCell {
 
 export interface MatrixClass {
   name: string;
-  /** Explicit-only classes dispatch restricted models (k3.1-pro*, gpt-6-astra): naming the class in a spec IS the explicit request. */
+  /** Explicit-only classes dispatch restricted models (k3.1-pro*, gpt-6*-astra): naming the class in a spec IS the explicit request. */
   explicit: boolean;
   /** A provider absent from `cells` has no model for the class (`none` in the YAML). */
   cells: Partial<Record<ProviderId, MatrixCell>>;
@@ -80,7 +80,7 @@ export const resolveClassName = (name: string): string => CLASS_ALIASES[name] ??
 
 /**
  * The other classes whose cell for `agent` is the ordered model: exact model/effort first, then the model alone
- * (gpt-6.2-astra is the cell of escalate, gpt-6.2-sol/high of hard). Used to name the class in a rewrite preview.
+ * (gpt-6.3-astra is the cell of escalate, gpt-6.2-sol/high of hard). Used to name the class in a rewrite preview.
  */
 export function classesWithCell(agent: ProviderId, model: string, effort: Effort, except: string, matrix: MatrixClass[]): string[] {
   const others = matrix.filter((c) => c.name !== except && c.cells[agent]?.model === model);
@@ -157,7 +157,7 @@ export type MatrixOverrides = Record<string, Partial<Record<ProviderId, MatrixCe
 /**
  * MODEL-MATRIX v1.9 for Codex (OpenAI recommendations): report gpt-6-luna/low, simple and smoke gpt-6-luna/medium, gate
  * gpt-6.2-sol/low, visual-compare gpt-6.1-terra/medium, feature/bugfix/merge/creative/review gpt-6.2-sol/medium, hard/sim/visual/design
- * gpt-6.2-sol/high, escalate gpt-6.2-astra/high. The other providers keep the shipped class table. This overlay drives the spec key
+ * gpt-6.2-sol/high, escalate gpt-6.3-astra/high (ASTRA0333; before gpt-6.2-astra). The other providers keep the shipped class table. This overlay drives the spec key
  * `class:` and the enforcement; the default equivalents table (`move`) keeps data/model-matrix.yaml.
  */
 export const MATRIX_V19_CODEX: Readonly<Record<string, MatrixCell>> = {
@@ -175,7 +175,7 @@ export const MATRIX_V19_CODEX: Readonly<Record<string, MatrixCell>> = {
   sim: { model: 'gpt-6.2-sol', effort: 'high' },
   visual: { model: 'gpt-6.2-sol', effort: 'high' },
   design: { model: 'gpt-6.2-sol', effort: 'high' },
-  escalate: { model: 'gpt-6.2-astra', effort: 'high' },
+  escalate: { model: 'gpt-6.3-astra', effort: 'high' },
 };
 let v19: MatrixOverrides | undefined;
 /** Computed on first use: config.ts imports this module while it is itself being loaded. A class v1.9 does not name runs feature. */
@@ -216,7 +216,7 @@ export function inferClass(task: string): string {
   if (word('SMOKE')) return 'smoke';
   if (word('SIM')) return 'sim';
   if (word('DESIGN')) return 'design';
-  // MATRIXUX02710: architecture, audits and migrations are escalate work (the class whose codex cell is gpt-6.2-astra).
+  // MATRIXUX02710: architecture, audits and migrations are escalate work (the class whose codex cell is gpt-6.3-astra).
   if (['ARCH', 'ARCHITECTURE', 'AUDIT', 'MIGRATION', 'MIGRATE', 'ESCALATE'].some(word)) return 'escalate';
   return 'feature';
 }
@@ -300,7 +300,9 @@ export function promptSizeLines(spec: { prompt: string }): string[] {
 // ---- Banned models (owner decision 2026-11-28 20:37 banned the gpt-6.2 line; revoked 2026-11-29 07:46: no default ban)
 
 /** `providers_config.<p>.banned_models` when the config does not set it: globs of model IDs that never run (none since 0.27.7). */
-export const BANNED_MODELS_DEFAULT: Readonly<Record<ProviderId, readonly string[]>> = { claude: [], codex: [], kimi: [], glm: [], agy: [] };
+// ASTRA0333 (owner decision 2026-12-14): of the Codex Astra models only gpt-6.3-astra may run; the older ones are banned unless
+// providers_config.codex.banned_models (a user value replaces this list) says otherwise.
+export const BANNED_MODELS_DEFAULT: Readonly<Record<ProviderId, readonly string[]>> = { claude: [], codex: ['gpt-6-astra', 'gpt-6.1-astra', 'gpt-6.2-astra'], kimi: [], glm: [], agy: [] };
 
 /** A model-ID glob: `*` any run of characters, `?` one character, everything else literal; whole ID, case-insensitive. */
 export const globRegExp = (glob: string): RegExp => new RegExp(`^${glob.split('').map((c) => c === '*' ? '.*' : c === '?' ? '.' : c.replace(/[.+^${}()|[\]\\/-]/g, '\\$&')).join('')}$`, 'i');

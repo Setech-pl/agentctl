@@ -30,8 +30,8 @@ describe('ACTL-0275 C: matrix preview, inference, config and stats', () => {
     assert.match(lines, /rewritten: codex gpt-6\.1-sol\/high → gpt-6\.2-sol\/medium \(matrix\)/);
     const explicit = resolveWith('', { task: 'ACTL-8', agent: 'codex', class: 'bugfix' });
     assert.doesNotMatch(summarizeSpecs([explicit]).join('\n'), /inferred|rewritten/);
-    const pinned = resolveWith('', { task: 'ACTL-9', agent: 'codex', model: 'gpt-6-astra', model_pin: 'true' });
-    assert.match(summarizeSpecs([pinned]).join('\n'), /model_pin: codex gpt-6-astra\/high kept outside the matrix \(class feature\)/);
+    const pinned = resolveWith('', { task: 'ACTL-9', agent: 'codex', model: 'gpt-6.3-astra', model_pin: 'true' });
+    assert.match(summarizeSpecs([pinned]).join('\n'), /model_pin: codex gpt-6\.3-astra\/high kept outside the matrix \(class feature\)/);
   });
 
   it('infers the class from the task name', () => {

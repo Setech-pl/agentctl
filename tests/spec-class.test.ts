@@ -60,10 +60,10 @@ describe('spec key class:', () => {
   it('an explicit-only class may dispatch its restricted models (the class IS the explicit request)', () => {
     const kimi = resolve({ task: 'CL-9', agent: 'kimi', class: 'escalate' });
     assert.deepEqual([kimi.model, kimi.effort], ['k3.1-pro', 'max']);
-    // MODEL-MATRIX v1.9: codex visual runs gpt-6.2-sol/high, escalate gpt-6.2-astra/high.
+    // MODEL-MATRIX v1.9: codex visual runs gpt-6.2-sol/high, escalate gpt-6.3-astra/high.
     const codex = resolve({ task: 'CL-10', agent: 'codex', class: 'visual' });
     assert.deepEqual([codex.model, codex.effort], ['gpt-6.2-sol', 'high']);
     const escalateCodex = resolve({ task: 'CL-11', agent: 'codex', class: 'escalate' });
-    assert.deepEqual([escalateCodex.model, escalateCodex.effort], ['gpt-6.2-astra', 'high']);
+    assert.deepEqual([escalateCodex.model, escalateCodex.effort], ['gpt-6.3-astra', 'high']);
   });
 });
