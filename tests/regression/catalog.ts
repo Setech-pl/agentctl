@@ -49,6 +49,7 @@ export const QUARANTINE: QuarantineEntry[] = [];
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'WRITEQHANG0333', fixedIn: '0.27.18', symptom: 'The full gate hung ~30 min in tests/writeq0298-loop.test.ts on Node 22: a 2 s wall-clock wait failed on a loaded host before loop.stop(), and the running MCP write loop (poll timer and folder watch) kept the test process alive for ever.', scenarios: [s('writeqhang0333.test.ts', '^WRITEQHANG0333')] },
   { id: 'PERFSLOT0332', fixedIn: '0.27.18', proofAgainst: '74c79cfd3b6d36ca8c359880118b7aee30270f43', symptom: 'A pulled or grace-released report (RRSLOT0331) also dropped the exclusive perf reservation and the perf wait of a window whose screen still worked, so a second perf task could start next to a running benchmark.', scenarios: [s('rrslot0331.test.ts', '^PERFSLOT0332')] },
   { id: 'ROLLOUTWALK0331', fixedIn: '0.27.18', symptom: "Resume planning (every watch and board refresh) walked the whole Codex sessions tree synchronously to check a recorded session, holding the event loop.", scenarios: [s('review0331.test.ts', '^ROLLOUTWALK0331')] },
   { id: 'CLISCOPE0331', fixedIn: '0.27.18', symptom: "pull_ready of a chat without a cohort hid the reports of CLI-created tasks (no chat owner) unless all_chats was set.", scenarios: [s('review0331.test.ts', '^CLISCOPE0331')] },

@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| WRITEQHANG0333 | The full gate hung ~30 min in tests/writeq0298-loop.test.ts on Node 22: a 2 s wall-clock wait failed on a loaded host before loop.stop(), and the running MCP write loop (poll timer and folder watch) kept the test process alive for ever. | `tests/writeqhang0333.test.ts` (`^WRITEQHANG0333`) | 0.27.18 | fails on v0.27.17 (1 failing of 1) |
 | PERFSLOT0332 | A pulled or grace-released report (RRSLOT0331) also dropped the exclusive perf reservation and the perf wait of a window whose screen still worked, so a second perf task could start next to a running benchmark. | `tests/rrslot0331.test.ts` (`^PERFSLOT0332`) | 0.27.18 | fails on 74c79cfd3b6d36ca8c359880118b7aee30270f43 (1 failing of 1) |
 | ROLLOUTWALK0331 | Resume planning (every watch and board refresh) walked the whole Codex sessions tree synchronously to check a recorded session, holding the event loop. | `tests/review0331.test.ts` (`^ROLLOUTWALK0331`) | 0.27.18 | fails on v0.27.17 (1 failing of 1) |
 | CLISCOPE0331 | pull_ready of a chat without a cohort hid the reports of CLI-created tasks (no chat owner) unless all_chats was set. | `tests/review0331.test.ts` (`^CLISCOPE0331`) | 0.27.18 | fails on v0.27.17 (1 failing of 1) |

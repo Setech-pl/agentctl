@@ -22,8 +22,11 @@ function world(name: string, apply: (r: McpRequest) => Promise<{ text: string }>
   return { config, loop: new McpWriteLoop(ctx, notifier, apply, { pollMs: 10 }) };
 }
 
-const within = <T>(promise: Promise<T>, ms: number): Promise<boolean> =>
-  Promise.race([promise.then(() => true), new Promise<false>(resolve => { const timer = setTimeout(() => resolve(false), ms); timer.unref?.(); })]);
+// WRITEQHANG0333: the loop no longer keeps the process alive, so the timer that bounds the wait does (and is cleared once it settled).
+const within = <T>(promise: Promise<T>, ms: number): Promise<boolean> => new Promise<boolean>(resolve => {
+  const timer = setTimeout(() => resolve(false), ms);
+  void promise.then(() => { clearTimeout(timer); resolve(true); });
+});
 
 it('WRITEQIDLE0330: idle() of a running loop returns while each pass is slower than the poll interval', async t => {
   const w = world('slow-pass', async () => ({ text: 'ok' }));

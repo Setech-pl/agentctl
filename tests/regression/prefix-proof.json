@@ -3876,6 +3876,16 @@
       "WRITEQ0298B-REPLAY: SIGKILL after claim or after apply leaves exactly one final event"
     ]
   },
+  "WRITEQHANG0333": {
+    "rev": "v0.27.17",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WRITEQHANG0333: a running write loop that nobody stopped does not keep its process alive",
+      "WRITEQHANG0333: a running write loop that nobody stopped does not keep its process alive"
+    ]
+  },
   "WRITEQIDLE0330": {
     "rev": "v0.27.16",
     "outcome": "FAILS",
