@@ -4,6 +4,8 @@ All notable changes to this project are documented here. The format follows [Kee
 
 ## [Unreleased]
 
+- RRSLOT0331: A task whose report is complete no longer holds its provider and host slots until someone closes it (14.12: 2 Claude, 2 Codex and 3 GLM slots held while 12 tasks waited). Before, only a window whose screen read idle was released, so a background shell or a leftover spinner kept the slot. A pulled report now releases the slot at once; a complete, unpulled report stops counting `limits.report_ready_grace_m` minutes after it was written (default 30, `off` = the 0.27.17 rule). The window, worktree and report are untouched. Status, board, MCP status and limits show "report-ready (not counted)", and limits shows when a still-counted report is released. `limits.count_report_ready: true` still counts every window until close.
+
 ## [0.27.17] - 2026-12-13
 
 - LOADBUDGET0330: Overload detection (WATCHOVERLOAD0328) counts only steps that ran out of a budget of at least 2 s. With a short `watch.interval` (e.g. 1 s) the publication sweep and snapshot write get interval-derived budgets of 750/250 ms; a sweep that needed a little longer counted as a stage timeout every tick and the watch held every new local start on an idle host. / Wykrywanie przeciążenia (WATCHOVERLOAD0328) liczy tylko etapy, którym skończył się budżet co najmniej 2 s. Przy krótkim `watch.interval` (np. 1 s) przebieg publikacji i zapis migawki dostają budżety 750/250 ms wynikające z interwału; przebieg trwający niewiele dłużej liczył się w każdym takcie jako przekroczenie czasu etapu i watch wstrzymywał wszystkie nowe lokalne starty na bezczynnym hoście.

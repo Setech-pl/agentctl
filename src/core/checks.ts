@@ -1,3 +1,4 @@
+import type { SlotRelease } from './report-slot.ts';
 import type { AgentName, GlobalConfig } from './config.ts';
 import type { ResolvedSpec } from './spec.ts';
 import { findRecordAnywhere } from './taskstore.ts';
@@ -41,6 +42,8 @@ export interface LiveWindow {
   kind?: 'reserved' | 'external' | 'starting';
   reportReady?: boolean;
   counted?: boolean;
+  /** RRSLOT0331: why a window with a complete report holds no slot. */
+  released?: SlotRelease;
   pid?: number;
   cwd?: string;
 }

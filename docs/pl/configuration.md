@@ -142,6 +142,7 @@ Typy/domysły sprawdzono z [config.ts](../../src/core/config.ts), [spec.ts](../.
 | `limits.codex` | positive integer, `0` or `off` · unlimited · g | Codex: brak/0 bez limitu, off wyłączony. |
 | `limits.heavy` | positive integer · `1` · g | Wspólny limit ciężkich zadań kolejki. |
 | `limits.count_report_ready` | boolean · `false` · g | Czy bezczynne okna z kompletnym raportem zajmują slot. |
+| `limits.report_ready_grace_m` | liczba (minuty) lub `off` · `30` · g | Żywe okno z kompletnym raportem przestaje zajmować slot dostawcy i hosta od razu po pobraniu raportu (pull) albo po tylu minutach od zapisu raportu, niezależnie od ekranu; bezczynne okno report-ready zwalnia slot od razu jak dotąd. Okno, worktree i raport zostają. Status, tablica i limits pokazują „report-ready (not counted)”. `off` przywraca regułę 0.27.17; `count_report_ready: true` liczy każde okno aż do zamknięcia. |
 | `limits.count_external` | boolean · `false` · g | Czy zewnętrzne interaktywne sesje dostawców zajmują slot. |
 | `agents` | mapping · see below · g | Ustawienia aktywnych adapterów. |
 | `usage` | mapping · see below · g | Tokeny i progi planu. |

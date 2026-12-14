@@ -3,6 +3,7 @@ import type { Check } from './core/doctor.ts';
 import { collideText } from './core/collisions.ts';
 import type { StatusRow } from './core/status.ts';
 import { formatTokens } from './core/usage-parse.ts';
+import { slotStateLabel } from './core/report-slot.ts';
 
 /** Plain-text status table. The core returns rows (data); this is only presentation. */
 export function renderStatusTable(rows: StatusRow[], maxLast = 60, opts: { cohort?: boolean } = {}): string[] {
@@ -18,7 +19,7 @@ export function renderStatusTable(rows: StatusRow[], maxLast = 60, opts: { cohor
     ...(owner ? [r.owner ?? '-'] : []),
     ...(cohort ? [r.cohort ?? '-'] : []),
     (r.switchedBy ? `${r.agent}/${r.model}/${r.effort} (ordered ${r.requested})` : `${r.agent}/${r.model}/${r.effort}`) + (r.speed ? ` [${r.speed}]` : ''),
-    r.state,
+    slotStateLabel(r),
     r.window,
     r.startedLocal,
     r.duration,

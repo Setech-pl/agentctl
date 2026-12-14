@@ -1,3 +1,4 @@
+import { slotStateLabel } from './report-slot.ts';
 import { hostManuallyPaused, setHostPause } from './host-availability.ts';
 import { hostPlacementStats } from './host-commands.ts';
 import { remoteAttachHint } from './host-runtime.ts';
@@ -1200,7 +1201,7 @@ export function rowCells(row: StatusRow, selected: boolean, cols: BoardColumns, 
     { key: 'marker', text: row.collide.length > 0 ? '⚠' : selected ? '▸' : row.hidden ? '·' : '', width: cols.marker, bold: true, ...(row.collide.length > 0 ? { color: 'yellow' } : {}) },
     { key: 'task', text: `${row.host || row.placementReason ? `[${row.host ?? 'local'}] ` : ''}${row.pin ? '📌 ' : ''}${row.task}${row.owner ? ` · ${row.owner}` : ''}`, width: cols.task, bold: ready, ...(ready ? { color: 'green' } : {}) },
     { key: 'who', text: `${providerLabel(row.agent)} ${(PROVIDERS[row.agent as keyof typeof PROVIDERS]?.models.label ?? modelLabel)(row.model, row.effort, row.tokens?.observed?.model, versions)}`, width: cols.who },
-    { key: 'state', text: `${icon} ${row.state}${row.question?.includes("zwinięte") ? " (zw.)" : ""}`, width: cols.state, color: STATE_COLOR[row.state] },
+    { key: 'state', text: `${icon} ${slotStateLabel(row)}${row.question?.includes("zwinięte") ? " (zw.)" : ""}`, width: cols.state, color: STATE_COLOR[row.state] },
     { key: 'time', text: row.duration, width: cols.time },
     ...(cols.tokens ? [{ key: 'tokens', text: row.tokens ? formatTokens(row.tokens.fresh) : 'n/d', width: cols.tokens, ...(row.tokens ? {} : { dim: true }) }] : []),
     { key: 'progress', text: row.progress?.text ?? '-', width: cols.progress },
@@ -1268,7 +1269,7 @@ export async function loadViewLines(ctx: Context, what: ViewKind): Promise<strin
       const host = stat.name;
       lines.push(`${index + 1}. [${host}] ${stat.availability} · ${stat.running}/${stat.max_total ?? '∞'}${stat.perf_holder ? ` · ${stat.perf_holder}` : stat.perf ? ` · perf ${stat.perf}` : ''}${stat.waiting_perf.length ? ` · perf oczekuje: ${stat.waiting_perf.join(', ')}` : ''}`);
       for (const p of loads.hosts?.find(h => h.host === host)?.providers ?? []) lines.push(`  ${p.agent}: ${p.used}/${p.limit ?? 'unbounded'}, free ${p.free ?? 'unbounded'} (account limits/holds also apply)`);
-      for (const row of rows.filter(r => (r.host ?? 'local') === host)) lines.push(`  [${host}] ${row.task}: ${row.state}`, ...(row.host ? [`    ${remoteAttachHint(ctx.config, {host, window: row.windowName})}`] : []));
+      for (const row of rows.filter(r => (r.host ?? 'local') === host)) lines.push(`  [${host}] ${row.task}: ${slotStateLabel(row)}`, ...(row.host ? [`    ${remoteAttachHint(ctx.config, {host, window: row.windowName})}`] : []));
       for (const e of readQueue(ctx.config).filter(e => e.host === host)) lines.push(`  [${host}] ${e.task}: ${e.status}`);
     }
     return lines;

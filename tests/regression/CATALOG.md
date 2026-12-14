@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| RRSLOT0331 | Tasks with a complete report held their provider and host slots until someone closed them (2 Claude, 2 Codex, 3 GLM slots while 12 tasks waited): only a window whose screen read idle released its slot. | `tests/rrslot0331.test.ts` (`^RRSLOT0331`) | 0.27.18 | fails on v0.27.17 (3 failing of 3) |
 | WATCHDOG0328 | An external watchdog judged the watch by snapshot data age and killed a live, overloaded (degraded) watch every ten minutes in the middle of starts; agentctl gave it no verdict to use. | `tests/watchdog0328.test.ts` (`^WATCHDOG0328`) | 0.27.17 | fails on v0.27.16 (3 failing of 3) |
 | CODEXVERSION0328 | On a loaded Mac after a reboot queued starts failed with "codex CLI version check failed (exit 1): ETIMEDOUT after 5000ms" (and "tmux not found or not working"): a fixed 5 s check with no retry. | `tests/codexversion0328.test.ts` (`^CODEXVERSION0328`) | 0.27.17 | fails on v0.27.16 (3 failing of 3) |
 | CODEXSESSION0328 | After a reboot every Codex task was resumed with a session that no longer existed ("No saved session found", pane exit 1) and the watch retried the same dead session ID; Claude resume had the same gap. | `tests/codexsession0328.test.ts` (`^CODEXSESSION0328`) | 0.27.17 | fails on v0.27.16 (3 failing of 4) |

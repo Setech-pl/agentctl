@@ -51,6 +51,8 @@ import type { TaskTokens } from './usage.ts';
 import type { UsageReader } from './usage-sources.ts';
 import { openReader } from './usage.ts';
 import { formatTokens } from './usage-parse.ts';
+import { reportSlotRelease, reportSlotReleaseAt, slotStateLabel } from './report-slot.ts';
+import type { SlotRelease } from './report-slot.ts';
 
 export interface StatusRow {
   owner?: string;
@@ -110,6 +112,10 @@ export interface StatusRow {
   reportConfirmed?: string;
   /** ISO time of the last pull that took the current report; null when never pulled or the report changed since. */
   pulled: string | null;
+  /** RRSLOT0331: the alive window holds no provider/host slot because its report is complete (idle, pulled or past the grace). */
+  slotReleased?: SlotRelease;
+  /** RRSLOT0331: when a complete report that still counts stops counting (ms). */
+  slotReleaseAt?: number;
   lastLine: string;
   usage_hint?: string | null;
   usage_reset_at?: string | null;
@@ -573,6 +579,7 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
       ...(record.reportSource ? { reportSource: record.reportSource } : {}),
       ...(record.reportConfirmed ? { reportConfirmed: record.reportConfirmed } : {}),
       pulled,
+      ...slotFacts(config, { state, report: reportReady ? 'yes' : 'missing', pulled, reportMtime: reportState.mtime, window: alive ? 'alive' : 'gone', closed, cancelled }, runner.now()),
       lastLine: lastContentLine(screenText, settings.footerPatterns),
       progress,
       collide: [],
@@ -695,7 +702,7 @@ export function statusMarkdown(rows: StatusRow[]): string {
   const lines = [
     `| task | ${owner ? 'owner | ' : ''}${cohort ? 'cohort | ' : ''}agent/model/effort | state | time | ${tokens ? 'tokens | ' : ''}progress | report | pulled? |`,
     `|---|${owner ? '---|' : ''}${cohort ? '---|' : ''}---|---|---|${tokens ? '---|' : ''}---|---|---|`,
-    ...rows.map((r) => `| ${cell(r.task)} | ${owner ? `${cell(r.owner ?? '-')} | ` : ''}${cohort ? `${cell(r.cohort ?? '-')} | ` : ''}${cell(`${r.agent}/${r.model}/${r.effort}`)} | ${r.state} | ${r.duration} | ${tokens ? `${r.tokens ? formatTokens(r.tokens.fresh) : 'n/d'} | ` : ''}${r.progress?.text ?? '-'} | ${r.report}${r.reportSource ? ` (z ${cell(shortPath(r.reportSource))})` : ''} | ${pulled(r)} |`),
+    ...rows.map((r) => `| ${cell(r.task)} | ${owner ? `${cell(r.owner ?? '-')} | ` : ''}${cohort ? `${cell(r.cohort ?? '-')} | ` : ''}${cell(`${r.agent}/${r.model}/${r.effort}`)} | ${slotStateLabel(r)} | ${r.duration} | ${tokens ? `${r.tokens ? formatTokens(r.tokens.fresh) : 'n/d'} | ` : ''}${r.progress?.text ?? '-'} | ${r.report}${r.reportSource ? ` (z ${cell(shortPath(r.reportSource))})` : ''} | ${pulled(r)} |`),
   ];
   return `${lines.join('\n')}\n`;
 }
@@ -712,4 +719,11 @@ export function orphanHint(ctx: Context, window: string): string {
   const task = window.toUpperCase();
   const report = `${ctx.config.cache}/${window}/${task}.md`;
   return `no state file in ${ctx.config.stateDir}/${window}: agentctl adopt ${task} --report ${shellQuote(report)}`;
+}
+
+function slotFacts(config: Context['config'], row: Parameters<typeof reportSlotRelease>[1], now: number): Pick<StatusRow, 'slotReleased' | 'slotReleaseAt'> {
+  const released = reportSlotRelease(config, row, now);
+  if (released) return { slotReleased: released };
+  const at = reportSlotReleaseAt(config, row, now);
+  return at !== undefined ? { slotReleaseAt: at } : {};
 }

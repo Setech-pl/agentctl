@@ -1,3 +1,4 @@
+import { releaseAtText } from './report-slot.ts';
 import { hostAvailability } from './host-availability.ts';
 import { readHostsCache } from './hosts.ts';
 import { chatLoads, chatOwner, DEFAULT_OWNER, effectiveChatCeilings, parseChatQuotas, quotaBudget, quotaWarnings, renderChatLoad } from './chat-quotas.ts';
@@ -210,6 +211,10 @@ export interface ProviderLoad {
   working: string[];
   active?: string[];
   reportReady: string[];
+  /** RRSLOT0331: alive windows with a complete report that hold no slot (shown as "report-ready (not counted)"). */
+  released?: string[];
+  /** RRSLOT0331: complete, unpulled reports that still count, with the time the grace releases them. */
+  releasing?: { task: string; at: number }[];
   reportWindows?: string[];
   slotTasks?: string[];
   queuedTasks?: string[];
@@ -264,7 +269,11 @@ export function collectLimits(config: GlobalConfig, live: readonly LiveWindow[],
       const mine = live.filter((w) => w.agent === agent);
       const facts = accountTasks(rows?.filter(r => r.agent === agent && !r.hidden) ?? [], mine);
       const windows = mine.filter((w) => w.kind === undefined).map((w) => w.window);
-      const working = rows ? facts.working.map(r => r.task) : mine.filter(w => w.kind === undefined && !w.reportReady).map(w => w.window);
+      const releasedWindows = new Set(mine.filter(w => w.kind === undefined && w.released).map(w => w.window));
+      const taskOf = (window: string): string => rows?.find(r => r.windowName === window)?.task ?? window.toUpperCase();
+      const released = [...releasedWindows].map(taskOf);
+      const releasing = (rows ?? []).filter(r => r.agent === agent && r.slotReleaseAt !== undefined && mine.some(w => w.window === r.windowName && w.counted !== false)).map(r => ({ task: r.task, at: r.slotReleaseAt! }));
+      const working = rows ? facts.working.filter(r => !releasedWindows.has(r.windowName)).map(r => r.task) : mine.filter(w => w.kind === undefined && !w.reportReady).map(w => w.window);
       const reportReady = rows ? facts.reports.map(r => r.task) : mine.filter(w => w.reportReady).map(w => w.window);
       const starting = mine.filter(w => w.kind === 'starting').length;
       const reserved = mine.filter((w) => w.kind === 'reserved').length;
@@ -280,7 +289,7 @@ export function collectLimits(config: GlobalConfig, live: readonly LiveWindow[],
       const queuedTasks = queue.filter(e => e.agent === agent).map(e => e.task);
       const slotTasks = facts.slots.filter(w => w.kind === undefined || w.kind === 'starting').map(w => rows?.find(r => r.windowName === w.window)?.task ?? w.window.toUpperCase());
       const reportWindows = facts.reports.filter(r => facts.slots.some(w => w.window === r.windowName && !w.kind)).map(r => r.task);
-      return { agent, limit, windows, starting, working, reportReady, reserved, reservedNote: reservations[agent]?.note ?? null, ...(reservations[agent] ? {reservation: reservations[agent]} : {}), external, used, slotTasks, queuedTasks, ownerSlots,
+      return { agent, limit, windows, starting, working, reportReady, ...(released.length ? { released } : {}), ...(releasing.length ? { releasing } : {}), reserved, reservedNote: reservations[agent]?.note ?? null, ...(reservations[agent] ? {reservation: reservations[agent]} : {}), external, used, slotTasks, queuedTasks, ownerSlots,
         ...(rows ? { active: facts.active.map(r => r.task), reportWindows } : {}), ...(chats.length ? { chats } : {}), ...(plan ? {plan: planLine(plan, now)} : {}), ...(holds[agent] ? {providerHold: holds[agent]} : {}),
         free: holds[agent] || limit === 'off' ? 0 : limit === null ? null : Math.max(0, limit - used), queued: queuedTasks.length, queueHold: config.usage.queueHold[agent] ?? null };
     }),
@@ -318,6 +327,8 @@ export function renderLimits(report: LimitsReport): string[] {
     if (p.windows.length > 0) parts.push(`agentctl${taskNames(p.windows)}`);
     if (p.working.length) parts.push(`working${taskNames(p.working)}`);
     if (p.reportReady.length) parts.push(`report-ready${taskNames(p.reportReady)}`);
+    if (p.released?.length) parts.push(`report-ready (not counted)${taskNames(p.released)}`);
+    for (const r of p.releasing ?? []) parts.push(`report-ready ${r.task} (${releaseAtText(r.at)})`);
     if (p.queuedTasks?.length) parts.push(`queued${taskNames(p.queuedTasks)}`);
     if (p.reserved > 0) parts.push(`reserved: ${p.reserved}${p.reservedNote ? ` (${p.reservedNote})` : ''}`);
     for (const e of p.external) parts.push(`external: pid ${e.pid}${e.cwd ? ` in ${e.cwd}` : ''}`);
@@ -343,6 +354,7 @@ export function compactLimits(report: LimitsReport): string {
     `${p.agent}: used=${p.used}${taskNames(p.slotTasks ?? [])} limit=${p.limit ?? 'n/d'} free=${p.free ?? 'n/d'} reserved=${p.reserved} queued=${p.queued}${taskNames(p.queuedTasks ?? [])} queue_hold=${holdText(p.queueHold)}${p.providerHold ? `; ${providerHoldText(p.agent, p.providerHold)}` : ''}`,
     ...(p.plan ? [`  ${p.agent} plan ${p.plan}`] : []),
     ...(p.working.length || p.reportReady.length ? [`  working=${p.working.length}${taskNames(p.working)} report-ready=${p.reportReady.length}${taskNames(p.reportReady)}`] : []),
+    ...(p.released?.length ? [`  report-ready (not counted)=${p.released.length}${taskNames(p.released)}`] : []),
     ...(p.chats ?? []).map(chat => `  ${renderChatLoad(chat)}`),
   ])].join('\n');
 }
