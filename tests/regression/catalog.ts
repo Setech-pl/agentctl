@@ -49,6 +49,7 @@ export const QUARANTINE: QuarantineEntry[] = [];
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'DISKHEALTH0331', fixedIn: '0.27.18', symptom: 'The agentctl-update post-upgrade health check failed right after watch --tmux --restart: "Disk: unknown; free ; agentctl worktrees n/d" did not match /Disk: .*free \\d/.', scenarios: [s('update.test.ts', '^DISKHEALTH0331')] },
   { id: 'RRSLOT0331', fixedIn: '0.27.18', symptom: 'Tasks with a complete report held their provider and host slots until someone closed them (2 Claude, 2 Codex, 3 GLM slots while 12 tasks waited): only a window whose screen read idle released its slot.', scenarios: [s('rrslot0331.test.ts', '^RRSLOT0331')] },
   { id: 'WATCHDOG0328', fixedIn: '0.27.17', symptom: 'An external watchdog judged the watch by snapshot data age and killed a live, overloaded (degraded) watch every ten minutes in the middle of starts; agentctl gave it no verdict to use.', scenarios: [s('watchdog0328.test.ts', '^WATCHDOG0328')] },
   { id: 'CODEXVERSION0328', fixedIn: '0.27.17', symptom: 'On a loaded Mac after a reboot queued starts failed with "codex CLI version check failed (exit 1): ETIMEDOUT after 5000ms" (and "tmux not found or not working"): a fixed 5 s check with no retry.', scenarios: [s('codexversion0328.test.ts', '^CODEXVERSION0328')] },

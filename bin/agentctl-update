@@ -193,6 +193,11 @@ try {
       const sample = JSON.parse(await fs.readFile(watchSnapshotPath(ctx.config), 'utf8'));
       assert.ok(sample.version === 1 && Array.isArray(sample.rows) && sample.capacity?.disk && !sample.degraded,
         `no complete snapshot: ${sample.degraded ?? 'missing data'}`);
+      // DISKHEALTH0331: right after a restart the snapshot carries a placeholder disk report ("Disk: unknown; free ;") until the
+      // first measurement; keep reading (within the same deadline) instead of failing the board header on it.
+      const disk = sample.capacity.disk;
+      assert.ok(Array.isArray(disk.volumes) && disk.volumes.some(volume => typeof volume?.availableBytes === 'number'),
+        `watch has not published its first disk reading yet (${disk.level ?? 'missing'})`);
       const observedAt = now();
       assert.ok(sample.at >= progress.startedAt && sample.at <= observedAt, 'snapshot is outside the candidate watch lifetime');
       if (watchHealth) {

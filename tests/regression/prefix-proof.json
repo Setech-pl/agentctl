@@ -462,6 +462,17 @@
       "DISK0248-VOLUME: unmounted worktree stays blocked once, then unblock checks that volume and resumes"
     ]
   },
+  "DISKHEALTH0331": {
+    "rev": "v0.27.17",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "DISKHEALTH0331: the health check waits for the first real disk reading instead of failing on the placeholder",
+      "agentctl-update: release safety",
+      "DISKHEALTH0331: the health check waits for the first real disk reading instead of failing on the placeholder"
+    ]
+  },
   "DOCTOR0278-COLLAPSE": {
     "rev": "v0.27.7",
     "outcome": "FAILS",
