@@ -2764,6 +2764,41 @@ function currentClosure(ctx: Context, rows: StatusRow[]): StatusRow[] {
   });
 }
 
+/**
+ * STATUSTASKS0333: status (JSON) always carries `tasks`. When no complete, current snapshot can be served (a degraded or heartbeat-only
+ * publication, a watch health warning, the response budget ran out), `tasks` is the last known list: the snapshot's rows whatever their
+ * age (closures since applied, as the full answer does), task records the snapshot did not list yet, and the durable queue. Every entry
+ * and the answer say `stale: true` and `tasks_at` gives the time of the data.
+ */
+export function lastKnownStatusTasks(ctx: Context, snap: Record<string, unknown> | undefined, args: Record<string, unknown>): { tasks: Record<string, unknown>[]; tasks_stale: true; tasks_at: string | null } {
+  const fits = (cohort: string | null | undefined) => args.cohort === undefined || cohortKey(cohort ?? '') === cohortKey(String(args.cohort));
+  const all = Boolean(args.all);
+  const snapRows = Array.isArray(snap?.rows) ? (snap.rows as StatusRow[]).filter(r => r && typeof r.task === 'string' && fits(r.cohort)) : [];
+  let rows: StatusRow[] = snapRows;
+  try { rows = currentClosure(ctx, snapRows); } catch { /* the snapshot's view */ }
+  const tasks: Record<string, unknown>[] = shownRows(rows, all).map(r => ({ ...statusRowForChat(r), stale: true }));
+  const listed = new Set(rows.map(r => r.task.toUpperCase()));
+  try {
+    for (const record of listTaskRecords(ctx.config)) {
+      if (listed.has(record.task.toUpperCase()) || !fits(record.cohort)) continue;
+      const inactive = Boolean(record.closed || record.cancelled || record.hidden || record.pulled || record.supersededBy);
+      if (inactive && !all) continue;
+      listed.add(record.task.toUpperCase());
+      tasks.push({ task: record.task, agent: record.agent, model: record.model, effort: record.effort, cohort: record.cohort ?? null,
+        state: record.closed ? 'closed' : record.cancelled ? 'cancelled' : 'unknown', stale: true });
+    }
+  } catch { /* records unreadable: the snapshot's rows stay */ }
+  try {
+    for (const entry of readQueue(ctx.config)) {
+      if (listed.has(entry.task.toUpperCase()) || !fits(entry.cohort)) continue;
+      tasks.push({ task: entry.task, agent: entry.agent, model: entry.model, effort: entry.effort, cohort: entry.cohort ?? null,
+        ...(entry.owner ? { owner: entry.owner } : {}), status: entry.status, state: entry.status === 'queued' ? 'registered' : entry.status, stale: true });
+    }
+  } catch { /* queue unreadable */ }
+  const at = typeof snap?.at === 'number' ? new Date(snap.at).toISOString() : null;
+  return { tasks, tasks_stale: true, tasks_at: at };
+}
+
 function durableStatus(ctx: Context, scopedChat?: string): string {
   const inScope = scopedChat ? chatEventScope(ctx.config, scopedChat) : undefined;
   const entries = readQueue(ctx.config).filter(e => !inScope || inScope(e));
@@ -2862,7 +2897,7 @@ async function snapshotRead(deps: McpDeps, ctx: Context, name: string, args: Rec
       const fallback = name === 'status' ? `Krótki fallback z kolejki i dziennika.\n${durableStatus(ctx)}` : '';
       const capacityAt = snap.capacity?.at;
       if (args.format === 'json' || args.detail) return ok(JSON.stringify({
-        snapshot_age_s: age / 1000, snapshot_note: note, ...(fallback ? { fallback } : {}), disk: freshDisk,
+        snapshot_age_s: age / 1000, snapshot_note: note, ...(fallback ? { fallback } : {}), ...(name === 'status' ? lastKnownStatusTasks(ctx, snap, args) : {}), disk: freshDisk,
         ...((explicit || name === 'capacity') && capacity ? {capacity, capacity_at: capacityAt} : {}),
       }, null, 2));
       return ok([note, diskLine(freshDisk), ...((explicit || name === 'capacity') && capacity
@@ -3073,6 +3108,15 @@ for (const tool of MCP_TOOLS) {
       const reports = tool.name === 'events_since' ? `Reports to pull: ${readyReports.slice(0, 10).map(r => r.task).join(', ') || 'none'} (${readyReports.length} raportów do pobrania)\n` : '';
       const prefix = `${reports}${watchAge}${cached ? ageLine(cached.at, ctx.runner.now()) + '\n' : ''}${inbox}Partial result: ${budgetS} s response budget exhausted; ${stale ? 'cache older than 5 min; short queue/journal fallback replaces stale full table' : cached ? 'last cached response follows' : 'durable queue snapshot follows'}. Retry reads; retry a confirm only with the same preview_token.\n`;
       const wireBudget = ctx.config.mcp.maxResponseKb * 1024;
+      if (tool.name === 'status' && (args.format === 'json' || args.detail === true)) {
+        // STATUSTASKS0333: a JSON status answer keeps its shape and its task list (last known, stale) when the budget ran out.
+        let snap: Record<string, unknown> | undefined;
+        try { snap = JSON.parse(fs.readFileSync(watchSnapshotPath(ctx.config), 'utf8')); } catch { /* no snapshot: records and queue */ }
+        const known = lastKnownStatusTasks(ctx, snap, args);
+        const data = { partial: prefix.trim(), fallback: durableStatus(ctx), ...known };
+        while (data.tasks.length > 0 && responseWireBytes(ok(JSON.stringify(data, null, 2))) > wireBudget) data.tasks = data.tasks.slice(0, Math.floor(data.tasks.length * 0.8));
+        return { text: JSON.stringify(data, null, 2) };
+      }
       let text = prefix + (stale || !cached ? durableStatus(ctx, scopedChat) : scopedChat ? cached.result.text : [queue, cached.result.text].join('\n'));
       while (responseWireBytes(ok(text)) > wireBudget && text.length > 1) text = text.slice(0, Math.max(1, Math.floor(text.length * 0.8)));
       return { text };

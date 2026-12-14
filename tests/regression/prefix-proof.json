@@ -3232,6 +3232,19 @@
       "tests/watch-snapshot.test.ts"
     ]
   },
+  "STATUSTASKS0333": {
+    "rev": "v0.27.17",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "STATUSTASKS0333: a degraded heartbeat-only snapshot still answers status JSON with the last known tasks, marked stale",
+      "STATUSTASKS0333: a complete snapshot past the watch stale alarm serves its rows as the last known tasks with their time",
+      "STATUSTASKS0333: status JSON keeps its task list when the response budget runs out",
+      "STATUSTASKS0333: a degraded heartbeat-only snapshot still answers status JSON with the last known tasks, marked stale",
+      "STATUSTASKS0333: a complete snapshot past the watch stale alarm serves its rows as the last known tasks with their time"
+    ]
+  },
   "TICKBLOCK0322": {
     "rev": "d761baf64d36bfce408c20a5f867c7498a5cae69",
     "outcome": "FAILS",
