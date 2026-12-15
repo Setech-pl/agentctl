@@ -1,3 +1,4 @@
+import { writeClipboard } from './clipboard.ts';
 import { slotStateLabel } from './report-slot.ts';
 import { hostManuallyPaused, setHostPause } from './host-availability.ts';
 import { hostPlacementStats } from './host-commands.ts';
@@ -1022,7 +1023,14 @@ export async function runBoardEffect(runner: Runner, config: GlobalConfig, effec
       case 'switch':
         const remote = readTaskRecord(config, effect.window);
         if (remote?.host) return { level: 'info', text: remoteAttachHint(config, remote)! };
-        if (!env.insideTmux) return { level: 'error', text: effect.window === MANAGER_WINDOW ? `Not inside tmux: ${attachHint(config)} \\; select-window -t ${MANAGER_WINDOW}` : `Not inside tmux: run "agentctl attach ${effect.task}".` };
+        if (!env.insideTmux) {
+          // BOARDATTACH0334: Enter cannot switch windows outside tmux; the command that does is put on the clipboard.
+          const command = effect.window === MANAGER_WINDOW ? `${attachHint(config)} \\; select-window -t ${MANAGER_WINDOW}` : `agentctl attach ${effect.task}`;
+          const copied = await writeClipboard(runner, command);
+          return copied.ok
+            ? { level: 'info', text: `Not inside tmux: copied "${command}" (${copied.tool}); paste it in a terminal.` }
+            : { level: 'error', text: `Not inside tmux: run "${command}" (not copied: ${copied.error}).` };
+        }
         await showWindow(ctx, effect.window, true);
         return { level: 'info', text: `Switched to ${effect.task}. Back to the board: ${config.board.returnKey ?? 'Ctrl-b l'}` };
       case 'send':
