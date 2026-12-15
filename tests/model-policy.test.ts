@@ -74,16 +74,16 @@ describe('preview validation: model and effort policy', () => {
     await assert.rejects(planBatch(makeContext(mapped).ctx, [spec], { agent: 'kimi', ignoreLimits: true }), /k3\.1-pro.*never come from a translation/);
   });
 
-  it('gpt-6-astra only with an explicit model: (never from defaults or a translation)', async () => {
-    assert.equal(resolve({ task: 'P-6', agent: 'codex', model: 'gpt-6-astra', model_pin: 'true' }).model, 'gpt-6-astra');
-    assert.equal(resolve({ task: 'P-6', agent: 'codex', class: 'escalate' }).model, 'gpt-6.2-astra');
-    const cfg = makeConfig(scratch.sub('policy-astra'), 'defaults: {model: gpt-6-astra}\nproviders_config: {codex: {enforce_matrix: false}}\n');
-    assert.throws(() => resolve({ task: 'P-6', agent: 'codex' }, cfg), /gpt-6-astra.*explicit model/);
-    const mapped = makeConfig(scratch.sub('policy-astra-map'), 'equivalents:\n  - {claude: "claude-opus-5-5/high", codex: "gpt-6-astra/high"}\n');
+  it('gpt-6.3-astra only with an explicit model: (never from defaults or a translation)', async () => {
+    assert.equal(resolve({ task: 'P-6', agent: 'codex', model: 'gpt-6.3-astra', model_pin: 'true' }).model, 'gpt-6.3-astra');
+    assert.equal(resolve({ task: 'P-6', agent: 'codex', class: 'escalate' }).model, 'gpt-6.3-astra');
+    const cfg = makeConfig(scratch.sub('policy-astra'), 'defaults: {model: gpt-6.3-astra}\nproviders_config: {codex: {enforce_matrix: false}}\n');
+    assert.throws(() => resolve({ task: 'P-6', agent: 'codex' }, cfg), /gpt-6.3-astra.*explicit model/);
+    const mapped = makeConfig(scratch.sub('policy-astra-map'), 'equivalents:\n  - {claude: "claude-opus-5-5/high", codex: "gpt-6.3-astra/high"}\n');
     const spec = resolve({ task: 'P-6', agent: 'claude', model: 'claude-opus-5-5', effort: 'high' }, mapped);
-    await assert.rejects(planBatch(makeContext(mapped).ctx, [spec], { agent: 'codex' }), /gpt-6-astra.*never come from a translation/);
+    await assert.rejects(planBatch(makeContext(mapped).ctx, [spec], { agent: 'codex' }), /gpt-6.3-astra.*never come from a translation/);
     // a move is a translation too: the preview refuses it before anything starts
     const author = seedTask(mapped, 'P-7', { agent: 'claude', model: 'claude-opus-5-5', effort: 'high', repos: [{ path: repo, worktree: `${repo}-wt7` }] });
-    await assert.rejects(planMove(makeContext(mapped).ctx, author.task), /gpt-6-astra.*never come from a translation/);
+    await assert.rejects(planMove(makeContext(mapped).ctx, author.task), /gpt-6.3-astra.*never come from a translation/);
   });
 });

@@ -116,6 +116,14 @@ export class Tmux {
 
   /** The windows of the agentctl session (empty when the session does not exist). */
   async windows(requireListing = false): Promise<WindowInfo[]> {
+    return (await this.windowListing(requireListing)).infos;
+  }
+
+  /**
+   * The windows and whether the tmux server itself answered with its list (exit 0). "No server running" or "can't find session" is an
+   * empty listing that the server did not give (VANISH0331: right after an outage of a remote host it is not proof that a window is gone).
+   */
+  async windowListing(requireListing = false): Promise<{ infos: WindowInfo[]; answered: boolean }> {
     const r = await this.runner.exec('tmux', ['list-windows', '-t', `=${this.session}`, '-F', '#{window_id}\t#{window_name}\t#{@agentctl-role}\t#{pane_dead}\t#{pane_dead_status}'], {
       readOnly: true,
       dryResult: { code: 1 },
@@ -124,7 +132,7 @@ export class Tmux {
       if (requireListing && !/^(?:no server running on |error connecting to .* \(No such file or directory\)|can't find session: )/.test(r.stderr.trim())) {
         throw new Error(r.stderr.trim() || 'tmux could not list windows');
       }
-      return [];
+      return { infos: [], answered: false };
     }
     const infos: WindowInfo[] = [];
     for (const line of r.stdout.split('\n')) {
@@ -138,7 +146,7 @@ export class Tmux {
       const exit = fields[2] === '1' ? {exitCode: status && /^\d+$/.test(status) ? Number(status) : null} : {};
       infos.push({ id, name, plain: role && (['watch', 'board', 'manager'].includes(role) || this.taskRoles && role !== 'task' && /^[a-z0-9][a-z0-9_-]*$/.test(role)) ? role : stripIcon(name, this.icons), ...(role ? { role } : {}), ...exit });
     }
-    return infos;
+    return { infos, answered: true };
   }
 
   /** Task window names of the session (state icons removed). */

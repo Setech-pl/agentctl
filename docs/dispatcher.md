@@ -170,7 +170,7 @@ Kimi 2.5.0 effective model/effort comes from passive `llm.request.modelAlias/thi
 
 ### Classes for expensive work
 
-Order `gpt-6.2-astra` (codex) through `class: escalate` (aliases `architecture`, `migration`, `audit`) or a task name with ARCH, ARCHITECTURE, AUDIT, MIGRATION, MIGRATE or ESCALATE; any other class rewrites it to the class cell and the preview names escalate (`use class: escalate or model_pin: true`). Read `equivalents` for the cells dispatch really runs per class.
+Order `gpt-6.3-astra` (codex; the older Astra models are banned) through `class: escalate` (aliases `architecture`, `migration`, `audit`) or a task name with ARCH, ARCHITECTURE, AUDIT, MIGRATION, MIGRATE or ESCALATE; any other class rewrites it to the class cell and the preview names escalate (`use class: escalate or model_pin: true`). Read `equivalents` for the cells dispatch really runs per class.
 
 ### agy (Google Antigravity CLI)
 

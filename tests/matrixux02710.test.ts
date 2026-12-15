@@ -23,7 +23,7 @@ describe('MATRIXUX02710: escalate is reachable by alias and task name, a rewrite
     for (const alias of ['architecture', 'migration', 'audit']) {
       const spec = resolveWith({ task: `VS-${alias.toUpperCase()}-1`, agent: 'codex', class: alias });
       assert.equal(spec.class, 'escalate', alias);
-      assert.equal(order(spec), 'gpt-6.2-astra/high', alias);
+      assert.equal(order(spec), 'gpt-6.3-astra/high', alias);
     }
   });
 
@@ -31,16 +31,16 @@ describe('MATRIXUX02710: escalate is reachable by alias and task name, a rewrite
     for (const task of ['NC-ARCH-1', 'VS65-ARCHITECTURE', 'HEMS-AUDIT-2', 'DB-MIGRATION', 'DB-MIGRATE-3', 'X-ESCALATE']) assert.equal(inferClass(task), 'escalate', task);
     assert.equal(inferClass('NC-ARCHIVE-1'), 'feature', 'only whole words count');
     assert.equal(inferClass('NC-AUDIT-REVIEW'), 'review', 'review keeps its precedence');
-    const inferred = resolveWith({ task: 'VS65-ARCH-1', agent: 'codex', model: 'gpt-6.2-astra', effort: 'high' });
-    assert.equal(order(inferred), 'gpt-6.2-astra/high', 'an astra order on an ARCH task is not rewritten');
+    const inferred = resolveWith({ task: 'VS65-ARCH-1', agent: 'codex', model: 'gpt-6.3-astra', effort: 'high' });
+    assert.equal(order(inferred), 'gpt-6.3-astra/high', 'an astra order on an ARCH task is not rewritten');
     const fromName = resolveWith({ task: 'VS65-AUDIT-1', agent: 'codex' });
-    assert.equal(order(fromName), 'gpt-6.2-astra/high', 'the inferred explicit class may run its restricted cell');
+    assert.equal(order(fromName), 'gpt-6.3-astra/high', 'the inferred explicit class may run its restricted cell');
   });
 
   it('MATRIXUX02710: a rewritten order that is the cell of another class names that class in the preview', () => {
-    const astra = resolveWith({ task: 'VS65-TOOL-1', agent: 'codex', model: 'gpt-6.2-astra', effort: 'high' });
+    const astra = resolveWith({ task: 'VS65-TOOL-1', agent: 'codex', model: 'gpt-6.3-astra', effort: 'high' });
     assert.equal(order(astra), 'gpt-6.2-sol/medium');
-    assert.match(summarizeSpecs([astra]).join('\n'), /rewritten: codex gpt-6\.2-astra\/high → gpt-6\.2-sol\/medium \(matrix\); gpt-6\.2-astra\/high is the cell of class escalate: use class: escalate or model_pin: true/);
+    assert.match(summarizeSpecs([astra]).join('\n'), /rewritten: codex gpt-6\.3-astra\/high → gpt-6\.2-sol\/medium \(matrix\); gpt-6\.3-astra\/high is the cell of class escalate: use class: escalate or model_pin: true/);
     const hard = resolveWith({ task: 'VS65-TOOL-2', agent: 'codex', model: 'gpt-6.2-sol', effort: 'high' });
     assert.match(summarizeSpecs([hard]).join('\n'), /is the cell of class hard, sim, visual, design: use class: hard or model_pin: true/);
     const plain = resolveWith({ task: 'VS65-TOOL-3', agent: 'codex', model: 'gpt-5.5-mini', effort: 'low' });

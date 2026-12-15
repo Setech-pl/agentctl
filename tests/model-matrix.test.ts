@@ -33,7 +33,7 @@ describe('model matrix: data/model-matrix.yaml is the one source of truth', () =
     assert.equal(cell('bugfix', 'claude'), 'claude-sonnet-5-5/high');
     assert.equal(cell('hard', 'kimi'), 'k3/max');
     assert.equal(cell('visual', 'kimi'), 'k3.1-pro/high');
-    assert.equal(cell('escalate', 'codex'), 'gpt-6-astra/high');
+    assert.equal(cell('escalate', 'codex'), 'gpt-6.3-astra/high');
     assert.equal(cell('creative', 'kimi'), null, 'creative has no kimi model (none)');
     assert.equal(matrixClass('visual')?.explicit, true);
     assert.equal(matrixClass('escalate')?.explicit, true);

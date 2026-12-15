@@ -68,8 +68,9 @@ export interface ResumeCandidate {
 }
 
 /** Active tasks with a worktree and no window. Without `all`, the ones whose report is ready are left out. */
-export async function findResumable(ctx: Context, opts: { all?: boolean; rows?: StatusRow[]; records?: ReadonlyMap<string, TaskRecord>; automaticOnly?: boolean } = {}): Promise<ResumeCandidate[]> {
-  const rows = opts.rows ?? await collectStatus(ctx, { progress: false, archived: false, records: await snapshotRecords(ctx.config, true) });
+export async function findResumable(ctx: Context, opts: { all?: boolean; rows?: StatusRow[]; records?: ReadonlyMap<string, TaskRecord>; automaticOnly?: boolean; confirmRemote?: boolean } = {}): Promise<ResumeCandidate[]> {
+  const collected = opts.rows ?? await collectStatus(ctx, { progress: false, archived: false, records: await snapshotRecords(ctx.config, true) });
+  const rows = opts.confirmRemote ? await confirmRemoteAbsence(ctx, collected) : collected;
   const out: ResumeCandidate[] = [];
   // REMOTE0278-RESUME: one SSH call per host checks every remote worktree (0.27.7 ran one `test -d` per task, one after another,
   // and MCP resume ran out of its response budget with a few remote tasks); hosts are asked in parallel.
@@ -103,7 +104,7 @@ export async function findResumable(ctx: Context, opts: { all?: boolean; rows?: 
     const sessions = readTaskSessions(ctx.config, record.window);
     const recorded = (sessions[record.agent] ?? []).at(-1)?.id;
     // CODEXSESSION0328: a session the agent no longer has (gone after a reboot, or refused before) is never resumed again.
-    const deadSession = recorded && savedSessionPresence(ctx.config, record, recorded) === 'missing' ? recorded : undefined;
+    const deadSession = recorded && await savedSessionPresence(ctx.config, record, recorded) === 'missing' ? recorded : undefined;
     const sessionId = deadSession ? undefined : recorded;
     const originalPrompt = Boolean(deadSession) || !sessionId && !row.tmuxLost && (Boolean(row.launchExit) || record.promptDelivery === 'launching' || Boolean(record.launchAt && record.pendingPrompt && record.promptKind !== 'followup'));
     // A task started on a model banned since (gpt-6.2-* under 0.27.5) resumes on the matrix cell of its class.
@@ -112,6 +113,23 @@ export async function findResumable(ctx: Context, opts: { all?: boolean; rows?: 
     out.push({ ...(exclusivePerf(record.perf) ? { perf: true } : {}), owner: record.owner, host: record.host, task: row.task, window: record.window, agent: record.agent, ...order, worktree, ...(sessionId ? { sessionId } : {}), ...(originalPrompt ? {originalPrompt} : {}), ...(legacyLaunch(record) ? {explicitOnly: true} : {}), ...(ban && 'error' in ban ? { bannedError: ban.error } : {}), ...(deadSession ? { deadSession } : {}), hasReport });
   }
   return out;
+}
+
+/**
+ * VANISH0331: a remote row can still read "working" from the last host sample after its window ended. An explicit resume asks each such
+ * host once, live: when the tmux server itself answers and the window is not in its list, the row is gone and resumable at once. A host
+ * that does not answer leaves the row as it was (unknown is never "vanished").
+ */
+async function confirmRemoteAbsence(ctx: Context, rows: StatusRow[]): Promise<StatusRow[]> {
+  const open = rows.filter(row => row.host && row.window === 'alive' && !row.closed && !row.cancelled && !row.archived && row.state !== 'host-unreachable');
+  if (!open.length) return rows;
+  const listings = new Map(await Promise.all([...new Set(open.map(row => row.host!))].map(async host => [host, await ctx.hosts.liveWindows(host)] as const)));
+  return rows.map(row => {
+    const listing = row.host && open.includes(row) ? listings.get(row.host) : undefined;
+    // AMBIGUOUS0333: a window of that name the server listed but could not attribute (two of one name) is not proof of absence.
+    if (!listing?.answered || listing.windows.some(info => info.plain === row.windowName) || listing.names.has(row.windowName)) return row;
+    return { ...row, window: 'gone', windowId: null, finished: true, state: row.report === 'yes' ? 'report-ready' : 'dead' };
+  });
 }
 
 export interface ResumePlan {
@@ -124,7 +142,7 @@ export interface ResumePlan {
 export async function planResume(ctx: Context, typed: string[], opts: { all?: boolean; record?: TaskRecord } = {}): Promise<ResumePlan> {
   const { config } = ctx;
   const rows = opts.record ? await collectStatus(ctx, {progress: false, records: {current: [opts.record], archived: []}, orphans: false}) : undefined;
-  const candidates = await findResumable(ctx, { all: opts.all || typed.length > 0, rows });
+  const candidates = await findResumable(ctx, { all: opts.all || typed.length > 0, rows, confirmRemote: !opts.record });
   let chosen = candidates.filter(candidate => !candidate.explicitOnly);
   if (typed.length > 0) {
     const targets = candidates.map((c) => ({ task: c.task, window: c.window, alive: false }));

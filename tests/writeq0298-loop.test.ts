@@ -11,19 +11,14 @@ import { DiskRunner, FakeTmux, makeConfig, useScratch } from './helpers.ts';
 const scratch = useScratch();
 const notifier = {notify: async () => {}};
 
+/*
+ * WRITEQHANG0333: these tests wait for events (the apply callback, McpWriteLoop.idle()), never for a wall-clock budget: a 2 s budget
+ * ran out on a loaded host, and the loop the failed test never stopped kept the file running for half an hour. Every loop stops in finally.
+ */
 function deferred() {
   let resolve!: () => void;
   const promise = new Promise<void>(done => { resolve = done; });
   return {promise, resolve};
-}
-
-async function until(check: () => boolean, ms: number): Promise<boolean> {
-  const end = Date.now() + ms;
-  while (Date.now() < end) {
-    if (check()) return true;
-    await new Promise(resolve => setTimeout(resolve, 20));
-  }
-  return check();
 }
 
 function writeRequest(config: ReturnType<typeof makeConfig>, request: McpRequest): void {
@@ -42,19 +37,21 @@ it('WRITEQ0298: requests of one task apply in confirm order, other tasks do not 
   for (const r of [request(1, 'SLOW'), request(2, 'SLOW'), request(3, 'FAST'), request(4, undefined, 'pending', 'gc')]) writeRequest(config, r);
   const events: string[] = [];
   const first = deferred();
+  const ended = new Map([2, 3, 4].map(seq => [seq, deferred()]));
   const loop = new McpWriteLoop(ctx, notifier, async r => {
     events.push(`start ${r.seq}`);
     if (r.seq === 1) await first.promise;
     events.push(`end ${r.seq}`);
+    ended.get(r.seq)?.resolve();
     return {text: `done ${r.seq}`};
   }, {pollMs: 10});
   loop.start();
   try {
-    assert.ok(await until(() => events.includes('end 3') && events.includes('end 4'), 2000), events.join(', '));
+    await Promise.all([ended.get(3)!.promise, ended.get(4)!.promise]);
     assert.ok(!events.includes('start 2'), 'the second request of SLOW waits for the first');
     for (let i = 0; i < 5; i++) loop.kick();
     first.resolve();
-    assert.ok(await until(() => events.includes('end 2'), 2000), events.join(', '));
+    await ended.get(2)!.promise;
     await loop.idle();
     assert.ok(events.indexOf('end 1') < events.indexOf('start 2'));
     assert.deepEqual(events.filter(e => e.startsWith('start')).sort(), ['start 1', 'start 2', 'start 3', 'start 4']);
@@ -74,10 +71,12 @@ it('WRITEQ0298: after a crash the pending requests are applied and the interrupt
   const apply = async (r: McpRequest) => { applied.push(r.seq); return {text: 'ok'}; };
   for (let restart = 0; restart < 2; restart++) {
     const loop = new McpWriteLoop(ctx, notifier, apply, {pollMs: 10});
+    // start() runs its first pass at once; idle() waits for that pass and every request it scheduled.
     loop.start();
-    assert.ok(await until(() => readMcpRequests(config).every(r => r.status === 'done' || r.status === 'failed'), 2000));
-    await loop.idle();
-    await loop.stop();
+    try {
+      await loop.idle();
+      assert.ok(readMcpRequests(config).every(r => r.status === 'done' || r.status === 'failed'), JSON.stringify(readMcpRequests(config).map(r => r.status)));
+    } finally { await loop.stop(); }
   }
   assert.deepEqual(applied.sort(), [2, 3]);
   const byId = new Map(readMcpRequests(config).map(r => [r.seq, r]));
@@ -90,13 +89,18 @@ it('WRITEQ0298: after a crash the pending requests are applied and the interrupt
 it('WRITEQ0298: a second applier in the watch process does not apply while the write loop holds the requests', async () => {
   const config = makeConfig(scratch.sub('exclusive'));
   const ctx = new Context(new DiskRunner({dryRun: false, respond: new FakeTmux().respond}), config, () => {});
-  const loop = new McpWriteLoop(ctx, notifier, async () => ({text: 'ok'}), {pollMs: 10});
+  const applied = deferred();
+  const loop = new McpWriteLoop(ctx, notifier, async () => { applied.resolve(); return {text: 'ok'}; }, {pollMs: 10});
+  // The first pass takes the lock before its first await.
   loop.start();
   try {
-    await until(() => fs.existsSync(path.join(config.stateDir, 'mcp-apply.lock')), 1000);
+    assert.ok(fs.existsSync(path.join(config.stateDir, 'mcp-apply.lock')));
     writeRequest(config, request(1, 'X'));
     assert.deepEqual(await applyMcpRequests(ctx, notifier, async () => { throw new Error('applied twice'); }), []);
-    assert.ok(await until(() => readMcpRequests(config)[0]?.status === 'done', 2000));
+    loop.kick();
+    await applied.promise;
+    await loop.idle();
+    assert.equal(readMcpRequests(config)[0]?.status, 'done');
   } finally { await loop.stop(); }
   assert.ok(!fs.existsSync(path.join(config.stateDir, 'mcp-apply.lock')), 'stop releases the lock');
 });

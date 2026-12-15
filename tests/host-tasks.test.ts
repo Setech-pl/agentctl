@@ -77,7 +77,7 @@ function world(agent = 'claude', extra = '') {
   const commands: string[][] = [], sshCalls: string[][] = [], envs: Record<string, string>[] = [], keys: string[] = [], pastes: string[] = [];
   let branchCreated = false;
   const worktrees = new Set<string>();
-  let offline = false, buffer = '', pasted = false, baseMissing = false, reportWrites = 0;
+  let offline = false, buffer = '', pasted = false, baseMissing = false, reportWrites = 0, listingOverride: ExecResult | undefined;
   const remoteRecords = () => fs.existsSync(config.stateDir) ? fs.readdirSync(config.stateDir).flatMap(name => { const r = readTaskRecord(config, name); return r?.host ? [r] : []; }) : [];
   const result = (code = 0, stdout = '', stderr = ''): ExecResult => ({ code, stdout, stderr });
   class FakeSSH extends DiskRunner {
@@ -121,6 +121,9 @@ function world(agent = 'claude', extra = '') {
         return result();
       }
       if (command === 'tmux') {
+        // tmux's own answers: a session without windows is "can't find session"; a test may replace the listing (VANISH0331).
+        if (argv[0] === 'list-windows' && listingOverride) return listingOverride;
+        if (argv[0] === 'list-windows' && !tmux.windows.length) return result(1, '', "can't find session: agentctl-pc");
         const target = argv[argv.indexOf('-t') + 1] ?? '', win = tmux.find(target);
         if (argv[0] === 'set-option' && argv.includes('@agentctl-role') && win) { win.role = argv.at(-1); return result(); }
         if (argv[0] === 'load-buffer') { buffer = opts.input!; return result(); }
@@ -163,7 +166,7 @@ function world(agent = 'claude', extra = '') {
   const runner = new FakeSSH({ dryRun: false });
   const out: string[] = [], ctx = new Context(runner, config, s => out.push(s));
   const spec = (task = 'R-1', extra = '') => resolveSpec(splitSpecs(`---\ntask: ${task}\n${extra}\nhost: pc\nagent: ${agent}\nmodel: ${agent === 'codex' ? 'gpt-6.1-sol' : agent === 'kimi' ? 'k3' : agent === 'glm' ? 'glm-5.3' : 'opus'}\neffort: high\nrepos: [{path: app, base: origin/main, branch: remote-feature}]\n---\nRun a deterministic remote task.`)[0]!, { config });
-  return { ctx, config, runner, tmux, localTmux, commands, sshCalls, envs, keys, pastes, out, work, clone, remoteHome, spec, record: () => readTaskRecord(config, 'r-1')!, offline: (v: boolean) => { offline = v; }, missingBase: () => { baseMissing = true; }, writes: () => reportWrites };
+  return { ctx, config, runner, tmux, localTmux, commands, sshCalls, envs, keys, pastes, out, work, clone, remoteHome, spec, record: () => readTaskRecord(config, 'r-1')!, offline: (v: boolean) => { offline = v; }, listing: (r?: ExecResult) => { listingOverride = r; }, missingBase: () => { baseMissing = true; }, writes: () => reportWrites };
 }
 
 async function startAtTrust(w: ReturnType<typeof world>) {
@@ -656,6 +659,92 @@ it('REMOTE0278-RESUME: remote resume planning checks the worktrees with one SSH 
   const plan = await planResume(w.ctx, ['R-1']); assert.equal(plan.items[0]!.host, 'pc');
   const checks = w.commands.slice(before).filter(c => c[0] === 'test' || (c[0] === 'sh' && c.includes('agentctl-resume')));
   assert.deepEqual(checks.map(c => c[0]), ['sh'], JSON.stringify(checks));
+});
+
+/*
+ * VANISH0331 (prod 13.12 14:27, ACTL-0330 kept running): when the PC was briefly unreachable the watch alarmed "okno zniknęło bez
+ * raportu": a listing that was not the tmux server's own answer (exit 1 while the host woke up, "no server running" from a session
+ * that could not see the server yet) emptied the task's windows. And a remote task whose window had really ended stayed "working"
+ * from the last sample, so resume refused it ("cannot be resumed") until the watch marked it dead.
+ */
+it('VANISH0331: an unreachable or not answering host is unknown, never a vanished window; absence needs confirmation', async () => {
+  const { sampleRemoteHosts, HOST_ABSENCE_CONFIRM_MS } = await import('../src/core/host-sampler.ts');
+  const w = world(); await startAtTrust(w); await acceptTrust(w);
+  const watchRow = async () => { await sampleRemoteHosts(w.ctx, [w.record()]); return (await collectStatus(w.ctx, { progress: false, remoteCachedOnly: true }))[0]!; };
+  assert.equal((await watchRow()).state, 'working');
+  // The host does not answer for a moment, then answers without its tmux server.
+  w.offline(true); await w.runner.sleep(13_000);
+  assert.notEqual((await watchRow()).state, 'dead');
+  w.offline(false); w.listing({ code: 1, stdout: '', stderr: 'no server running on /tmp/tmux-1000/default' });
+  await w.runner.sleep(13_000);
+  let row = await watchRow();
+  assert.notEqual(row.state, 'dead', row.hint ?? '');
+  assert.equal(row.window, 'alive');
+  assert.match(row.hint ?? '', /stan nieznany, potwierdzam/);
+  // A failed listing (not tmux's own answer) in a direct status read keeps the windows too.
+  w.listing({ code: 1, stdout: '', stderr: 'lost server' });
+  assert.notEqual((await collectStatus(w.ctx, { progress: false }))[0]!.state, 'dead');
+  w.listing({ code: 1, stdout: '', stderr: 'no server running on /tmp/tmux-1000/default' });
+  // The server comes back with the window: the task keeps working, nothing was lost.
+  w.listing(); await w.runner.sleep(13_000);
+  row = await watchRow();
+  assert.equal(row.state, 'working');
+  assert.equal(readJournal(w.config).some(e => e.kind === 'dead'), false);
+  // A really missing window is marked gone once the absence is confirmed.
+  w.tmux.windows.length = 0;
+  await w.runner.sleep(13_000);
+  assert.notEqual((await watchRow()).state, 'dead');
+  await w.runner.sleep(HOST_ABSENCE_CONFIRM_MS);
+  assert.equal((await watchRow()).state, 'dead');
+});
+
+it('VANISH0331: resume asks the host live and accepts a remote task whose window is really gone, before the watch marks it', async () => {
+  const { withResponseBudget } = await import('../src/core/response-budget.ts');
+  const { sampleRemoteHosts } = await import('../src/core/host-sampler.ts');
+  const w = world(); await startAtTrust(w); await acceptTrust(w);
+  await sampleRemoteHosts(w.ctx, [w.record()]);
+  // The window ends; the tmux server still answers with its other windows. The last sample still says working.
+  w.tmux.add('other', '$ ');
+  w.tmux.windows.splice(w.tmux.windows.findIndex(win => win.name !== 'other'), 1);
+  const plan = await withResponseBudget(() => planResume(w.ctx, ['R-1']), () => { throw new Error('response budget'); });
+  assert.deepEqual(plan.items.map(item => item.task), ['R-1'], JSON.stringify(plan.skipped));
+  // A host that does not answer leaves the task unknown: never resumed on a guess.
+  const off = world(); await startAtTrust(off); await acceptTrust(off);
+  await sampleRemoteHosts(off.ctx, [off.record()]);
+  off.tmux.windows.length = 0; off.listing({ code: 1, stdout: '', stderr: 'lost server' });
+  await assert.rejects(withResponseBudget(() => planResume(off.ctx, ['R-1']), () => { throw new Error('response budget'); }), /cannot be resumed/);
+});
+
+/*
+ * LISTING0333 (0.27.18 review, low): a live listing outside the sampler (status, limits, peek) stored tmux's "no server running" as an
+ * empty window list, so limits and cached reads freed the host's slots while the host was only waking up (VANISH0331 keeps them).
+ */
+it('LISTING0333: a "no server running" listing outside the sampler keeps the stored windows of the host', async () => {
+  const w = world(); await startAtTrust(w); await acceptTrust(w);
+  const stored = async () => (await w.ctx.hosts.windows(true)).map(info => info.plain);
+  await w.ctx.hosts.windows();
+  assert.deepEqual(await stored(), ['r-1']);
+  w.listing({ code: 1, stdout: '', stderr: 'no server running on /tmp/tmux-1000/default' });
+  assert.deepEqual((await w.ctx.hosts.windows()).map(info => info.plain), [], 'the live caller still gets what tmux answered');
+  assert.deepEqual(await stored(), ['r-1'], 'an answer that is not the server\'s own list must not empty the stored windows');
+  // The server's own list (here: without the window) does replace them.
+  w.listing(); w.tmux.windows.length = 0; w.tmux.add('other', '$ ');
+  await w.ctx.hosts.windows();
+  assert.deepEqual(await stored(), []);
+});
+
+/*
+ * AMBIGUOUS0333 (0.27.18 review, low): resume's live absence check (VANISH0331) took a task window as gone when the server listed two
+ * windows of its name and neither carried the recorded window ID, so resume could start a second agent next to a running one.
+ */
+it('AMBIGUOUS0333: resume does not take a remote window as gone while the server lists windows of its name it cannot attribute', async () => {
+  const { withResponseBudget } = await import('../src/core/response-budget.ts');
+  const { sampleRemoteHosts } = await import('../src/core/host-sampler.ts');
+  const w = world(); await startAtTrust(w); await acceptTrust(w);
+  await sampleRemoteHosts(w.ctx, [w.record()]);
+  // The recorded window is replaced by two windows of the same name (a restart next to a leftover): the identity is ambiguous.
+  w.tmux.windows.length = 0; w.tmux.add('r-1', '$ '); w.tmux.add('r-1', '$ ');
+  await assert.rejects(withResponseBudget(() => planResume(w.ctx, ['R-1']), () => { throw new Error('response budget'); }), /cannot be resumed/);
 });
 
 /*

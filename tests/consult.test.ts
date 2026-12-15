@@ -93,7 +93,7 @@ describe('CONSULT deterministic Delphi orchestration (no inference/network)', ()
 
   it('CONSULTPIN0287: keeps explicit panel and synthesis orders through matrix enforcement', async () => {
     const f = fixture('model-pin');
-    const codex = { agent: 'codex', model: 'gpt-6.2-astra', effort: 'high' };
+    const codex = { agent: 'codex', model: 'gpt-6.3-astra', effort: 'high' };
     const orders = [panel[0], codex];
     const text = f.spec({ panel: orders, synthesis: codex, rounds: 1 });
     const plan = await planConsult(f.ctx, text);
@@ -116,13 +116,13 @@ describe('CONSULT deterministic Delphi orchestration (no inference/network)', ()
 
   it('previews effort changes and refuses banned models for both panel and synthesis', async () => {
     const f = fixture('model-policy', 'providers_config:\n  codex: {banned_models: [gpt-5.4]}\n');
-    const capped = { agent: 'codex', model: 'gpt-6.2-astra', effort: 'xhigh' };
+    const capped = { agent: 'codex', model: 'gpt-6.3-astra', effort: 'xhigh' };
     const eligiblePanel = [panel[0], capped];
     const plan = await planConsult(f.ctx, f.spec({ panel: eligiblePanel, synthesis: capped }));
     assert.equal(plan.preview.panel[1]!.effort, 'high');
     assert.equal(plan.preview.synthesis.effort, 'high');
     for (const task of [plan.preview.panel[1]!.task, plan.preview.synthesis.task]) {
-      assert.ok(plan.preview.warnings.some(w => w.startsWith(task) && w.includes('gpt-6.2-astra/xhigh would run as gpt-6.2-astra/high')));
+      assert.ok(plan.preview.warnings.some(w => w.startsWith(task) && w.includes('gpt-6.3-astra/xhigh would run as gpt-6.3-astra/high')));
     }
     await assert.rejects(() => planConsult(f.ctx, f.spec()), /R1-P2: codex gpt-5\.4 is banned/);
     await assert.rejects(() => acceptConsult(f.ctx, f.spec({ panel: eligiblePanel, synthesis: panel[1] })), /SYN: codex gpt-5\.4 is banned/);

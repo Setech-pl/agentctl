@@ -1385,6 +1385,7 @@ agentctl gc [options]
 | `--keep-cache <tasks...>` | keep all cache entries for these task IDs |  |
 | `--force-dirty <tasks...>` | include worktrees with uncommitted changes or unpushed commits in these task IDs |  |
 | `--force-dirty-all` | include worktrees with uncommitted changes or unpushed commits in the selection (apply requires y/N) |  |
+| `--committed` | also every finished worktree with 0 dirty files whose unpushed commits are on a named branch: the branches stay, only the worktrees go (preview first) |  |
 | `--force-links` | CLI only: allow removing a worktree referenced by links (other protections stay) |  |
 | `--apply` | do it (after showing the list and asking y/N); without it nothing is changed |  |
 | `--older-than <age>` | age of the files next to the reports before they go: 12h, 7d, 2w (default 7d) |  |

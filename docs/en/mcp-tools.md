@@ -29,7 +29,7 @@ WALL `as` distinguishes Projects sharing a client name. Configured chat/task ide
 
 ## Bounded responses and reports
 
-`status`, `queue_list`, `capacity`, `limits`, `config_show` and `doctor` read the atomically published tick snapshot when config matches and it is younger than 60 s (`status`, `queue_list`, `limits`; a loaded watch cycle can exceed two intervals) or two watch intervals (`config_show`, `doctor`). A provider hold or reservation set after the tick is applied to the snapshot's limits and queue. Text reports snapshot age; JSON exposes `snapshot_age_s`. Missing/stale snapshots use a labeled bounded fallback. Snapshot doctor deliberately defers provider/version probes; use CLI doctor for those diagnostics.
+`status`, `queue_list`, `capacity`, `limits`, `config_show` and `doctor` read the atomically published tick snapshot when config matches and it is younger than 60 s (`status`, `queue_list`, `limits`; a loaded watch cycle can exceed two intervals) or two watch intervals (`config_show`, `doctor`). A provider hold or reservation set after the tick is applied to the snapshot's limits and queue. Text reports snapshot age; JSON exposes `snapshot_age_s`. Missing/stale snapshots use a labeled bounded fallback. `status` with `format: json` always carries `tasks`: when it cannot serve a complete current snapshot (degraded or heartbeat-only publication, a watch health warning, the response budget ran out) it is the last known list (snapshot rows, task records and the durable queue), with `stale: true` on every entry, `tasks_stale: true` and `tasks_at` (time of the data). Snapshot doctor deliberately defers provider/version probes; use CLI doctor for those diagnostics.
 
 Default `mcp.max_response_kb` is 8 KiB with an 8 s response budget. Truncated results are JSON envelopes with response_id, fragment, next_response_offset and has_more. Call `response_page` with only the response_id and response_offset=next_response_offset, concatenate fragments, and do not repeat the original write/event read. Cached continuations belong to their server session and may expire.
 
@@ -49,7 +49,7 @@ Arguments marked ? are optional. Provider fields below include enabled optional 
 |---|---|---|---|
 | `status` | read | `as?`, `all?`, `cohort?`, `format?`, `detail?`, `offset?`, `limit?`, `capacity?` | Status of all agent tasks |
 | `events_since` | read | `as?`, `all?`, `cursor?`, `limit?`, `client?`, `since?`, `cohort?`, `peek?`, `format?`, `detail?` | What changed since the last look |
-| `gc_preview` | read | `as?`, `purge_trash?`, `include_cache?`, `keep_cache?`, `keep?`, `force_dirty?`, `request_id?`, `detail?`, `offset?`, `limit?`, `older_than?`, `merged?`, `cohort?` | Preview of the clean-up |
+| `gc_preview` | read | `as?`, `purge_trash?`, `include_cache?`, `keep_cache?`, `keep?`, `force_dirty?`, `committed?`, `request_id?`, `detail?`, `offset?`, `limit?`, `older_than?`, `merged?`, `cohort?` | Preview of the clean-up |
 | `limits` | read | `as?`, `format?`, `detail?` | Limits of simultaneous agents |
 | `set_limits` | write | `as?`, `quota?`, `overprovision?`, `profile?`, `reason?`, `claude?`, `codex?`, `queue_hold?`, `hold?`, `confirm?`, `preview_token?`, `kimi?`, `glm?`, `agy?` | Request or change limits |
 | `reserve` | write | `as?`, `claude?`, `codex?`, `note?`, `until?`, `release?`, `confirm?`, `preview_token?`, `kimi?`, `glm?`, `agy?` | Reserve places for agents started by hand |

@@ -516,8 +516,11 @@ function resolveSpecIn(raw: RawSpec, ctx: ResolveContext, placementOnly: boolean
   const modelClass = specClass === 'perf' ? undefined : specClass ?? (reviewOf ? 'review' : task ? inferClass(task) : undefined);
   const enforced = agent ? config.providersConfig?.[agent]?.enforceMatrix ?? ENFORCE_MATRIX_DEFAULT[agent] : false;
   const decision = agent && modelClass ? enforceOrder({ agent, model: orderedModel, effort: orderedEffort, class: modelClass, inferred: !specClass, enforce: enforced, pin: h.model_pin === true, matrix: dispatch }) : undefined;
-  // Banned models (providers_config.<p>.banned_models; codex: gpt-6.2-*) are always replaced by the matrix cell, model_pin or not.
-  const ban = agent ? replaceBanned({ agent, model: decision?.model ?? orderedModel, class: modelClass, matrix: dispatch, banned: bannedModelsOf(config, agent) }) : undefined;
+  // Banned models (providers_config.<p>.banned_models; codex: gpt-6-astra, gpt-6.1-astra, gpt-6.2-astra) are always replaced by the
+  // matrix cell, model_pin or not. ASTRA0333: an ordered model that is banned is named as banned, also when the matrix rewrites it anyway
+  // (gpt-6.2-astra in class escalate), so the preview does not suggest model_pin for a model that may not run.
+  const banOf = (model: string) => agent ? replaceBanned({ agent, model, class: modelClass, matrix: dispatch, banned: bannedModelsOf(config, agent) }) : undefined;
+  const ban = banOf(orderedModel) ?? banOf(decision?.model ?? orderedModel);
   if (ban && 'error' in ban) p.add(ban.error);
   const banned = ban && !('error' in ban) ? ban : undefined;
   const model = banned?.model ?? decision?.model ?? orderedModel;
@@ -528,7 +531,7 @@ function resolveSpecIn(raw: RawSpec, ctx: ResolveContext, placementOnly: boolean
   if (capped?.error) p.add(capped.error);
   const effort = capped?.effort ?? effortMapping.effort;
   if (effortMapping.warning) classWarnings.push(effortMapping.warning);
-  // Restricted models (k3.1-pro*, gpt-6-astra): an explicit `model:` or an explicit-only class, never a default.
+  // Restricted models (k3.1-pro*, gpt-6*-astra): an explicit `model:` or an explicit-only class, never a default.
   if (agent && (specModel === undefined || decision?.rewrittenFrom || banned) && explicitOnlyModel(agent, model)) {
     // MATRIXUX02710: an explicit-only class inferred from the task name (ARCH, AUDIT, MIGRATION…) is as deliberate as `class: escalate`.
     const inferredExplicit = decision !== undefined && !banned && decision.model === model && matrixClass(decision.class, dispatch)?.explicit === true;
@@ -707,7 +710,7 @@ function resolveSpecIn(raw: RawSpec, ctx: ResolveContext, placementOnly: boolean
   if (modelClass && !specClass && enforced) spec.classInferred = true;
   if (banned) spec.matrixRewrite = { from: `${orderedModel}/${orderedEffort}`, to: `${banned.model}/${banned.effort}`, banned: banned.glob };
   else if (decision?.rewrittenFrom) {
-    // MATRIXUX02710: an ordered model that is the cell of another class (gpt-6.2-astra: escalate) names that class in the preview.
+    // MATRIXUX02710: an ordered model that is the cell of another class (gpt-6.3-astra: escalate) names that class in the preview.
     const hint = agent ? classesWithCell(agent, orderedModel, orderedEffort, decision.class, dispatch) : [];
     spec.matrixRewrite = { from: decision.rewrittenFrom, to: `${decision.model}/${decision.effort}`, ...(hint.length ? { classHint: hint.join(', ') } : {}) };
   }

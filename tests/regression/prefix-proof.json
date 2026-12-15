@@ -98,6 +98,16 @@
       "A9: placeholder references are findings and never published while valid entries survive"
     ]
   },
+  "AMBIGUOUS0333": {
+    "rev": "ff1290b0cc868ae90fbc03ca1b23a44d3ce0fee1",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "AMBIGUOUS0333: resume does not take a remote window as gone while the server lists windows of its name it cannot attribute",
+      "AMBIGUOUS0333: resume does not take a remote window as gone while the server lists windows of its name it cannot attribute"
+    ]
+  },
   "AUTOGC0266-CLI": {
     "rev": "v0.26.3",
     "outcome": "FAILS",
@@ -280,6 +290,16 @@
       "CLAUDEHOOK0266-SETTINGS: generated Claude settings hold only command hooks (SessionStart included) that 2.1.323 and 2.1.332 accept; foreign prompt-type SessionStart hooks are named at start"
     ]
   },
+  "CLISCOPE0331": {
+    "rev": "v0.27.17",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "CLISCOPE0331: pull_ready of a chat also takes reports of tasks without a chat owner (CLI-created), never another chat's",
+      "CLISCOPE0331: pull_ready of a chat also takes reports of tasks without a chat owner (CLI-created), never another chat's"
+    ]
+  },
   "CODEXSESSION0328": {
     "rev": "v0.27.16",
     "outcome": "FAILS",
@@ -412,6 +432,16 @@
       "D6: away also supports preview and token-only confirmation without a preview side effect"
     ]
   },
+  "DEGRADEDTEXT0331": {
+    "rev": "v0.27.17",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "DEGRADEDTEXT0331: the degraded alarm says new local starts wait only when the watch is overloaded",
+      "DEGRADEDTEXT0331: the degraded alarm says new local starts wait only when the watch is overloaded"
+    ]
+  },
   "DIALOG0278-BENIGN": {
     "rev": "v0.27.7",
     "outcome": "IMPORT-ERROR",
@@ -460,6 +490,17 @@
     "failing": [
       "DISK0248-VOLUME: unmounted worktree stays blocked once, then unblock checks that volume and resumes",
       "DISK0248-VOLUME: unmounted worktree stays blocked once, then unblock checks that volume and resumes"
+    ]
+  },
+  "DISKHEALTH0331": {
+    "rev": "v0.27.17",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "DISKHEALTH0331: the health check waits for the first real disk reading instead of failing on the placeholder",
+      "agentctl-update: release safety",
+      "DISKHEALTH0331: the health check waits for the first real disk reading instead of failing on the placeholder"
     ]
   },
   "DOCTOR0278-COLLAPSE": {
@@ -1049,6 +1090,16 @@
       "tests/field0279-gc.test.ts"
     ]
   },
+  "GIOTRASH0331": {
+    "rev": "v0.27.17",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "GIOTRASH0331: without gio the residue of a failed start stays untouched and the error gives the exact manual command",
+      "GIOTRASH0331: without gio the residue of a failed start stays untouched and the error gives the exact manual command"
+    ]
+  },
   "GITCACHE0294": {
     "rev": "v0.27.10",
     "outcome": "FAILS",
@@ -1439,6 +1490,16 @@
       "LIMITS0255-SHARES: global changes recompute configured percentages and keep absolute overrides"
     ]
   },
+  "LISTING0333": {
+    "rev": "v0.27.17",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "LISTING0333: a \"no server running\" listing outside the sampler keeps the stored windows of the host",
+      "LISTING0333: a \"no server running\" listing outside the sampler keeps the stored windows of the host"
+    ]
+  },
   "LOADBUDGET0330": {
     "rev": "fda7dced6262c70e7ec69082b98e7aee1c83a537",
     "outcome": "FAILS",
@@ -1540,6 +1601,16 @@
       "NATIVE0275-CAPTURE: settled windows are not captured on every status collection",
       "NATIVE0275-CAPTURE: 12 working Claude windows: the second collection captures none of them",
       "NATIVE0275-CAPTURE: idle Claude windows after a finished turn keep their state without another capture"
+    ]
+  },
+  "NOAGENTRESIDUE0331": {
+    "rev": "v0.27.17",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "NOAGENTRESIDUE0331: the checkout of a finished --no-agent start (a person's edits) never goes to the Trash as start residue",
+      "NOAGENTRESIDUE0331: the checkout of a finished --no-agent start (a person's edits) never goes to the Trash as start residue"
     ]
   },
   "NODES0262-BASE": {
@@ -2017,6 +2088,16 @@
     "failing": [
       "PERF0279: the perf holder is shown with its state, said once after holder_wait_max, freed by its report; exclusive: false shares the host",
       "PERF0279: the perf holder is shown with its state, said once after holder_wait_max, freed by its report; exclusive: false shares the host"
+    ]
+  },
+  "PERFSLOT0332": {
+    "rev": "74c79cfd3b6d36ca8c359880118b7aee30270f43",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "PERFSLOT0332: a report released while its screen still works frees the slot, never the exclusive perf reservation",
+      "PERFSLOT0332: a report released while its screen still works frees the slot, never the exclusive perf reservation"
     ]
   },
   "PIDLOCK0323": {
@@ -2970,6 +3051,16 @@
       "HOTFIX0263-LOCK: an old dead owner is named when its admission lock is reclaimed"
     ]
   },
+  "ROLLOUTWALK0331": {
+    "rev": "v0.27.17",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "ROLLOUTWALK0331: the Codex session lookup of resume planning yields to the event loop instead of walking the tree synchronously",
+      "ROLLOUTWALK0331: the Codex session lookup of resume planning yields to the event loop instead of walking the tree synchronously"
+    ]
+  },
   "ROUTE0329": {
     "rev": "v0.27.16",
     "outcome": "FAILS",
@@ -2989,6 +3080,19 @@
       "ROWSEL0252: a report-ready warning row, including its clipped cells and padding, is one 256-color bar",
       "board: the Ink front renders the model",
       "ROWSEL0252: a report-ready warning row, including its clipped cells and padding, is one 256-color bar"
+    ]
+  },
+  "RRSLOT0331": {
+    "rev": "v0.27.17",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "RRSLOT0331: a pulled report releases its provider and host slot at once, whatever the screen shows",
+      "RRSLOT0331: an unpulled complete report counts until the grace passes, then stops counting; the window stays",
+      "RRSLOT0331: the grace is configurable; report_ready_grace_m: off and count_report_ready: true keep the old counting",
+      "RRSLOT0331: a pulled report releases its provider and host slot at once, whatever the screen shows",
+      "RRSLOT0331: an unpulled complete report counts until the grace passes, then stops counting; the window stays"
     ]
   },
   "SENDCLEAR0321": {
@@ -3146,6 +3250,19 @@
     "failing": [
       "tests/watch-snapshot.test.ts",
       "tests/watch-snapshot.test.ts"
+    ]
+  },
+  "STATUSTASKS0333": {
+    "rev": "v0.27.17",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "STATUSTASKS0333: a degraded heartbeat-only snapshot still answers status JSON with the last known tasks, marked stale",
+      "STATUSTASKS0333: a complete snapshot past the watch stale alarm serves its rows as the last known tasks with their time",
+      "STATUSTASKS0333: status JSON keeps its task list when the response budget runs out",
+      "STATUSTASKS0333: a degraded heartbeat-only snapshot still answers status JSON with the last known tasks, marked stale",
+      "STATUSTASKS0333: a complete snapshot past the watch stale alarm serves its rows as the last known tasks with their time"
     ]
   },
   "TICKBLOCK0322": {
@@ -3375,6 +3492,18 @@
     "failing": [
       "UX0228: queued selection closes its cohort and manager selection has no implicit cohort",
       "UX0228: queued selection closes its cohort and manager selection has no implicit cohort"
+    ]
+  },
+  "VANISH0331": {
+    "rev": "v0.27.17",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "VANISH0331: an unreachable or not answering host is unknown, never a vanished window; absence needs confirmation",
+      "VANISH0331: resume asks the host live and accepts a remote task whose window is really gone, before the watch marks it",
+      "VANISH0331: an unreachable or not answering host is unknown, never a vanished window; absence needs confirmation",
+      "VANISH0331: resume asks the host live and accepts a remote task whose window is really gone, before the watch marks it"
     ]
   },
   "VANISHED0279": {
@@ -3780,6 +3909,16 @@
       "WRITEQ0298B-REPLAY: SIGKILL after claim or after apply leaves exactly one final event"
     ]
   },
+  "WRITEQHANG0333": {
+    "rev": "v0.27.17",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WRITEQHANG0333: a running write loop that nobody stopped does not keep its process alive",
+      "WRITEQHANG0333: a running write loop that nobody stopped does not keep its process alive"
+    ]
+  },
   "WRITEQIDLE0330": {
     "rev": "v0.27.16",
     "outcome": "FAILS",
@@ -3788,6 +3927,16 @@
     "failing": [
       "WRITEQIDLE0330: idle() of a running loop returns while each pass is slower than the poll interval",
       "WRITEQIDLE0330: idle() of a running loop returns while each pass is slower than the poll interval"
+    ]
+  },
+  "WSLSLEEP0331": {
+    "rev": "v0.27.17",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WSLSLEEP0331: a live holder keeps its lock taken before a WSL2 sleep, although the lock looks older than the boot",
+      "WSLSLEEP0331: a live holder keeps its lock taken before a WSL2 sleep, although the lock looks older than the boot"
     ]
   },
   "X1": {

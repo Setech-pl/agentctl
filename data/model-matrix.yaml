@@ -5,7 +5,7 @@
 #
 # A cell is "model/effort". `none` means the provider has no model for the class (a spec with
 # that class and agent is an error). `explicit: true` classes dispatch restricted models
-# (k3.1-pro*, gpt-6-astra): naming the class in a spec IS the explicit request, and the class
+# (k3.1-pro*, gpt-6*-astra): naming the class in a spec IS the explicit request, and the class
 # never contributes a row to the default equivalents table.
 #
 # agy (AGY0284, owner decision 2026-12-04): Gemini 4 Hydrogen everywhere; the effort is part of the agy model ID
@@ -101,7 +101,7 @@ classes:
     agy: gemini-4-hydrogen/high
   escalate:
     explicit: true
-    codex: gpt-6-astra/high
+    codex: gpt-6.3-astra/high
     claude: claude-fable-5-1/medium
     kimi: k3.1-pro/max
     glm: glm-5.3/max

@@ -167,6 +167,9 @@ export interface GlobalConfig extends Layer {
   quotas?: ChatQuotas;
   countExternal: boolean;
   countReportReady: boolean;
+  /** `limits.report_ready_grace_m` (RRSLOT0331): minutes after which an alive window with a complete, unpulled report stops counting
+   * whatever its screen shows; a pulled report releases at once. null (`off`): only an idle report-ready window is released (0.27.17). */
+  reportReadyGraceM: number | null;
   preview: { ttlS: number };
   agents: Record<AgentName, AgentSettings>;
   /** Claude<->Codex pairs: your `equivalents` first, then the built-in table. */
@@ -429,7 +432,7 @@ export const DEFAULT_AGENT_SETTINGS = Object.fromEntries(DEFAULT_PROVIDERS.map(i
 /** The keys accepted in every layer: the global config, `.agentctl.yaml` and (with a few of its own) a spec. docs/configuration.md describes each one. */
 export const LAYER_KEYS = ['worktree_root', 'worktrees', 'links', 'env', 'report', 'setup', 'close', 'defaults', 'guide', 'review'];
 export const GLOBAL_KEYS = [...LAYER_KEYS, 'overload', 'limited', 'cache', 'state_dir', 'session', 'ui', 'tmux', 'limits', 'agents', 'equivalents', 'mirror_dir', 'watch', 'notify', 'board', 'mcp', 'queue', 'collisions', 'cancel', 'usage', 'away', 'manager', 'capacity', 'disk', 'git', 'gc', 'cohort', 'delivery_confirm_s', 'preview', 'providers', 'providers_config', 'start_failure', 'start_lock_stale_s', 'tool_check_timeout_s', 'launch', 'wall', 'hosts', 'placement', 'perf', 'quotas', 'model_matrix', 'cohorts'];
-export const LIMITS_KEYS = [...AGENT_NAMES, 'count_external', 'count_report_ready', 'heavy', 'change_policy', 'profiles', 'schedule', 'active_profile', 'timed_overrides'];
+export const LIMITS_KEYS = [...AGENT_NAMES, 'count_external', 'count_report_ready', 'report_ready_grace_m', 'heavy', 'change_policy', 'profiles', 'schedule', 'active_profile', 'timed_overrides'];
 export const DEFAULTS_KEYS = ['agent', 'model', 'effort', 'remote_control'];
 export const LINK_KEYS = ['from', 'to'];
 export const AGENT_KEYS = ['env', 'accepts_busy_prompt', 'flags', 'effort_args', 'ready_pattern', 'ready_timeout', 'trust_timeout', 'trust_pattern', 'dialog_pattern', 'working_pattern', 'delivery_pattern', 'interrupt_key', 'footer_patterns', 'question_pattern', 'async_question_pattern', 'approval_pattern', 'limit_patterns', 'background_patterns', 'overload_patterns'];
@@ -1345,6 +1348,7 @@ export function loadGlobalConfig(dir: string = configDir(), now = Date.now(), te
   const limits: GlobalConfig['limits'] = {};
   let countExternal = false;
   let countReportReady = false;
+  let reportReadyGraceM: number | null = 30;
   const preview = { ttlS: 600 };
   if (raw.preview !== undefined) {
     if (!isObject(raw.preview)) p.add("config.preview must be a mapping");
@@ -1367,6 +1371,12 @@ export function loadGlobalConfig(dir: string = configDir(), now = Date.now(), te
       if (raw.limits.count_report_ready !== undefined) {
         if (typeof raw.limits.count_report_ready === "boolean") countReportReady = raw.limits.count_report_ready;
         else p.add("config.limits.count_report_ready must be true or false");
+      }
+      if (raw.limits.report_ready_grace_m !== undefined) {
+        const grace = raw.limits.report_ready_grace_m;
+        if (grace === 'off') reportReadyGraceM = null;
+        else if (typeof grace === 'number' && Number.isFinite(grace) && grace >= 0) reportReadyGraceM = grace;
+        else p.add('config.limits.report_ready_grace_m must be a number of minutes ≥ 0 or off');
       }
       for (const name of [...activeProviders({ providers }), 'heavy'] as const) {
         const value = raw.limits[name];
@@ -1570,7 +1580,7 @@ export function loadGlobalConfig(dir: string = configDir(), now = Date.now(), te
     const configuredUsage = usageMap[`${id}_dir`] !== undefined || ['warn', 'critical', 'queue_hold'].some(k => { const values = usageMap[k]; return isObject(values) && values[id] !== undefined; });
     if (agentMap[id] !== undefined || (isObject(raw.limits) && raw.limits[id] !== undefined) || configuredUsage) warnings.push(`${id} is not in providers; its agent/limit/usage settings are inactive`);
   }
-  const config: GlobalConfig = { ...layer, providers, launch, ...(modelMatrix ? { modelMatrix } : {}), ...(providersConfig ? { providersConfig } : {}), ...(startFailure ? { startFailure } : {}), cache: resolvePath(cache), stateDir: resolvePath(stateDir), session, ...(ui ? { ui } : {}), ...(tmux ? { tmux } : {}), deliveryConfirmS: deliveryConfirmS as number, limits, limitSettings, limitRuntime: { timed: {} }, ...(quotas ? { quotas } : {}), countExternal, countReportReady, preview, agents, equivalents, watch, notify, away, manager, board, mcp, queue, reportSettleS, cleanWorktreeCache, cohort, ...(cohorts ? { cohorts } : {}), overload, limited, collisions, cancel, usage, guideLang, capacity, disk, git, gc, startLockStaleS, setupTimeoutS, toolCheckTimeoutS, wall, hosts, ...(localHost ? { localHost } : {}), placement, perf, path: file, loaded: exists };
+  const config: GlobalConfig = { ...layer, providers, launch, ...(modelMatrix ? { modelMatrix } : {}), ...(providersConfig ? { providersConfig } : {}), ...(startFailure ? { startFailure } : {}), cache: resolvePath(cache), stateDir: resolvePath(stateDir), session, ...(ui ? { ui } : {}), ...(tmux ? { tmux } : {}), deliveryConfirmS: deliveryConfirmS as number, limits, limitSettings, limitRuntime: { timed: {} }, ...(quotas ? { quotas } : {}), countExternal, countReportReady, reportReadyGraceM, preview, agents, equivalents, watch, notify, away, manager, board, mcp, queue, reportSettleS, cleanWorktreeCache, cohort, ...(cohorts ? { cohorts } : {}), overload, limited, collisions, cancel, usage, guideLang, capacity, disk, git, gc, startLockStaleS, setupTimeoutS, toolCheckTimeoutS, wall, hosts, ...(localHost ? { localHost } : {}), placement, perf, path: file, loaded: exists };
   if (mirror) config.mirrorDir = resolvePath(mirror);
   if (warnings.length) config.warnings = warnings;
   return effectiveLimitConfig(config, now);

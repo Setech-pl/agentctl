@@ -24,11 +24,11 @@ describe('MATRIX0275-ENFORCE: codex specs run the MODEL-MATRIX v1.7 cell of thei
     assert.deepEqual(spec.requested, { agent: 'codex', model: 'gpt-6.1-sol', effort: 'high' });
   });
 
-  it('MATRIX0275-ENFORCE: hard and sim run gpt-6.2-sol/high, merge gpt-6.2-sol/medium, escalate gpt-6.2-astra/high (v1.9)', () => {
+  it('MATRIX0275-ENFORCE: hard and sim run gpt-6.2-sol/high, merge gpt-6.2-sol/medium, escalate gpt-6.3-astra/high (v1.9)', () => {
     assert.equal(order(resolveWith('', { task: 'H-1', agent: 'codex', class: 'hard' })), 'gpt-6.2-sol/high');
     assert.equal(order(resolveWith('', { task: 'S-1', agent: 'codex', class: 'sim' })), 'gpt-6.2-sol/high');
     assert.equal(order(resolveWith('', { task: 'M-1', agent: 'codex', class: 'merge' })), 'gpt-6.2-sol/medium');
-    assert.equal(order(resolveWith('', { task: 'E-1', agent: 'codex', class: 'escalate' })), 'gpt-6.2-astra/high');
+    assert.equal(order(resolveWith('', { task: 'E-1', agent: 'codex', class: 'escalate' })), 'gpt-6.3-astra/high');
     assert.equal(order(resolveWith('', { task: 'R-1', agent: 'codex', class: 'report' })), 'gpt-6-luna/low');
   });
 

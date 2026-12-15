@@ -316,6 +316,9 @@ export class McpWriteLoop {
         if (!file || /^[a-f0-9-]{36}\.json$/.test(file)) this.kick();
       });
       this.watcher.on('error', () => undefined);
+      // WRITEQHANG0333: the loop never keeps its process alive (the watch lives by its tick loop); a loop left running after an
+      // error kept a process, and a test file whose assertion failed before stop(), running forever.
+      this.watcher.unref();
     } catch { /* no folder watch here: the poll applies */ }
     this.timer = setInterval(() => {
       this.kick();
@@ -324,6 +327,7 @@ export class McpWriteLoop {
         void Promise.resolve().then(this.opts.pulse).catch(() => undefined).finally(() => { this.pulsing = false; });
       }
     }, this.opts.pollMs ?? 1000);
+    this.timer.unref();
     this.kick();
   }
 

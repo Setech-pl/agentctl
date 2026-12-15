@@ -26,6 +26,8 @@ interface UpdateFixture {
   slowRestart?: boolean;
   watchVerdict?: 'dead' | 'stale';
   legacyHealth?: boolean;
+  /** DISKHEALTH0331: ms after which the snapshot has its first disk reading; -1 = never. */
+  diskAfterMs?: number;
   mutateConfig?: boolean;
   backups?: boolean;
   script?: string;
@@ -407,6 +409,18 @@ describe('agentctl-update: release safety', () => {
     const legacy = runUpdate('verdict-legacy', ['--no-link'], {}, {legacyHealth: true});
     assert.equal(legacy.code, 0, legacy.stderr);
     assert.ok(legacy.calls.includes('canary admission'));
+  });
+
+  it('DISKHEALTH0331: the health check waits for the first real disk reading instead of failing on the placeholder', () => {
+    const late = runUpdate('disk-late', ['--no-link'], {}, {diskAfterMs: 20_000});
+    assert.equal(late.code, 0, late.stderr);
+    assert.ok(late.calls.includes('canary board'));
+    assert.ok(late.calls.includes('canary admission'));
+    assert.ok(Number(fs.readFileSync(path.join(late.dir, 'health-elapsed'), 'utf8')) >= 20_000, 'the check kept reading until the disk was measured');
+    const never = runUpdate('disk-never', ['--no-link'], {}, {stableExists: true, diskAfterMs: -1});
+    assert.equal(never.code, 1);
+    assert.match(never.stderr, /watch stalled or remained unhealthy: watch has not published its first disk reading yet \(unknown\)/);
+    assert.doesNotMatch(never.stderr, /regular expression/);
   });
 
   it('UPDATEBACKUP0304: rotates marked backups while preserving the newest three and the relative .previous target', () => {

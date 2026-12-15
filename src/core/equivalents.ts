@@ -28,7 +28,7 @@ export interface Order extends ModelEffort {
 
 /**
  * The built-in table: derived from data/model-matrix.yaml (src/core/matrix.ts), one row per non-explicit class.
- * Fable and restricted models (gpt-6-astra, k3.1-pro*) are deliberately absent: they have no counterpart.
+ * Fable and restricted models (gpt-6*-astra, k3.1-pro*) are deliberately absent: they have no counterpart.
  */
 export function defaultEquivalentRows(): EquivalentRow[] {
   return deriveEquivalentRows();

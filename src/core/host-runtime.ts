@@ -45,8 +45,11 @@ export interface HostTaskSample {
   identity: string;
   window?: WindowInfo;
   screen?: Capture;
+  /** VANISH0331: since when listings that are not conclusive no longer show the window; it is kept until the absence is confirmed. */
+  absentSince?: number;
 }
-interface Connection { unreachable: boolean; failures: number; retryAt: number; detail: string; reachabilityState?: HostState; windows: WindowInfo[]; screens?: Record<string, Capture>; sample?: { endpoint: string; tasks: Record<string, HostTaskSample> } }
+/** `answered`: the last live listing came from the tmux server itself (exit 0), not "no server running" or "can't find session". */
+interface Connection { unreachable: boolean; failures: number; retryAt: number; detail: string; reachabilityState?: HostState; windows: WindowInfo[]; screens?: Record<string, Capture>; sample?: { endpoint: string; tasks: Record<string, HostTaskSample> }; listing?: { at: number; answered: boolean } }
 
 /** Per-context clients, with durable backoff so a watcher restart cannot flood an offline host. */
 export class HostRuntime {
@@ -139,11 +142,29 @@ export class HostRuntime {
     connection.screens = Object.fromEntries(sampled.flatMap(([window, task]) => task.screen ? [[window, task.screen]] : []));
     await this.persist(name);
   }
+  /**
+   * VANISH0331: one live listing of a host's task windows (also inside a cached MCP request), and whether the tmux server itself answered.
+   * undefined: the host did not answer (unreachable, backing off, or the listing failed) – nothing is known about its windows.
+   */
+  async liveWindows(name: string): Promise<{ windows: WindowInfo[]; answered: boolean; names: ReadonlySet<string> } | undefined> {
+    if (this.connection(name).unreachable || this.runner.now() < this.connection(name).retryAt) return undefined;
+    const asked = this.runner.now();
+    try {
+      // AMBIGUOUS0333: every name the server listed, also windows whose identity was too ambiguous to adopt.
+      const names = new Set<string>();
+      const windows = await this.windows(false, undefined, name, true, names);
+      const c = this.connection(name);
+      if (c.unreachable || !c.listing || c.listing.at < asked) return undefined;
+      // The server's own list is the truth for every reader of the cached listing (limits, a resume's occupied windows).
+      if (c.listing.answered) { c.windows = windows; await this.persist(name); }
+      return { windows, answered: c.listing.answered, names };
+    } catch { return undefined; }
+  }
   /** REMOTEPEEK0279: the windows of one host read now, also inside a cached (MCP) request: peek and send must not trust a stale listing. */
   async windowsOf(name: string): Promise<WindowInfo[]> {
     return this.windows(false, undefined, name);
   }
-  async windows(cachedOnly = false, current?: readonly TaskRecord[], only?: string, forSample = false): Promise<WindowInfo[]> {
+  async windows(cachedOnly = false, current?: readonly TaskRecord[], only?: string, forSample = false, seen?: Set<string>): Promise<WindowInfo[]> {
     if (!this.hasTrackedHosts()) return [];
     const records = (current ?? listTaskRecords(this.config)).filter(r => r.host && !r.closed && !r.cancelled && (only === undefined || r.host === only));
     const names = [...new Set(records.map(r => r.host!))];
@@ -155,7 +176,12 @@ export class HostRuntime {
         if (c.retryAt) return c.windows;
       }
       try {
-        const discovered = await this.tmux(name).windows(forSample);
+        // VANISH0331: every live listing must be the server's own answer or tmux's "no server/session": a failed listing (exit 1 from
+        // a host waking up, a killed ssh child) is unknown and keeps the last windows instead of emptying them.
+        const listing = await this.tmux(name).windowListing(true);
+        const discovered = listing.infos;
+        for (const info of discovered) seen?.add(info.plain);
+        c.listing = { at: this.runner.now(), answered: listing.answered };
         const windows: WindowInfo[] = [];
         for (const record of records.filter(r => r.host === name)) {
           const matches = discovered.filter(w => w.role === record.window || w.plain === record.window);
@@ -167,10 +193,15 @@ export class HostRuntime {
           if (!observing() && found.id && found.id !== record.windowId) await setHeaderField(this.runner, taskFile(this.config, record.window), 'window_id', found.id);
         }
         if (forSample) return windows;
+        // LISTING0333: tmux's "no server running" / "can't find session" is not the server's own list (VANISH0331): the caller gets the
+        // empty answer, but the stored windows that limits and cached reads use stay until a listing the server gave, or the sampler's
+        // confirmed absence, replaces them.
+        if (!listing.answered) return windows;
         c.windows = windows;
       }
       catch (error) {
-        if (forSample || !(error instanceof HostUnreachable)) throw error;
+        if (forSample) throw error;
+        if (!(error instanceof HostUnreachable)) return c.windows;
       }
       await this.persist(name);
       return c.windows;

@@ -170,7 +170,7 @@ Rzeczywisty model/effort Kimi 2.5.0 pochodzi z pasywnego `llm.request.modelAlias
 
 ### Klasy dla kosztownej pracy
 
-Zamawiaj `gpt-6.2-astra` (codex) przez `class: escalate` (aliasy `architecture`, `migration`, `audit`) albo nazwę zadania ze słowem ARCH, ARCHITECTURE, AUDIT, MIGRATION, MIGRATE lub ESCALATE; każda inna klasa przepisze go na swoją komórkę, a podgląd wskaże escalate (`use class: escalate or model_pin: true`). `equivalents` pokazuje komórki, które dispatch naprawdę uruchamia dla każdej klasy.
+Zamawiaj `gpt-6.3-astra` (codex; starsze modele Astra są zakazane) przez `class: escalate` (aliasy `architecture`, `migration`, `audit`) albo nazwę zadania ze słowem ARCH, ARCHITECTURE, AUDIT, MIGRATION, MIGRATE lub ESCALATE; każda inna klasa przepisze go na swoją komórkę, a podgląd wskaże escalate (`use class: escalate or model_pin: true`). `equivalents` pokazuje komórki, które dispatch naprawdę uruchamia dla każdej klasy.
 
 ### agy (Google Antigravity CLI)
 
