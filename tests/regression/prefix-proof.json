@@ -3783,6 +3783,16 @@
       "WALLNOISE0279: an auto-GC plan is posted to WALL only when it changes materially; byte drift is an event only"
     ]
   },
+  "WALLNOISE0334": {
+    "rev": "v0.27.18",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WALLNOISE0334: a watch flapping around its limits posts one degraded notice to the WALL and one end notice with the duration",
+      "WALLNOISE0334: a watch flapping around its limits posts one degraded notice to the WALL and one end notice with the duration"
+    ]
+  },
   "WATCHCWD0279": {
     "rev": "v0.27.8",
     "outcome": "IMPORT-ERROR",

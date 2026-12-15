@@ -53,7 +53,21 @@ export async function watchDeadAlarm(ctx: Context, notify?: (text: string) => Pr
 
 /** WATCHOVERLOAD0328: the incident of a live watch that is overloaded or publishes only old data; survives watch restarts. */
 export const watchDegradedIncidentPath = (config: GlobalConfig): string => path.join(config.stateDir, 'watch-degraded-alarm.json');
-interface DegradedIncident { since: number; notifiedAt?: number }
+/**
+ * WALLNOISE0334 (dev 15.12: "Watch zdegradowany" on the owner's WALL about once an hour). The incident ended at the first tick that
+ * was not degraded and the next degraded tick opened a new one, so a watch flapping around the limits told the owner again and again,
+ * and never said the incident was over. An incident now ends only after DEGRADED_RECOVERY_CONFIRM_MS without degradation (a relapse
+ * before that continues it); the WALL gets one notice at its start and one at its end with the duration, and at most one start notice
+ * per DEGRADED_WALL_MIN_GAP_MS (the end of a start that was not posted is not posted either).
+ */
+export const DEGRADED_RECOVERY_CONFIRM_MS = 10 * 60_000;
+export const DEGRADED_WALL_MIN_GAP_MS = 3 * 60 * 60_000;
+interface DegradedIncident { since: number; notifiedAt?: number; walled?: boolean; clearSince?: number; lastWallAt?: number }
+
+function duration(ms: number): string {
+  const minutes = Math.max(0, Math.round(ms / 60_000));
+  return minutes >= 60 ? `${Math.floor(minutes / 60)} h ${minutes % 60} min` : `${minutes} min`;
+}
 
 export interface DegradedAlarmHooks {
   notify?: (text: string) => Promise<void>;
@@ -64,8 +78,8 @@ export interface DegradedAlarmHooks {
 /**
  * WATCHOVERLOAD0328 (prod 12.12: the watch timed out 300–540 stages an hour for hours and the owner saw one line in events_since): a
  * watch that is alive but overloaded, or whose published data is older than `watch.stale_alarm_s`, tells the owner once per incident
- * (desktop notice, journal, WALL) after `watch.degraded_alarm_min` minutes (old data: at once). The end of the incident is journaled.
- * Returns the alarm text when it was sent in this call.
+ * (desktop notice, journal, WALL) after `watch.degraded_alarm_min` minutes (old data: at once). The end of the incident is journaled
+ * and posted to the WALL with its duration (WALLNOISE0334). Returns the alarm text when it was sent in this call.
  */
 export async function watchDegradedAlarm(ctx: Context, overload: { since?: number | undefined; reason?: string | undefined }, hooks: DegradedAlarmHooks = {}): Promise<string | undefined> {
   if (ctx.runner.dryRun) return undefined;
@@ -77,21 +91,36 @@ export async function watchDegradedAlarm(ctx: Context, overload: { since?: numbe
   const degraded = overload.since !== undefined || health.verdict !== 'ok' || oldData;
   const file = watchDegradedIncidentPath(ctx.config);
   let incident: DegradedIncident | undefined;
-  try { incident = JSON.parse(fs.readFileSync(file, 'utf8')); } catch { /* no incident */ }
-  const save = (value: DegradedIncident) => {
+  let lastWallAt: number | undefined;
+  try {
+    const stored = JSON.parse(fs.readFileSync(file, 'utf8')) as Partial<DegradedIncident>;
+    if (Number.isFinite(stored.lastWallAt)) lastWallAt = stored.lastWallAt;
+    if (Number.isFinite(stored.since)) incident = stored as DegradedIncident;
+  } catch { /* no incident */ }
+  const save = (value: Partial<DegradedIncident>) => {
     fs.mkdirSync(path.dirname(file), { recursive: true });
     fs.writeFileSync(file, JSON.stringify(value));
   };
+  // Between incidents the file keeps only when the WALL last heard of one.
+  const close = () => lastWallAt === undefined ? fs.rmSync(file, { force: true }) : save({ lastWallAt });
   if (!degraded) {
     if (!incident) return undefined;
-    fs.rmSync(file, { force: true });
-    if (incident.notifiedAt !== undefined) {
-      const text = `Watch (${instanceName(ctx.config)}) znowu nadąża: dane świeże, bez przeciążenia (incydent od ${new Date(incident.since).toISOString()}).`;
-      await recordJournal(ctx, { kind: 'watch-recovered', text }).catch(() => undefined);
-    }
+    if (incident.notifiedAt === undefined) { close(); return undefined; }
+    if (incident.clearSince === undefined) { save({ ...incident, clearSince: now }); return undefined; }
+    if (now - incident.clearSince < DEGRADED_RECOVERY_CONFIRM_MS) return undefined;
+    close();
+    const text = `Watch (${instanceName(ctx.config)}) znowu nadąża: dane świeże, bez przeciążenia od ${new Date(incident.clearSince).toISOString()}; ` +
+      `incydent trwał ${duration(incident.clearSince - incident.since)} (od ${new Date(incident.since).toISOString()}).`;
+    await recordJournal(ctx, { kind: 'watch-recovered', text }).catch(() => undefined);
+    if (incident.walled) await hooks.post?.('Watch znowu nadąża', text).catch(() => undefined);
     return undefined;
   }
-  if (!incident || !Number.isFinite(incident.since)) save(incident = { since: overload.since ?? now });
+  if (!incident) save(incident = { since: overload.since ?? now, ...(lastWallAt !== undefined ? { lastWallAt } : {}) });
+  else if (incident.clearSince !== undefined) {
+    // A relapse within the confirmation period continues the incident: the owner was told, and nothing changed for them.
+    const { clearSince: _, ...continued } = incident;
+    save(incident = continued);
+  }
   if (incident.notifiedAt !== undefined) return undefined;
   const limitMs = (ctx.config.watch.degradedAlarmMin ?? 10) * 60_000;
   if (!oldData && now - incident.since < limitMs) return undefined;
@@ -104,9 +133,10 @@ export async function watchDegradedAlarm(ctx: Context, overload: { since?: numbe
   // DEGRADEDTEXT0331: only an overloaded watch holds new local starts (watchOverloadHold); old data alone does not.
   const text = `⚠ WATCH ZDEGRADOWANY (${instanceName(ctx.config)}) od ${minutes} min: ${parts.join('; ') || health.verdict}. Watch żyje i publikuje – nie restartuj go; ` +
     (overload.since !== undefined ? 'odciąż maszynę (agentctl queue pause, zamknij zbędne zadania). Nowe lokalne starty czekają.' : 'sprawdź obciążenie maszyny. Kolejka startuje zadania dalej.');
-  save({ ...incident, notifiedAt: now });
+  const wall = hooks.post !== undefined && (lastWallAt === undefined || now - lastWallAt >= DEGRADED_WALL_MIN_GAP_MS);
+  save({ ...incident, notifiedAt: now, ...(wall ? { walled: true, lastWallAt: now } : {}) });
   await hooks.notify?.(text).catch(() => undefined);
   await recordJournal(ctx, { kind: 'watch-degraded', text }).catch(() => undefined);
-  await hooks.post?.('Watch zdegradowany', text).catch(() => undefined);
+  if (wall) await hooks.post!('Watch zdegradowany', text).catch(() => undefined);
   return text;
 }

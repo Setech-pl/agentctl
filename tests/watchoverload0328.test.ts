@@ -123,6 +123,10 @@ it('WATCHOVERLOAD0328: the owner hears of a degraded watch once per incident (de
   assert.deepEqual([notices.length, posts], [1, ['Watch zdegradowany']]);
   publish(runner.now());
   await watchDegradedAlarm(ctx, {}, hooks);
+  // WALLNOISE0334: the end is confirmed after ten quiet minutes.
+  await runner.sleep(10 * 60_000);
+  publish(runner.now());
+  await watchDegradedAlarm(ctx, {}, hooks);
   assert.deepEqual(readJournal(config).map(entry => entry.kind), ['watch-degraded', 'watch-recovered']);
   // Data older than watch.stale_alarm_s raises the alarm at once, also without overload.
   publish(runner.now() - 400_000, true);

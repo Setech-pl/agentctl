@@ -49,6 +49,7 @@ export const QUARANTINE: QuarantineEntry[] = [];
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'WALLNOISE0334', fixedIn: '0.27.19', symptom: 'The watch posted "Watch zdegradowany" to the owner\'s WALL about once an hour: every brief recovery ended the incident, the next degradation opened a new one, and the end was never posted.', scenarios: [s('wallnoise0334.test.ts', '^WALLNOISE0334')] },
   { id: 'HOSTSTARVE0334', fixedIn: '0.27.19', symptom: 'PC starts waited for hours on "[pc] brak świeżej próbki hosta" while the watch was degraded: its host stages were shed and the queue refresh wrote no host sample while the local probe hung.', scenarios: [s('hoststarve0334.test.ts', '^HOSTSTARVE0334')] },
   { id: 'SSHLOCALE0334', fixedIn: '0.27.19', symptom: 'A start on a reachable PC was refused as "host pc unreachable: bash: warning: setlocale: LC_ALL: cannot change locale": ssh sent the Mac\'s LC_ALL to WSL, and a remote command that answered and then ran past its budget counted as an unreachable host.', scenarios: [s('sshlocale0334.test.ts', '^SSHLOCALE0334')] },
   { id: 'BOARDHANG0334', fixedIn: '0.27.19', symptom: 'The board inside tmux stopped refreshing for ~80 min (main thread idle in kevent): one refresh that never settled blocked every later refresh, with no sign of what it waited for.', scenarios: [s('boardhang0334.test.ts', '^BOARDHANG0334')] },
