@@ -49,6 +49,7 @@ export const QUARANTINE: QuarantineEntry[] = [];
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'RETRYADOPT0334', fixedIn: '0.27.19', symptom: 'HEMS-2-INT-76: a retried queue start failed with "task window already exists; inspect it instead of retrying" on the window of the task\'s own earlier start, with no command to resolve it.', scenarios: [s('retryadopt0334.test.ts', '^RETRYADOPT0334')] },
   { id: 'PROTECT0334', fixedIn: '0.27.19', symptom: '"Cannot protect event script: ~/.agentctl/tasks/merge-train-nc-3/codex-notify.sh": a resume\'s start-lock wait used up the one 30 s command budget it shared with the launch, so the chmod child process failed before it ran and the reason was dropped.', scenarios: [s('protect0334.test.ts', '^PROTECT0334')] },
   { id: 'TRASHMAC0334', fixedIn: '0.27.19', symptom: 'On macOS the residue of a failed start could not go to the Trash ("Trash unavailable: exit 1"): osascript/NSFileManager run by the watch from a detached tmux server ended without a word, and the task could not start again.', scenarios: [s('trashmac0334.test.ts', '^TRASHMAC0334')] },
   { id: 'LISTING0333', fixedIn: '0.27.18', symptom: 'A live remote listing outside the sampler (status, limits, peek) stored tmux\'s "no server running" as an empty window list, so limits and cached reads freed a waking host\'s slots.', scenarios: [s('host-tasks.test.ts', '^LISTING0333')] },

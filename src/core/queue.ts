@@ -23,6 +23,7 @@ import { commitStart, releaseStarts, reserveStarts, withStartLock } from './star
 import { watchOverloadHold } from './watch-load.ts';
 import { authorCheckoutBusy, authorTerminal, authorWaitReason, effectiveAfter, findAuthorRecord, repinReview, syncReviewLedger } from './review-gate.ts';
 import { queueFile as promptQueueFile } from './prompt-queue.ts';
+import { adoptRetryWindow } from './retry-window.ts';
 import { closeFailedStartWindow, keepFailedWindow, LaunchExited, saveStartFailureScreen, startFailureScreenFile } from './start-failure.ts';
 import { currentProcessStart, holderAlive, withFileLock } from './file-lock.ts';
 import { fileVersion } from './file-version.ts';
@@ -1723,15 +1724,16 @@ async function beginStart(ctx: Context, memory: QueueMemory, notifier: Notifier,
       if (entry.owner || config.quotas) spec.owner = entry.owner ?? DEFAULT_OWNER;
       // The review invariant (own report, own checkout) is checked by the door every agent window goes through (window-guard).
       if (entry.autoReview) spec.autoReview = entry.autoReview;
-      if (entry.reuse) {
-        if ((await ctx.tmux.windows()).some(w => w.plain === spec.window)) throw new AgentctlError(`${entry.task}: task window already exists; inspect it instead of retrying`);
+      // RETRYADOPT0334: a retry takes over the window of its own earlier start instead of refusing it; any other window is refused with the commands.
+      const adopted = entry.reuse && !entry.noAgent && await adoptRetryWindow(startCtx, { ...spec, agent: entry.agentOverride ?? spec.agent }) === 'adopted';
+      if (entry.reuse && !adopted) {
         if (!spec.host && !spec.reviewMode && spec.mergeBaseCheck !== 'candidate') {
           // Repair receipt-backed residue on each retry, outside the queue-wide admission lock.
           await recoverInterruptedWorktrees(ctx.runner, spec.repos);
           await checkRetryWorktrees(ctx.runner, spec.repos, { ctx, task: entry.task });
         }
       }
-      await newTasks(startCtx, [spec], {
+      if (!adopted) await newTasks(startCtx, [spec], {
         ...(entry.agentOverride ? { agent: entry.agentOverride } : {}),
         noSwitch: true,
         queueReservation: reservation,

@@ -2959,6 +2959,18 @@
       "tests/retain0291.test.ts"
     ]
   },
+  "RETRYADOPT0334": {
+    "rev": "v0.27.18",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "RETRYADOPT0334: a retry adopts the window of its own earlier start instead of refusing \"task window already exists\"",
+      "RETRYADOPT0334: a window whose ownership is not proven is refused with the exact commands to inspect and replace it",
+      "RETRYADOPT0334: a retry adopts the window of its own earlier start instead of refusing \"task window already exists\"",
+      "RETRYADOPT0334: a window whose ownership is not proven is refused with the exact commands to inspect and replace it"
+    ]
+  },
   "REVIEW0256-DOWNGRADE": {
     "rev": "v0.27.1",
     "outcome": "FAILS",
