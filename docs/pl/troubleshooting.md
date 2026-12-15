@@ -94,6 +94,8 @@ Sprawdź log watch i `agentctl events`. Zobaczysz etap, który się zatrzymał, 
 
 Właściciel dostaje jedną informację WALL „Watch wznowił pętlę etapów” na incydent: kolejne restarty, dopóki te same etapy się nie zakończyły, dopisują tylko linię do logu watch, a incydent kończy się, gdy każdy z jego etapów raz się zakończy. Konsultacja czekająca na naprawę (niepełna odpowiedź, brak bazy read-only, nieistniejący kanał `post_to`) nie zatrzymuje watch: jest zapisywana raz jako zdarzenie `CONSULT held: …`, a etap konsultacji działa dalej.
 
+Gdy proces nadrzędny zatrzymuje worker, którego pętla zdarzeń nie odpowiadała przez 10 minut („Watch: pętla zdarzeń nie odpowiadała przez 10 minut”), dziennik, wpis WALL i `watch.log` (obok konfiguracji) podają etapy, które worker zgłosił jako ostatnie, z czasem trwania każdego („Etapy w toku przy ostatnim sygnale”). Krótsze blokady trafiają do `<cache>/agentctl-watch.log` jako `watch event loop blocked N s; stages: …`, a etap trwający 5 s lub dłużej jako `watch <etap>: slow, done in N s`; blokada powtarzająca się w tym samym etapie wskazuje wywołanie synchroniczne do sprawdzenia (0.27.19).
+
 Przerwany start wraca do kolejki i wykorzystuje kompletne, zweryfikowane worktree. Watch zachowuje rozpoczęte dostarczanie promptu i odmawia użycia niepewnego checkoutu. Zapis MCP przerwany w trakcie wykonywania otrzymuje błąd z poleceniem sprawdzenia skutków i wykonania nowego podglądu. agentctl uruchamia Gita z komunikatami po angielsku (`LANGUAGE=en`), więc checkout przerwany przy polskim locale jest odzyskiwany jak każdy inny; starsza blokada o treści `inicjowanie` też jest rozpoznawana.
 
 ## Tablica się nie odświeża

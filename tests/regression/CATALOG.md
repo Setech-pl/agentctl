@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| WATCHBLOCK0334 | The parent stopped a watch whose event loop did not answer for 10 minutes and nothing named the stage that blocked it. | `tests/watchblock0334.test.ts` (`^WATCHBLOCK0334: the parent`) | 0.27.19 | fails on v0.27.18 (1 failing of 1) |
 | WALLNOISE0334 | The watch posted "Watch zdegradowany" to the owner's WALL about once an hour: every brief recovery ended the incident, the next degradation opened a new one, and the end was never posted. | `tests/wallnoise0334.test.ts` (`^WALLNOISE0334`) | 0.27.19 | fails on v0.27.18 (1 failing of 1) |
 | HOSTSTARVE0334 | PC starts waited for hours on "[pc] brak świeżej próbki hosta" while the watch was degraded: its host stages were shed and the queue refresh wrote no host sample while the local probe hung. | `tests/hoststarve0334.test.ts` (`^HOSTSTARVE0334`) | 0.27.19 | fails on v0.27.18 (1 failing of 1) |
 | SSHLOCALE0334 | A start on a reachable PC was refused as "host pc unreachable: bash: warning: setlocale: LC_ALL: cannot change locale": ssh sent the Mac's LC_ALL to WSL, and a remote command that answered and then ran past its budget counted as an unreachable host. | `tests/sshlocale0334.test.ts` (`^SSHLOCALE0334`) | 0.27.19 | fails on v0.27.18 (2 failing of 2) |

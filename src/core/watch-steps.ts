@@ -12,6 +12,8 @@ import { SleepMonitor, resumedText } from './watch-clock.ts';
 export const WATCH_STEP_TIMEOUT_MS = 20_000;
 export const WATCH_STALL_MS = 600_000;
 export const WATCH_IO_THREADS = '32';
+/** WATCHBLOCK0334: a stage that took this long is logged with its time, also when it finished within its budget. */
+export const WATCH_SLOW_STAGE_MS = 5_000;
 export class WatchStalled extends Error {}
 export type WatchStepObserver = <T>(name: string, work: () => Promise<T>) => Promise<T>;
 const clock: BudgetClock = {
@@ -23,12 +25,25 @@ const clock: BudgetClock = {
   },
 };
 
+let latest: WatchSteps | undefined;
+/** WATCHBLOCK0334: the stages of this process's watch now running, oldest first, as [name, started at (ms since the epoch)]. */
+export function runningWatchStages(): [string, number][] { return latest?.runningStages() ?? []; }
+
+/** "status collection (12 min 3 s), queue (4 s)": what ran, and for how long, at `now`. */
+export function describeStages(stages: readonly (readonly [string, number])[], now: number): string {
+  if (!stages.length) return 'none';
+  return stages.map(([name, since]) => {
+    const s = Math.max(0, Math.round((now - since) / 1000));
+    return `${name} (${s >= 60 ? `${Math.floor(s / 60)} min ${s % 60} s` : `${s} s`})`;
+  }).join(', ');
+}
+
 /** Skip late steps without starting another copy, or allowing a late snapshot to overwrite a newer one. */
 export class WatchSteps {
   private readonly observe: WatchStepObserver | undefined;
   /** WATCHHEALTH0305: tells a sleep of the machine from a stall (wall clock against the monotonic one). */
   readonly sleep: SleepMonitor;
-  constructor(observe?: WatchStepObserver, sleep: SleepMonitor = new SleepMonitor()) { this.observe = observe; this.sleep = sleep; }
+  constructor(observe?: WatchStepObserver, sleep: SleepMonitor = new SleepMonitor()) { this.observe = observe; this.sleep = sleep; latest = this; }
   private readonly running = new Map<string, number>();
   private readonly skipped = new Map<string, {since: number; count: number; promoted: number}>();
   private promotion = 0;
@@ -61,6 +76,8 @@ export class WatchSteps {
       .finally(() => { delete this.writing; });
     return this.writing;
   }
+
+  runningStages(): [string, number][] { return [...this.running].sort((a, b) => a[1] - b[1]); }
 
   /** When the step now running started; undefined when it is not running. */
   runningSince(name: string): number | undefined { return this.running.get(name); }
@@ -196,6 +213,11 @@ export class WatchSteps {
         return undefined;
       }
       heartbeat('done', at);
+      const took = ctx.runner.now() - at;
+      if (took >= WATCH_SLOW_STAGE_MS && !ctx.runner.dryRun) {
+        try { fs.mkdirSync(path.dirname(log), { recursive: true }); fs.appendFileSync(log, `${new Date(ctx.runner.now()).toISOString()}  watch ${name}: slow, done in ${(took / 1000).toFixed(1)} s\n`); }
+        catch { /* the log is diagnostics only */ }
+      }
       return result;
     } catch (error) {
       heartbeat('skipped', at, errorMessage(error));
