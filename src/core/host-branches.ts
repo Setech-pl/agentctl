@@ -1,3 +1,4 @@
+import { sshEnv } from './host-ssh.ts';
 import fs from 'node:fs';
 import type { Context } from './context.ts';
 import type { ResolvedRepo } from './spec.ts';
@@ -8,8 +9,9 @@ import { shellLine } from './util.ts';
 
 const timeoutMs = 8_000;
 const ssh = ['-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=5'];
+// SSHLOCALE0334: git's ssh must not send the Mac's locale either.
 const gitEnvironment = (args: string[] = []) => ({
-  ...process.env,
+  ...sshEnv(process.env),
   GIT_TERMINAL_PROMPT: '0',
   GIT_SSH_COMMAND: shellLine('ssh', [...ssh, ...args]),
 });

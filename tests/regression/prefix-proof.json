@@ -3239,6 +3239,18 @@
       "SPEED0278-FOOTER: preamble, agent text and codex/… branch names on screen give no speed reading"
     ]
   },
+  "SSHLOCALE0334": {
+    "rev": "v0.27.18",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "SSHLOCALE0334: remote calls never send the Mac's LANG/LC_* (the WSL bash warned on every call and the start was refused as unreachable)",
+      "SSHLOCALE0334: only ssh's own failure",
+      "SSHLOCALE0334: remote calls never send the Mac's LANG/LC_* (the WSL bash warned on every call and the start was refused as unreachable)",
+      "SSHLOCALE0334: only ssh's own failure"
+    ]
+  },
   "SSHPROBE0299": {
     "rev": "v0.27.10",
     "outcome": "FAILS",

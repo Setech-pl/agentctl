@@ -1,3 +1,4 @@
+import { sshEnv } from './host-ssh.ts';
 import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
@@ -40,7 +41,7 @@ function hostRsync(ctx: Context, name: string) {
   const ssh = shellLine('ssh', ['-p', String(host.port), '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=5',
     ...(host.identityFile ? ['-i', host.identityFile] : [])]);
   const run = async (from: string, to: string) => {
-    const result = await ctx.runner.exec('rsync', [...options, '--max-size', String(ctx.config.perf.maxArtifactBytes), '-e', ssh, '--', from, to], { timeoutMs: ctx.config.git.timeoutS * 1000 });
+    const result = await ctx.runner.exec('rsync', [...options, '--max-size', String(ctx.config.perf.maxArtifactBytes), '-e', ssh, '--', from, to], { timeoutMs: ctx.config.git.timeoutS * 1000, env: sshEnv(process.env) });
     if (result.code !== 0) throw new AgentctlError(`perf: rsync failed (exit ${result.code}): ${result.stderr.trim()}`);
   };
   return { run, address: (dir: string) => `${host.ssh}:${dir}/` };

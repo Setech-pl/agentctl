@@ -92,10 +92,24 @@ export function probeTimedOut(stderr: string): boolean {
   return /(?:^|\n)ETIMEDOUT (?:after \d+ms|or interrupted before launch)/.test(stderr);
 }
 
-async function runSsh(runner: Runner, args: string[], timeoutMs: number, options: ExecOptions): Promise<HostRunResult> {
-  const result = await runner.exec('ssh', args, { ...options, timeoutMs, readOnly: options.readOnly ?? false });
+/**
+ * SSHLOCALE0334: the environment of ssh without LANG, LANGUAGE and LC_*. ssh's usual `SendEnv LANG LC_*` (the macOS default) sent the
+ * Mac's locale, here the LC_ALL=en_US.UTF-8 that agentctl itself gives tmux (and so the watch window), to a WSL host that has no such
+ * locale: every remote shell printed "bash: warning: setlocale: LC_ALL: cannot change locale", and that text became the "detail" of a
+ * refused start (LOAD-HANG-OBSTACLES-1, "host pc unreachable"). The remote shell keeps its own locale.
+ */
+export function sshEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  return Object.fromEntries(Object.entries(env).filter(([key]) => key !== 'LANG' && key !== 'LANGUAGE' && !key.startsWith('LC_')));
+}
+
+async function runSsh(runner: Runner, args: string[], timeoutMs: number, options: ExecOptions, probe = false): Promise<HostRunResult> {
+  const result = await runner.exec('ssh', args, { ...options, env: sshEnv(options.env ?? process.env), timeoutMs, readOnly: options.readOnly ?? false });
   const timedOut = probeTimedOut(result.stderr);
-  if (result.code !== 255 && !timedOut && !(result.code === 127 && /spawn ssh.*ENOENT/.test(result.stderr))) return { ...result, state: 'reachable', timedOut: false };
+  // SSHLOCALE0334: unreachable means ssh's own failure (exit 255), no ssh at all, or a connection that never answered in time. A command
+  // that the remote side already answered (stdout came back) and that then ran past its local budget is a slow command on a reachable
+  // host, never an unreachable one. What stderr says never makes a host unreachable; it only tells the kind of an ssh failure.
+  const answered = timedOut && !probe && result.stdout.length > 0;
+  if (answered || result.code !== 255 && !timedOut && !(result.code === 127 && /spawn ssh.*ENOENT/.test(result.stderr))) return { ...result, state: 'reachable', timedOut };
   return { ...result, state: classifySshFailure(result.stderr, timedOut), timedOut };
 }
 
@@ -117,7 +131,7 @@ function rotateSocket(hostName: string, socket: string, env: NodeJS.ProcessEnv):
 export async function pingHost(runner: Runner, name: string, host: HostConfig, env: NodeJS.ProcessEnv = process.env): Promise<HostRunResult> {
   if (!runner.dryRun) await runner.mkdir(sshSocketDir(env));
   const socket = sshSocketPath(name, env);
-  const ping = (controlPath: string | null, timeoutMs: number) => runSsh(runner, connectionArgs(host, 'true', controlPath), timeoutMs, { readOnly: true });
+  const ping = (controlPath: string | null, timeoutMs: number) => runSsh(runner, connectionArgs(host, 'true', controlPath), timeoutMs, { readOnly: true }, true);
   const mux = await ping(socket, fs.existsSync(socket) ? SSH_MUX_PING_TIMEOUT_MS : SSH_PING_TIMEOUT_MS);
   if (mux.state === 'reachable' && mux.code === 0) return mux;
   const direct = await ping(null, SSH_PING_TIMEOUT_MS);
@@ -135,5 +149,5 @@ export async function pingHost(runner: Runner, name: string, host: HostConfig, e
 export async function closeHostConnection(runner: Runner, hostName: string, host: HostConfig, env: NodeJS.ProcessEnv = process.env): Promise<void> {
   const target = host.ssh;
   const args = sshArgs(hostName, host, '', env);
-  await runner.exec('ssh', [...args.slice(0, args.length - 1), '-O', 'exit', target], { readOnly: false });
+  await runner.exec('ssh', [...args.slice(0, args.length - 1), '-O', 'exit', target], { readOnly: false, env: sshEnv(env) });
 }
