@@ -27,8 +27,7 @@ import { deliverPendingPrompt } from './prompt-delivery.ts';
 import { overloadTick } from './overload.ts';
 import { collectDisk, diskTick, refreshHostHealth, type DiskReport } from './disk.ts';
 import { autoGcIdle, hostAutoGc } from './auto-gc.ts';
-import { WATCH_STEP_TIMEOUT_MS, WatchStalled, WatchSteps, runningWatchStages, type WatchStepObserver } from './watch-steps.ts';
-import { LoopBlockMonitor } from './watch-block.ts';
+import { WATCH_STEP_TIMEOUT_MS, WatchStalled, WatchSteps, type WatchStepObserver } from './watch-steps.ts';
 import { SHEDDABLE_STAGES as SHED_LIST, WatchLoad, saveWatchLoad } from './watch-load.ts';
 import { watchDegradedAlarm } from './watch-alarm.ts';
 import { withLocationMemo } from './links.ts';
@@ -870,11 +869,8 @@ export async function runWatch(ctx: Context, notifier: Notifier, opts: WatchOpti
   if (insideTmux) await applyInstanceLabel(ctx).catch(() => undefined);
   const titleOut = opts.titleOutput ?? (process.stdout.isTTY && !ctx.runner.dryRun ? process.stdout : undefined);
   const restoreTitle = titleOut ? await beginTitle(ctx, titleOut, packageVersion(), 'watch', insideTmux) : undefined;
-  // WATCHBLOCK0334: a synchronous call that holds the event loop is logged with the stages it ran in.
-  const stopBlockMonitor = ctx.runner.dryRun ? undefined
-    : new LoopBlockMonitor(line => { void ctx.runner.appendFile(watchLogPath(ctx), `${line}\n`).catch(() => undefined); }, runningWatchStages).start();
   try { await watchLoop(ctx, notifier, opts); }
-  finally { stopBlockMonitor?.(); await restoreTitle?.(); }
+  finally { await restoreTitle?.(); }
 }
 
 /**

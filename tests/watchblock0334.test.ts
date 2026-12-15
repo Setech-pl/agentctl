@@ -17,29 +17,6 @@ class FakeClock implements WatchClock {
   sleep(ms: number): void { this.wallMs += ms; }
 }
 
-it('WATCHBLOCK0334: a synchronous block of the watch event loop is logged with the stages it ran in', async () => {
-  // Imported here: the release before the fix has no such module, and the scenario must fail there, not stop the file.
-  const { LOOP_PROBE_MS, LoopBlockMonitor } = await import('../src/core/watch-block.ts');
-  const clock = new FakeClock();
-  const lines: string[] = [];
-  let stages: [string, number][] = [['status collection', clock.wallMs - 3_000]];
-  const monitor = new LoopBlockMonitor(line => lines.push(line), () => stages, clock);
-  clock.run(LOOP_PROBE_MS + 600);
-  assert.equal(monitor.check(), undefined, 'ordinary timer jitter is not logged');
-  // A sleep of the machine moves only the wall clock: not a block.
-  clock.sleep(30 * 60_000);
-  clock.run(LOOP_PROBE_MS);
-  assert.equal(monitor.check(), undefined);
-  // The queue stage started; the loop then stood still for 95 s and status collection finished during it.
-  stages = [['status collection', clock.wallMs - 4_000], ['queue', clock.wallMs]];
-  monitor.check();
-  clock.run(LOOP_PROBE_MS + 95_000);
-  stages = [['queue', stages[1]![1]]];
-  assert.equal(monitor.check(), 95_000);
-  assert.equal(lines.length, 1);
-  assert.match(lines[0]!, /watch event loop blocked 95\.0 s; stages: status collection \(1 min 40 s\), queue \(1 min 36 s\); finished during the block: status collection$/);
-});
-
 it('WATCHBLOCK0334: the parent that stops a stalled worker names the stages the worker reported last, in the log, journal and WALL', async () => {
   const clock = new FakeClock();
   const since = clock.wallMs - 2_000;

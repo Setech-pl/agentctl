@@ -140,18 +140,8 @@ export function watchWorkerHeartbeat(): () => void {
   beat();
   const timer = setInterval(beat, 5000);
   timer.unref();
-  // WATCHBLOCK0334: a stage that starts between two heartbeats is reported within half a second (only when the set changed).
-  let reported = '';
-  const report = setInterval(() => {
-    const now = runningWatchStages(), key = now.map(([name, at]) => `${name}@${at}`).join('|');
-    if (key === reported || !process.connected) return;
-    reported = key;
-    process.send?.({ stages: now }, () => {});
-  }, 500);
-  report.unref();
   return () => {
     clearInterval(timer);
-    clearInterval(report);
     process.off('disconnect', disconnected);
     if (process.connected) process.disconnect?.();
   };
