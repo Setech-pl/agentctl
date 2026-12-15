@@ -96,6 +96,10 @@ The owner gets one WALL info "Watch wznowił pętlę etapów" per stall incident
 
 Interrupted starts return to the queue and reuse a complete, verified worktree. agentctl runs Git with English messages (`LANGUAGE=en`), so a checkout interrupted under a Polish locale is recovered like any other; an older lock text `inicjowanie` is recognised too. Watch retains an existing prompt delivery and refuses unsafe checkout residue. An MCP write that stopped while applying is marked failed with instructions to check the result and preview again.
 
+## The board does not refresh
+
+When a board refresh waits longer than 5 s, the line above the list says what it waits for (`czekam na: zbieranie stanu zadań (tmux, Git) (12 s)`), and a key action shows `czekam na: <action> <TASK>…` until it ends. After 60 s the board stops waiting for that refresh and refreshes on; at most two such stuck refreshes are left behind. `board.log` (next to `config.yaml`) records each resize (`board resize 80x24 -> 200x50`, e.g. after attaching to a board made in a detached session), every refresh or key action that took 2 s or longer, and every stall and abandoned refresh with what it waited for.
+
 ## Recover disk space from old Trash entries
 
 `agentctl gc --purge-trash` lists candidates and their original paths. Review them, then run `agentctl gc --purge-trash --apply` and confirm. MCP uses `purge_trash: true` with a preview and confirmation token. GC reports the net gain in available filesystem blocks. Concurrent disk use can affect the reported number.

@@ -96,6 +96,10 @@ Właściciel dostaje jedną informację WALL „Watch wznowił pętlę etapów�
 
 Przerwany start wraca do kolejki i wykorzystuje kompletne, zweryfikowane worktree. Watch zachowuje rozpoczęte dostarczanie promptu i odmawia użycia niepewnego checkoutu. Zapis MCP przerwany w trakcie wykonywania otrzymuje błąd z poleceniem sprawdzenia skutków i wykonania nowego podglądu. agentctl uruchamia Gita z komunikatami po angielsku (`LANGUAGE=en`), więc checkout przerwany przy polskim locale jest odzyskiwany jak każdy inny; starsza blokada o treści `inicjowanie` też jest rozpoznawana.
 
+## Tablica się nie odświeża
+
+Gdy odświeżenie tablicy czeka dłużej niż 5 s, wiersz nad listą mówi, na co czeka (`czekam na: zbieranie stanu zadań (tmux, Git) (12 s)`), a akcja klawisza pokazuje `czekam na: <akcja> <ZADANIE>…`, dopóki się nie skończy. Po 60 s tablica przestaje czekać na to odświeżenie i odświeża dalej; zostawia najwyżej dwa takie zablokowane odświeżenia. `board.log` (obok `config.yaml`) zapisuje każdą zmianę rozmiaru (`board resize 80x24 -> 200x50`, np. po podłączeniu do tablicy utworzonej w odłączonej sesji), każde odświeżenie lub akcję klawisza trwające 2 s lub dłużej oraz każde zablokowanie i porzucone odświeżenie z tym, na co czekało.
+
 ## Odzyskiwanie miejsca ze starych wpisów w koszu
 
 `agentctl gc --purge-trash` pokazuje kandydatów i pierwotne ścieżki. Przejrzyj listę, wykonaj `agentctl gc --purge-trash --apply` i potwierdź. W MCP ustaw `purge_trash: true` i użyj podglądu oraz tokena potwierdzenia. GC pokazuje przyrost dostępnych bloków systemu plików. Równoległe zapisy mogą zmienić wynik pomiaru.

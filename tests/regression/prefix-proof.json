@@ -245,6 +245,18 @@
       "BOARDHANG0325-CWD: from a deleted cwd the bin moves to $HOME with one notice line, and Ink's stack-utils still loads"
     ]
   },
+  "BOARDHANG0334": {
+    "rev": "v0.27.18",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "BOARDHANG0334: a board refresh that never settles is reported, then abandoned, and the board refreshes on",
+      "BOARDHANG0334: at most two stuck refreshes are left behind; then the board keeps saying it waits instead of piling up",
+      "BOARDHANG0334: a board refresh that never settles is reported, then abandoned, and the board refreshes on",
+      "BOARDHANG0334: at most two stuck refreshes are left behind; then the board keeps saying it waits instead of piling up"
+    ]
+  },
   "BOARDIDLE0318": {
     "rev": "v0.27.13",
     "outcome": "FAILS",

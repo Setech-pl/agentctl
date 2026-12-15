@@ -2,6 +2,7 @@ import { BoardDisk, BoardLimits } from './header.ts';
 import { providerHoldFile, readProviderHoldState } from '../core/provider-hold.ts';
 import type { RefreshClock } from './refresh-scheduler.ts';
 import { RefreshScheduler } from './refresh-scheduler.ts';
+import { appendTimingLog, startLogPath } from '../core/boardstart.ts';
 import { collectDisk, refreshDiskFreeSpace } from '../core/disk.ts';
 import { watchHealth } from '../core/watch-health.ts';
 import fs from 'node:fs';
@@ -178,6 +179,11 @@ export interface BoardRuntime {
   source?: BoardSource;
 }
 
+/** BOARDHANG0334: a refresh this slow is logged; past BOARD_STALL_MS the board says what it waits for; past BOARD_ABANDON_MS it stops waiting. */
+export const BOARD_SLOW_MS = 2000;
+export const BOARD_STALL_MS = 5000;
+export const BOARD_ABANDON_MS = 60_000;
+
 export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArgv | undefined; runtime?: BoardRuntime | undefined }): React.ReactElement {
   const { ctx, insideTmux, self } = props;
   props.runtime?.rendered?.();
@@ -188,6 +194,10 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
   const [state, setState] = useState<BoardState>(() => initialBoardState(size.columns, size.rows));
   const current = useRef(state);
   const [watchAge, setWatchAge] = useState<{text: string; stale: boolean} | null>(null);
+  /** BOARDHANG0334: what a slow refresh waits for ("czekam na …"); shown in place of the watch diagnostics line. */
+  const [waiting, setWaiting] = useState<string | null>(null);
+  const boardLog = startLogPath(ctx.config, 'board');
+  const lastSize = useRef<string | null>(null);
   const update = (fn: (s: BoardState) => BoardState): void => {
     current.current = fn(current.current);
     setState(current.current);
@@ -217,7 +227,13 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
     return () => { mounted.current = false; pendingView.current = null; if (noticeTimer.current !== undefined) timers.clear(noticeTimer.current); };
   }, []);
 
-  useEffect(() => update((s) => withSize(s, size.columns, size.rows)), [size.columns, size.rows]);
+  useEffect(() => {
+    // BOARDHANG0334: a board made in a detached session starts at 80x24; the log shows whether the attach resized it.
+    const now = `${size.columns}x${size.rows}`;
+    if (lastSize.current !== null && lastSize.current !== now && !props.runtime) appendTimingLog(boardLog, `board resize ${lastSize.current} -> ${now}`);
+    lastSize.current = now;
+    update((s) => withSize(s, size.columns, size.rows));
+  }, [size.columns, size.rows]);
 
   useEffect(() => {
     let stopped = false;
@@ -248,8 +264,9 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
     };
     updateDiagnostics();
     const configStore = new ConfigStore(() => loadGlobalConfig(path.dirname(ctx.config.path), ctx.runner.now()), ctx.config);
-    const scheduler = new RefreshScheduler(async () => {
+    const scheduler: RefreshScheduler = new RefreshScheduler(async () => {
       const started = performance.now();
+      scheduler.stage = 'konfiguracja';
       const config = configStore.refresh(ctx.runner.now()).config;
       if (ctx.config !== config) {
         const warningChanged = ctx.config.reloadWarning !== config.reloadWarning;
@@ -260,7 +277,8 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
       // detailed only while their section is listed (the `a` key).
       const manual = manualRefresh.current;
       manualRefresh.current = false;
-      const loaded = await source.current.load(ctx, cache.current, { selected: current.current.selected, previewLines: PREVIEW_LINES, deepClosed: current.current.showHidden, manual });
+      scheduler.stage = 'dane tablicy';
+      const loaded = await source.current.load(ctx, cache.current, { selected: current.current.selected, previewLines: PREVIEW_LINES, deepClosed: current.current.showHidden, manual, stage: label => { scheduler.stage = label; } });
       const snap = loaded.snap;
       lastBoardRefresh = ctx.runner.now();
       lastRefreshMs.current = performance.now() - started;
@@ -278,7 +296,23 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
       else if (!stopped && wallBadgeDue(wallReadAt.current, now)) { wallReadAt.current = now; loadWall(true); }
     }, () => boardNextRefreshMs(boardRefreshMs(current.current.rows), props.runtime ? 0 : lastRefreshMs.current, props.runtime ? 0 : Date.now() - lastKeyAt.current), (e) => {
       if (!stopped) update((s) => withLoadError(s, errorMessage(e).split('\n')[0] as string));
-    }, props.runtime?.clock);
+    }, props.runtime?.clock, {
+      stallMs: BOARD_STALL_MS, abandonMs: BOARD_ABANDON_MS, now: () => props.runtime?.now() ?? Date.now(),
+      onStall: (elapsed, stage) => {
+        if (stopped) return;
+        const text = `czekam na: ${stage} (${Math.round(elapsed / 1000)} s)`;
+        setWaiting(text);
+        if (elapsed > 0 && elapsed <= BOARD_STALL_MS) appendTimingLog(boardLog, `board refresh waits for ${stage} (${elapsed} ms)`);
+      },
+      onAbandon: (elapsed, stage) => {
+        if (!stopped) setWaiting(`przestałem czekać na: ${stage} po ${Math.round(elapsed / 1000)} s; odświeżam dalej`);
+        appendTimingLog(boardLog, `board refresh abandoned after ${elapsed} ms waiting for ${stage}; refreshing on`);
+      },
+      onSettled: (elapsed, stage, abandoned) => {
+        if (!stopped && !abandoned) setWaiting(null);
+        if (elapsed >= BOARD_SLOW_MS) appendTimingLog(boardLog, `board refresh took ${elapsed} ms (last stage: ${stage})${abandoned ? ' after it was abandoned' : ''}`);
+      },
+    });
     refreshNow.current = (manual = false) => {
       if (manual) { manualRefresh.current = true; source.current.invalidate(current.current.selected); }
       scheduler.request();
@@ -372,8 +406,14 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
     if (actionRunning.current) return;
     actionRunning.current = true;
     void (async () => {
-      update((s) => withBusy(s, 'working…'));
-      const notice = await runBoardEffect(ctx.runner, ctx.config, effect, { insideTmux, self });
+      // BOARDHANG0334: the busy line names what the key waits for; a slow action is logged with its duration.
+      const what = `${effect.type}${'task' in effect && typeof effect.task === 'string' ? ` ${effect.task}` : ''}`;
+      const began = Date.now();
+      update((s) => withBusy(s, `czekam na: ${what}…`));
+      const notice = await runBoardEffect(ctx.runner, ctx.config, effect, { insideTmux, self }).finally(() => {
+        const took = Date.now() - began;
+        if (took >= BOARD_SLOW_MS && !props.runtime) appendTimingLog(boardLog, `board key action ${what} took ${took} ms`);
+      });
       if (!mounted.current) return;
       update((s) => withBusy(showNotice(s, notice), null));
       if (noticeTimer.current !== undefined) timers.clear(noticeTimer.current);
@@ -399,7 +439,7 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
   const configLines = configParts ? configParts.slice(1) : configWarning ? [configWarning] : [];
   const configBanner = configLines.map((text, index) => h(Text, { key: `config-${index}`, color: 'yellow', wrap: 'truncate-end' }, text));
   const configBannerHeight = configLines.length + (state.banners?.length ?? 0);
-  const rowsForBody = Math.max(3, state.height - 5 - panel.length - (mline ? 1 : 0) - (state.disk ? 1 : 0) - (watchAge ? 1 : 0) - (limitBanner ? 1 : 0) - configBannerHeight);
+  const rowsForBody = Math.max(3, state.height - 5 - panel.length - (mline ? 1 : 0) - (state.disk ? 1 : 0) - (watchAge || waiting ? 1 : 0) - (limitBanner ? 1 : 0) - configBannerHeight);
   const previewRoom = Math.max(1, rowsForBody - (state.preview?.model ? 3 : 1));
   useInput((input, key) => {
     // BOARDCPU0292: a key after an unattended stretch refreshes at once and restores the normal cadence.
@@ -424,7 +464,8 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
   );
   const diskBox = state.disk ? h(BoardDisk, {disk: state.disk}) : null;
   const limitsBox = h(BoardLimits, {config: ctx.config});
-  const watchBox = watchAge ? h(Text, { ...(watchAge.stale ? {color: 'yellow'} : {dimColor: true}), wrap: 'truncate-end' }, watchAge.text) : null;
+  const diagnostic = waiting ? { text: waiting, stale: true } : watchAge;
+  const watchBox = diagnostic ? h(Text, { ...(diagnostic.stale ? {color: 'yellow'} : {dimColor: true}), wrap: 'truncate-end' }, diagnostic.text) : null;
   const managerBox = mline ? (mline.selected
     ? h(Selection, { content: mline.text, width: layout.listWidth, style: listStyle })
     : h(Text, { wrap: 'truncate-end', ...(mline.dim ? { dimColor: true } : { color: 'cyan' }) }, mline.text)) : null;

@@ -219,6 +219,8 @@ export interface BoardLoadRequest {
   deepClosed?: boolean;
   /** A user action asked for this refresh: a stale or missing snapshot may get one (rate-limited) collection. */
   manual?: boolean;
+  /** BOARDHANG0334: names what the load waits for next (the board shows it when a refresh stalls). */
+  stage?: (label: string) => void;
 }
 
 export interface BoardLoad {
@@ -284,7 +286,9 @@ export class BoardSource {
     if (!fresh && ((c === undefined && !publishing) || (deep && !c?.deep && !publishing) || manual)) {
       if (c !== undefined && manual) this.manualAt = now;
       this.stats.collections++;
+      req.stage?.('zbieranie stanu zadań (tmux, Git)');
       const snap = await this.deps.collect(ctx, req.selected, cache, req.previewLines ?? PREVIEW_LINES, { deepClosed: deep });
+      req.stage?.('lista okien tmux');
       this.collected = { at: now, snap, live: await liveWindows(ctx, snap.rows), deep };
       // The collection asked Git for every row: its answer for the detail row is the cached detail until that row's files change.
       const target = detailTarget(snap.rows, req.selected);
@@ -292,6 +296,7 @@ export class BoardSource {
       if (target && record && target.progress !== undefined) this.details.set(target.task, { identity: progressIdentity(ctx.config, record, this.records.stamp(ctx.config, target.windowName)), progress: target.progress });
       return { snap, source: 'collected', archivedHidden: 0 };
     }
+    req.stage?.('szczegóły zadania (Git, transkrypt)');
     if (watch && (fresh || !this.collected || watch.at > this.collected.at)) {
       return { ...(await this.assemble(ctx, req, watch.rows, watch.live, watch.disk, true)), source: fresh ? 'watch' : 'stale' };
     }
