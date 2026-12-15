@@ -374,6 +374,44 @@ export async function refreshHostHealth(ctx: Context, forceSample = false, budge
     void planRemoteGc(ctx, {}, 7 * 86400_000, undefined, due).catch(() => undefined).finally(() => remoteGcPlanning.delete(key));
   }
 }
+/** HOSTSTARVE0334: a start samples its own host at most this often, and waits for that sample at most HOST_START_SAMPLE_BUDGET_MS. */
+export const HOST_START_SAMPLE_EVERY_MS = 30_000;
+export const HOST_START_SAMPLE_BUDGET_MS = 12_000;
+const startSampled = new Map<string, number>();
+const startSampling = new Map<string, Promise<boolean>>();
+
+/**
+ * HOSTSTARVE0334: in degraded mode the watch sheds its host stages ("remote host samples", "host sampling"), and the queue's own refresh
+ * samples the local machine and every host together, only for some entries and at most every 30 s; on 15.12 PC starts waited for hours
+ * on "[pc] brak świeżej próbki hosta". A start held for exactly that takes its own sample of only the hosts it waits for: bounded
+ * (HOST_START_SAMPLE_BUDGET_MS, then the start just waits for the next tick), at most every HOST_START_SAMPLE_EVERY_MS per host, never
+ * in the start lock, merged into the hosts cache without touching other hosts' samples. Returns true when a fresh sample was written.
+ */
+export async function sampleHostsForStart(ctx: Context, hold: string): Promise<boolean> {
+  if (ctx.runner.dryRun) return false;
+  const names = [...hold.matchAll(/\[([^\]]+)\] brak świeżej próbki (?:możliwości )?hosta/g)].map(m => m[1]!).filter(name => name !== 'local' && ctx.config.hosts[name]);
+  const results = await Promise.all([...new Set(names)].map(name => {
+    const key = `${ctx.config.path}\0${name}`;
+    const running = startSampling.get(key);
+    if (running) return running;
+    if (ctx.runner.now() - (startSampled.get(key) ?? -Infinity) < HOST_START_SAMPLE_EVERY_MS) return Promise.resolve(false);
+    startSampled.set(key, ctx.runner.now());
+    const sample = (async () => {
+      const [health] = await probeHosts(ctx.runner, { [name]: ctx.config.hosts[name]! }, ctx.config, { timeoutMs: 5000 });
+      if (!health) return false;
+      const others = (readHostsCache(process.env, ctx.runner.now())?.hosts ?? []).filter(host => host.name !== name);
+      await writeHostsCache(ctx.runner, [...others, health]);
+      return true;
+    })().catch(() => false);
+    let timer: NodeJS.Timeout | undefined;
+    const bounded = Promise.race([sample, new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), HOST_START_SAMPLE_BUDGET_MS); timer.unref?.(); })])
+      .finally(() => { clearTimeout(timer); startSampling.delete(key); });
+    startSampling.set(key, bounded);
+    return bounded;
+  }));
+  return results.some(Boolean);
+}
+
 interface StartVolume { target: string; floor: number; label: string }
 
 function stateVolumes(config: Context['config']): StartVolume[] {

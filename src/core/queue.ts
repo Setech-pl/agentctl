@@ -6,7 +6,7 @@ import { choosePlacement } from './placement.ts';
 import { baseRouteLines } from './base-reach.ts';
 import { exclusivePerf } from './perf-spec.ts';
 import { perfExpired, perfScheduleHold } from './perf-queue.ts';
-import { refreshHostHealth } from './disk.ts';
+import { refreshHostHealth, sampleHostsForStart } from './disk.ts';
 import { linkBaseWarnings } from './links.ts';
 import { checkHostLimit } from './host-limits.ts';
 import { collectMachine } from './machine.ts';
@@ -1644,6 +1644,12 @@ async function beginStart(ctx: Context, memory: QueueMemory, notifier: Notifier,
       await opts.log?.(`queue: ${initial.task} ${diskHold}`);
     }
     return undefined;
+  }
+  // HOSTSTARVE0334: a start held only by an old sample of its host samples that host itself (bounded, outside the start lock), so the
+  // shed host stages of a degraded watch never starve remote starts; the claim below reads the fresh sample.
+  if (initial.host || initial.placement) {
+    const pre = queuePlacement(config, initial, [], readQueue(config), opts.rows ?? [], ctx.runner.now());
+    if (pre.hold && /brak świeżej próbki (?:możliwości )?hosta/.test(pre.hold) && await sampleHostsForStart(ctx, pre.hold)) await opts.log?.(`queue: ${initial.task}: own host sample taken (${pre.hold})`);
   }
   // WATCHOVERLOAD0328: no new local start while the watch is overloaded (stage timeouts, memory pressure); a start on another host goes on.
   const overload = initial.host ? undefined : watchOverloadHold(config, ctx.runner.now());

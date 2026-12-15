@@ -1323,6 +1323,16 @@
       "HOSTGCRECOVER0319: GC follows the current probe even with an older offline task connection"
     ]
   },
+  "HOSTSTARVE0334": {
+    "rev": "v0.27.18",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "HOSTSTARVE0334: a PC start held by an old host sample takes its own bounded sample instead of waiting for the shed watch stages",
+      "HOSTSTARVE0334: a PC start held by an old host sample takes its own bounded sample instead of waiting for the shed watch stages"
+    ]
+  },
   "HOTFIX0263-DISK": {
     "rev": "v0.26.0",
     "outcome": "FAILS",
