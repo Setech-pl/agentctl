@@ -106,9 +106,67 @@ function safeItem(target: string, original: string, expected: string): boolean {
 function findMoved(original: string, expected: string): string | undefined {
   for (const root of new Set(trashRoots(original))) {
     if (!safeRoot(root)) continue;
-    const target = fs.readdirSync(root).map(name => path.join(root, name)).find(file => identity(file) === expected);
+    let names: string[];
+    // TRASHMAC0334: without Full Disk Access macOS refuses to list ~/.Trash (EPERM); that root is then just not searched.
+    try { names = fs.readdirSync(root); } catch { continue; }
+    const target = names.map(name => path.join(root, name)).find(file => identity(file) === expected);
     if (target) return target;
   }
+}
+
+async function gioTrash(ctx: Context, original: string, owned: string): Promise<string> {
+  const result = await ctx.runner.exec('gio', ['trash', '--', original], { timeoutMs: 30_000 });
+  if (result.code !== 0) throw new Error(`Trash unavailable: ${result.stderr.trim() || `exit ${result.code}`}`);
+  const target = findMoved(original, owned);
+  if (!target || !safeItem(target, original, owned)) throw new Error('Cannot verify the resulting Trash path; left in Trash');
+  return target;
+}
+
+/** A name Finder would accept in ~/.Trash that never replaces an item already there. */
+function uniqueTrashName(original: string): string {
+  const stamp = new Date().toISOString().replace(/[:T]/g, '.').replace(/\..{4}Z$/, '');
+  return `${path.basename(original)} ${stamp} ${randomUUID().slice(0, 8)}`;
+}
+
+const JXA_TRASH = 'ObjC.import("Foundation"); function run(argv) { const url = $.NSURL.fileURLWithPath(argv[0]); const moved = Ref(), error = Ref(); if (!$.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError(url, moved, error)) throw Error(ObjC.unwrap(error[0].localizedDescription)); return ObjC.unwrap(moved[0].absoluteString); }';
+
+/**
+ * TRASHMAC0334: the residue of a failed start on macOS (FORT-INT-3, 0.27.18) was moved only through `osascript -l JavaScript` and
+ * NSFileManager. Run by the watch from a detached tmux server, that process ended without a word ("Trash unavailable: exit 1") and the
+ * task could not start again. An item on the home volume is now renamed into ~/.Trash under a unique name (what Finder does, no child
+ * process, no GUI session); only an item on another volume, or a refused rename, falls back to `trash` (macOS 14+) and then NSFileManager.
+ */
+async function darwinTrash(ctx: Context, original: string, owned: string): Promise<string> {
+  const failures: string[] = [];
+  const home = path.join(os.homedir(), '.Trash');
+  try {
+    if (!fs.existsSync(home)) fs.mkdirSync(home, { mode: 0o700 });
+    if (!safeRoot(home)) throw new Error(`${home} is not a directory of this user`);
+    if (fs.statSync(home).dev !== fs.lstatSync(original).dev) throw new Error('another volume');
+    const target = path.join(home, uniqueTrashName(original));
+    if (fs.existsSync(target)) throw new Error(`${target} exists`);
+    await ctx.runner.rename(original, target);
+    if (!safeItem(target, original, owned)) throw new Error('Cannot verify the resulting Trash path; left in Trash');
+    return target;
+  } catch (error) {
+    if (/left in Trash/.test((error as Error).message)) throw error;
+    failures.push(`~/.Trash: ${(error as Error).message}`);
+  }
+  const trash = await ctx.runner.exec('trash', ['--', original], { timeoutMs: 30_000 });
+  if (trash.code === 0) {
+    const target = findMoved(original, owned);
+    if (!target || !safeItem(target, original, owned)) throw new Error('Cannot verify the resulting Trash path; left in Trash');
+    return target;
+  }
+  failures.push(`trash: ${trash.stderr.trim() || `exit ${trash.code}`}`);
+  const result = await ctx.runner.exec('osascript', ['-l', 'JavaScript', '-e', JXA_TRASH, original], { timeoutMs: 30_000 });
+  if (result.code !== 0) {
+    failures.push(`osascript: ${result.stderr.trim() || `exit ${result.code}`}`);
+    throw new Error(`Trash unavailable: ${failures.join('; ')}`);
+  }
+  const target = result.stdout.trim() ? fileURLToPath(result.stdout.trim()) : findMoved(original, owned);
+  if (!target || !safeItem(target, original, owned)) throw new Error('Cannot verify the resulting Trash path; left in Trash');
+  return target;
 }
 
 export async function moveToTrash(ctx: Context, original: string): Promise<TrashItem> {
@@ -120,14 +178,7 @@ export async function moveToTrash(ctx: Context, original: string): Promise<Trash
   await runner.mkdir(receiptDir(ctx));
   await runner.writeFile(receipt, JSON.stringify({ original, identity: owned }));
   if (identity(original) !== owned) throw new Error('Trash source changed');
-  const script = 'ObjC.import("Foundation"); function run(argv) { const url = $.NSURL.fileURLWithPath(argv[0]); const moved = Ref(), error = Ref(); if (!$.NSFileManager.defaultManager.trashItemAtURLResultingItemURLError(url, moved, error)) throw Error(ObjC.unwrap(error[0].localizedDescription)); return ObjC.unwrap(moved[0].absoluteString); }';
-  const result = process.platform === 'darwin'
-    ? await runner.exec('osascript', ['-l', 'JavaScript', '-e', script, original], { timeoutMs: 30_000 })
-    : await runner.exec('gio', ['trash', '--', original], { timeoutMs: 30_000 });
-  if (result.code !== 0) throw new Error(`Trash unavailable: ${result.stderr.trim() || `exit ${result.code}`}`);
-  const target = process.platform === 'darwin' && result.stdout.trim()
-    ? fileURLToPath(result.stdout.trim()) : findMoved(original, owned);
-  if (!target || !safeItem(target, original, owned)) throw new Error('Cannot verify the resulting Trash path; left in Trash');
+  const target = process.platform === 'darwin' ? await darwinTrash(ctx, original, owned) : await gioTrash(ctx, original, owned);
   await runner.writeFile(receipt, JSON.stringify({ original, identity: owned, url: pathToFileURL(target).href }));
   return { target, original, identity: owned, receipt };
 }

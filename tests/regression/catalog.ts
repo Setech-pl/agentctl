@@ -49,6 +49,7 @@ export const QUARANTINE: QuarantineEntry[] = [];
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'TRASHMAC0334', fixedIn: '0.27.19', symptom: 'On macOS the residue of a failed start could not go to the Trash ("Trash unavailable: exit 1"): osascript/NSFileManager run by the watch from a detached tmux server ended without a word, and the task could not start again.', scenarios: [s('trashmac0334.test.ts', '^TRASHMAC0334')] },
   { id: 'LISTING0333', fixedIn: '0.27.18', symptom: 'A live remote listing outside the sampler (status, limits, peek) stored tmux\'s "no server running" as an empty window list, so limits and cached reads freed a waking host\'s slots.', scenarios: [s('host-tasks.test.ts', '^LISTING0333')] },
   { id: 'AMBIGUOUS0333', fixedIn: '0.27.18', proofAgainst: 'ff1290b0cc868ae90fbc03ca1b23a44d3ce0fee1', symptom: 'Resume\'s live absence check took a remote task window as gone when the server listed two windows of its name that it could not attribute, so resume could start a second agent next to a running one.', scenarios: [s('host-tasks.test.ts', '^AMBIGUOUS0333')] },
   { id: 'STATUSTASKS0333', fixedIn: '0.27.18', symptom: 'MCP status (format json) answered a degraded or stale watch snapshot, and an exhausted response budget, without `tasks` (live-mcp-parity: "Cannot read properties of undefined (reading \'some\')").', scenarios: [s('statustasks0333.test.ts', '^STATUSTASKS0333')] },

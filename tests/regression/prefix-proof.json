@@ -3323,6 +3323,16 @@
       "TMUXSNAP0294: status --tmux-line marks old and missing snapshots without collecting status"
     ]
   },
+  "TRASHMAC0334": {
+    "rev": "v0.27.18",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "TRASHMAC0334: on macOS the residue of a failed start goes to ~/.Trash under a unique name even when osascript ends without a word",
+      "TRASHMAC0334: on macOS the residue of a failed start goes to ~/.Trash under a unique name even when osascript ends without a word"
+    ]
+  },
   "UPDATE0278-LINKS": {
     "rev": "v0.27.7",
     "outcome": "FAILS",
