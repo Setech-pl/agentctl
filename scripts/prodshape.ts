@@ -28,6 +28,7 @@ export function prodshapeWorld(world: CanaryWorld): CanaryWorld {
     appendFile: source.appendFile.bind(source),
     copyFile: source.copyFile.bind(source),
     rename: source.rename.bind(source),
+    chmod: source.chmod.bind(source),
     remove: source.remove.bind(source),
     symlink: source.symlink.bind(source),
     sleep: source.sleep.bind(source),

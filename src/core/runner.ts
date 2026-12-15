@@ -50,6 +50,11 @@ export interface Runner {
   copyFile(src: string, dest: string): Promise<void>;
   /** Move a file or directory (same file system). */
   rename(from: string, to: string): Promise<void>;
+  /**
+   * PROTECT0334: set a file's mode. Locally a system call, never a child process: a `chmod` command shared the start's command budget, and
+   * once a slow start lock had used it up the command failed before launch ("Cannot protect event script", MERGE-TRAIN-NC-3).
+   */
+  chmod(file: string, mode: number): Promise<void>;
   /** Delete a file or a directory with its contents (`agentctl gc` only; never a path it did not list). */
   remove(target: string): Promise<void>;
   /** Create `linkPath` pointing at `target`, replacing an existing symlink. */
@@ -65,6 +70,9 @@ export interface Runner {
  * The environment for a tmux command. tmux prints control characters (the tab in `-F '#{window_id}\t#{window_name}'`) and
  * non-ASCII window names as "_" unless a locale variable says UTF-8, and a notification click or a hook runs without any.
  */
+/** `0700` for 0o700: the spelling of the chmod command. */
+export const octalMode = (mode: number): string => mode.toString(8).padStart(4, '0');
+
 export function tmuxEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const locale = env.LC_ALL || env.LC_CTYPE || env.LANG || '';
   return /utf-?8/i.test(locale) ? env : { ...env, LC_ALL: 'en_US.UTF-8' };
@@ -195,6 +203,10 @@ export class RealRunner implements Runner {
     fs.renameSync(from, to);
   }
 
+  async chmod(file: string, mode: number): Promise<void> {
+    await fs.promises.chmod(file, mode);
+  }
+
   async remove(target: string): Promise<void> {
     await fs.promises.rm(target, { recursive: true, force: true });
   }
@@ -318,6 +330,10 @@ export class RecordingRunner implements Runner {
 
   async rename(from: string, to: string): Promise<void> {
     this.record(`mv ${shellLine(from, [])} ${shellLine(to, [])}`);
+  }
+
+  async chmod(file: string, mode: number): Promise<void> {
+    this.record(shellLine('chmod', [octalMode(mode), file]));
   }
 
   async remove(target: string): Promise<void> {

@@ -2154,6 +2154,16 @@
       "PRODSHAPE0303: without a native recursive watch the task index never asks for a recursive watch and still sees TASK.md written by another process"
     ]
   },
+  "PROTECT0334": {
+    "rev": "v0.27.18",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "PROTECT0334: a resume whose admission used up its command budget still protects its event and launch scripts and starts",
+      "PROTECT0334: a resume whose admission used up its command budget still protects its event and launch scripts and starts"
+    ]
+  },
   "PULLSCOPE0329": {
     "rev": "v0.27.16",
     "outcome": "FAILS",

@@ -243,6 +243,11 @@ export class DiskRunner extends RecordingRunner {
     fs.mkdirSync(path.dirname(to), { recursive: true });
     fs.renameSync(from, to);
   }
+
+  override async chmod(file: string, mode: number): Promise<void> {
+    await super.chmod(file, mode);
+    if (fs.existsSync(file)) fs.chmodSync(file, mode);
+  }
 }
 
 /** Run the CLI with `runner` for every command; returns the exit code and what was printed. */

@@ -16,7 +16,7 @@ import { protectReadOnly } from './read-only.ts';
 import { assertCheckoutNotBorrowed, readonlyReviewEnvironment, readonlyReviewEvidence, readonlyReviewRepos } from './readonly-review.ts';
 import { assertCandidateCheckout, assertReviewBase } from './review-freshness.ts';
 import { attachHint } from './tmux-socket.ts';
-import { writeLaunchScript } from './launch-script.ts';
+import { protectScript, writeLaunchScript } from './launch-script.ts';
 import { launchEnvironment } from './safety.ts';
 import { commitStart, withStartLock, reserveStarts, releaseStarts } from './start-lock.ts';
 import { queuePrompt, deliverPendingPrompt, DELIVERY_WARNING } from './prompt-delivery.ts';
@@ -377,10 +377,7 @@ async function startTasks(ctx: Context, requested: ResolvedSpec[], opts: NewOpti
     const wiring = !spec.host && config.notify.events && opts.self ? planEventWiring({ attempt: record.attemptId, agent: spec.agent, task: spec.task, window: spec.window, config, self: opts.self, env: spec.env, worktree: primary }) : undefined;
     for (const file of wiring?.files ?? []) {
       await runner.writeFile(file.path, file.content);
-      if (file.path.endsWith('.sh')) {
-        const protectedFile = await runner.exec('chmod', ['0700', file.path]);
-        if (protectedFile.code !== 0) throw new Error(`Cannot protect event script: ${file.path}`);
-      }
+      if (file.path.endsWith('.sh')) await protectScript(runner, file.path, 'event script');
     }
 
     let launchEnv = { ...launchEnvironment(config, spec, spec.env), ...wiring?.env };

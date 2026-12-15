@@ -5,7 +5,7 @@ import { readHostsCache } from './hosts.ts';
 import { chatQuotaWait } from './chat-quotas.ts';
 import { checkHostLimit } from './host-limits.ts';
 import { installRemoteHooks } from './host-task.ts';
-import { writeLaunchScript } from './launch-script.ts';
+import { protectScript, writeLaunchScript } from './launch-script.ts';
 import { launchExitText, legacyLaunch, storeLaunchExit, trackLaunch } from './start-failure.ts';
 import { validateLaunch, launchEnvironment } from './safety.ts';
 import { assertCheckoutNotBorrowed, readonlyReviewEnvironment } from './readonly-review.ts';
@@ -214,19 +214,20 @@ export async function resumeTasks(ctx: Context, plan: ResumePlan, opts: ResumeOp
   for (const item of plan.items) {
     let ids: string[] = [];
     try {
-      await withCommandStage(30_000, opts.signal, async () => {
-        ids = await withStartLock(ctx, async () => {
-          const record = readTaskRecord(ctx.config, item.window);
-          if (!record || record.closed || record.cancelled || record.supersededBy || record.agent !== item.agent) return [];
-          const occupied = await liveWindows(ctx);
-          if (occupied.some(w => w.window === item.window) || checkHostLimit(ctx.config, item, occupied)
-            || checkWindowLimit(item.agent, ctx.config.limits[item.agent], occupied, ctx.config.session)
-            || chatQuotaWait(ctx.config, item, occupied)) return [];
-          return reserveStarts(ctx, [item]);
-        });
-        // Already started by another resume (or no slot by now): that start reports it.
-        if (ids.length) results.push(...await startResumed(ctx, {...plan, items: [item]}, opts));
-      });
+      // PROTECT0334: admission (waiting for start.lock, listing windows) and the launch have one 30 s command budget each. With one budget
+      // for both, a start lock held by busy queue starts used it up and every command of the launch failed before it ran
+      // ("Cannot protect event script", MERGE-TRAIN-NC-3, 15.12).
+      ids = await withCommandStage(30_000, opts.signal, () => withStartLock(ctx, async () => {
+        const record = readTaskRecord(ctx.config, item.window);
+        if (!record || record.closed || record.cancelled || record.supersededBy || record.agent !== item.agent) return [];
+        const occupied = await liveWindows(ctx);
+        if (occupied.some(w => w.window === item.window) || checkHostLimit(ctx.config, item, occupied)
+          || checkWindowLimit(item.agent, ctx.config.limits[item.agent], occupied, ctx.config.session)
+          || chatQuotaWait(ctx.config, item, occupied)) return [];
+        return reserveStarts(ctx, [item]);
+      }));
+      // Already started by another resume (or no slot by now): that start reports it.
+      if (ids.length) results.push(...await withCommandStage(30_000, opts.signal, () => startResumed(ctx, {...plan, items: [item]}, opts)));
     } catch (error) {
       // TMUXLOSS0328: one failed task is reported as such; the others are still resumed.
       firstError ??= error;
@@ -267,10 +268,7 @@ async function startResumed(ctx: Context, plan: ResumePlan, opts: ResumeOptions)
     const wiring = !c.host && config.notify.events && opts.self ? planEventWiring({ attempt: record.attemptId, agent: c.agent, task: c.task, window: c.window, config, self: opts.self, env: record.env, worktree: c.worktree }) : undefined;
     for (const file of wiring?.files ?? []) {
       await runner.writeFile(file.path, file.content);
-      if (file.path.endsWith('.sh')) {
-        const protectedFile = await runner.exec('chmod', ['0700', file.path]);
-        if (protectedFile.code !== 0) throw new Error(`Cannot protect event script: ${file.path}`);
-      }
+      if (file.path.endsWith('.sh')) await protectScript(runner, file.path, 'event script');
     }
     const remoteArgs = c.host ? await installRemoteHooks(ctx, { host: c.host, remoteDir: record.remoteDir, agent: c.agent, task: c.task }, record) : undefined;
     let launchEnv = { ...launchEnvironment(config, order, record.env), ...wiring?.env };

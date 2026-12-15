@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { HostConfig } from './hosts.ts';
 import { runOnHost, SSH_COMMAND_TIMEOUT_MS } from './host-ssh.ts';
-import type { ExecOptions, ExecResult, Runner } from './runner.ts';
+import { octalMode, type ExecOptions, type ExecResult, type Runner } from './runner.ts';
 import { AgentctlError, shellLine, shellQuote } from './util.ts';
 
 export class HostUnreachable extends AgentctlError {
@@ -49,6 +49,7 @@ export class HostRunner implements Runner {
   async appendFile(file: string, content: string): Promise<void> { await this.checked('sh', ['-c', `umask 077; cat >> ${shellQuote(file)}`], { input: content }); }
   async copyFile(src: string, dest: string): Promise<void> { await this.writeFile(dest, fs.readFileSync(src, 'utf8')); }
   async rename(from: string, to: string): Promise<void> { await this.checked('mv', ['--', from, to]); }
+  async chmod(file: string, mode: number): Promise<void> { await this.checked('chmod', [octalMode(mode), file]); }
   async remove(): Promise<void> { throw new AgentctlError('Generic remote deletion is disabled; use owner-confirmed gc or explicit git worktree remove'); }
   async symlink(target: string, link: string): Promise<void> { await this.checked('ln', ['-sfn', '--', target, link]); }
   sleep(ms: number, signal?: AbortSignal): Promise<void> { return this.local.sleep(ms, signal); }
