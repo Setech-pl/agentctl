@@ -365,6 +365,9 @@ async function startTasks(ctx: Context, requested: ResolvedSpec[], opts: NewOpti
     // The reservation spans checkout/setup; its first TASK snapshot commits under the same global admission lock.
     await commitStart(ctx, async () => {
       await runner.mkdir(taskDir(config, spec.window));
+      // STARTLOSS0334: the first TASK.md already says `launching`. Written without it and set a moment later by queuePrompt, a watch reading
+      // in between saw a started record that was not launching and no window, and told "Utracono serwer/sesję tmux" on a normal start.
+      record.promptDelivery = 'launching';
       await runner.writeFile(taskFile(config, spec.window), renderTaskMd(record, spec.prompt));
       if (spec.host) await ctx.hosts.trackHost(spec.host);
       await queuePrompt(ctx, record, promptWithHeader({ ...spec, report: spec.remoteReport ?? spec.report, ...(spec.host ? { prompt: remoteReportPrompt(spec) } : {}), ...promptExtras(config, spec) }, record.attemptId, wallContext), 'launching');

@@ -3240,6 +3240,16 @@
       "SSHPROBE0299: dead mux rotates once, outages take two pings and recovery takes one"
     ]
   },
+  "STARTLOSS0334": {
+    "rev": "v0.27.18",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "STARTLOSS0334: no TASK.md state written during a normal claude start reads as a tmux loss before its window exists",
+      "STARTLOSS0334: no TASK.md state written during a normal claude start reads as a tmux loss before its window exists"
+    ]
+  },
   "STARTRESIDUE0328": {
     "rev": "v0.27.16",
     "outcome": "FAILS",
