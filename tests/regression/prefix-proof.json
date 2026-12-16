@@ -2929,6 +2929,19 @@
       "REMOTEENV0279: Mac provider homes are never forwarded to a host; hosts.<h>.env homes are; doctor warns on a Mac path in a host env"
     ]
   },
+  "REMOTEIO0337": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 1,
+    "failing": [
+      "REMOTEIO0337: a remote call that answered during a stalled watch tick is not killed as \"ETIMEDOUT\" by its late timer",
+      "REMOTEIO0337: a remote call that answered during a stalled watch tick is not killed as \"ETIMEDOUT\" by its late timer",
+      "REMOTEIO0337: the remote tmux and CLI checks are asked once per host and reused by later starts until the TTL",
+      "REMOTEIO0337: a remote version check has tool_check_timeout_s and follows the start signal; a cancelled check marks no host down",
+      "REMOTEIO0337: the remote tmux and CLI checks are asked once per host and reused by later starts until the TTL"
+    ]
+  },
   "REMOTEPEEK0279": {
     "rev": "v0.27.8",
     "outcome": "FAILS",

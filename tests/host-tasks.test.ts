@@ -1191,3 +1191,38 @@ it('LOGIN0329: an unknown CLI login never holds a start; only a confirmed logged
   await writeHostsCache(w.runner, [sample(glm('in', false))]);
   assert.match(view().condition.text, /\[pc\] glm: brak CLI claude-glm/);
 });
+
+const isVersionCheck = (c: string[]) => (c[0] === 'claude' && c[1] === '--version') || (c[0] === 'tmux' && c[1] === '-V');
+
+it('REMOTEIO0337: the remote tmux and CLI checks are asked once per host and reused by later starts until the TTL', async () => {
+  const w = world();
+  w.config.hosts.pc!.limits!.claude = 3;
+  await startAtTrust(w);
+  assert.equal(w.commands.filter(isVersionCheck).length, 2, 'the first start on pc asked tmux -V and claude --version');
+  await assert.rejects(newTasks(w.ctx, [w.spec('R-2')], { waitTrust: false }), /waits for folder trust/);
+  assert.equal(w.commands.filter(isVersionCheck).length, 2, 'the next start on pc asked nothing again over ssh');
+  assert.equal(readTaskRecord(w.config, 'r-2')!.agentCliVersion, 'fake-agent 1.0', 'the cached answer is recorded');
+  await w.runner.sleep(6 * 60 * 60_000 + 1);
+  await assert.rejects(newTasks(w.ctx, [w.spec('R-3')], { waitTrust: false }), /waits for folder trust/);
+  assert.equal(w.commands.filter(isVersionCheck).length, 4, 'after the TTL the host is asked again');
+});
+
+it('REMOTEIO0337: a remote version check has tool_check_timeout_s and follows the start signal; a cancelled check marks no host down', async () => {
+  const w = world('claude', 'tool_check_timeout_s: 7\n');
+  const controller = new AbortController();
+  const seen: { timeoutMs: number | undefined; signal: boolean }[] = [];
+  const base = w.runner.exec.bind(w.runner);
+  w.runner.exec = async (cmd: string, args: string[], opts: ExecOptions = {}): Promise<ExecResult> => {
+    if (cmd !== 'ssh' || !words(args.at(-1)!).includes('--version')) return base(cmd, args, opts);
+    seen.push({ timeoutMs: opts.timeoutMs, signal: Boolean(opts.signal) });
+    // Without the start's signal the hanging check could only end at its own budget (prod: "ETIMEDOUT after 20000ms").
+    if (!opts.signal) return { code: 1, stdout: '', stderr: `ETIMEDOUT after ${opts.timeoutMs}ms` };
+    controller.abort();
+    await new Promise(resolve => opts.signal!.aborted ? resolve(undefined) : opts.signal!.addEventListener('abort', resolve, { once: true }));
+    return { code: 1, stdout: '', stderr: 'interrupted' };
+  };
+  await assert.rejects(newTasks(w.ctx, [w.spec()], { waitTrust: false, signal: controller.signal }), /CLI version check failed|interrupted/);
+  assert.deepEqual(seen, [{ timeoutMs: 7000, signal: true }]);
+  assert.equal(w.tmux.windows.length, 0, 'no window was opened on the host');
+  assert.ok(!readJournal(w.config, 50).some(e => /unreachable|nieosiągalny/.test(e.text)), 'the cancelled check is no verdict on the host');
+});
