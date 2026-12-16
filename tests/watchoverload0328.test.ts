@@ -70,8 +70,8 @@ it('WATCHOVERLOAD0328: repeated stage timeouts make the watch overloaded; option
   assert.equal(parsePsi('some avg10=0.10 avg60=0 avg300=0 total=1\nfull avg10=0.00 avg60=0 avg300=0 total=1\n'), 'normal');
 });
 
-it('WATCHOVERLOAD0328: an overloaded watch still publishes a degraded snapshot, health says degraded (never restart), local starts wait', async () => {
-  const { saveWatchLoad, watchOverloadHold } = await import('../src/core/watch-load.ts');
+it('WATCHOVERLOAD0328: an overloaded watch still publishes a degraded snapshot, health says degraded (never restart)', async () => {
+  const { readWatchLoad, saveWatchLoad } = await import('../src/core/watch-load.ts');
   const { collectionHeartbeat, WatchMemory } = await import('../src/core/watch.ts');
   const { watchHealth } = await import('../src/core/watch-health.ts');
   const config = makeConfig(scratch.sub('publish'), 'watch: {interval: 15}\n');
@@ -94,9 +94,9 @@ it('WATCHOVERLOAD0328: an overloaded watch still publishes a degraded snapshot, 
   assert.equal(health.restart, false);
   assert.match(health.overload ?? '', /przekroczeń czasu/);
   await saveWatchLoad(config, memory.load.summary(runner.now()));
-  assert.match(watchOverloadHold(config, runner.now()) ?? '', /watch przeciążony.*nowe lokalne starty czekają/);
-  // A hold the watch stopped refreshing (it died) does not keep starts waiting.
-  assert.equal(watchOverloadHold(config, runner.now() + 121_000), undefined);
+  assert.match(readWatchLoad(config, runner.now())?.reason ?? '', /przekroczeń czasu/);
+  // A state the watch stopped refreshing (it died) is not an overload. QUEUESTARVE0337: the state never holds starts.
+  assert.equal(readWatchLoad(config, runner.now() + 121_000), undefined);
 });
 
 it('WATCHOVERLOAD0328: the owner hears of a degraded watch once per incident (desktop, journal, WALL) and of its end', async () => {

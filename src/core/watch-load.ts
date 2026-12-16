@@ -6,7 +6,8 @@ import type { GlobalConfig } from './config.ts';
 /**
  * WATCHOVERLOAD0328 (prod 12.12: eight agents started within three minutes, then 300–540 stage timeouts an hour until the Mac ran out of
  * memory): the watch notices that its own stages keep timing out (or that the machine reports memory pressure), sheds the stages that only
- * add detail, backs them off while they keep timing out, holds new local starts, and says so in its snapshot and in `watch --health`.
+ * add detail, backs them off while they keep timing out, and says so in its snapshot and in `watch --health`. QUEUESTARVE0337: it never
+ * holds queue dispatch or starts (the hold it once placed on local starts kept the queue idle for an hour on 16.12).
  */
 export const SHEDDABLE_STAGES: ReadonlySet<string> = new Set([
   'usage', 'disk alerts', 'remote host samples', 'host sampling', 'window decorations', 'collisions', 'integration GC proposals',
@@ -111,7 +112,7 @@ export class WatchLoad {
   }
 }
 
-/** Write (or remove) the overload state that queue admission and `watch --health` read. */
+/** Write (or remove) the overload state that `watch --health` and the snapshot read. */
 export async function saveWatchLoad(config: Pick<GlobalConfig, 'stateDir'>, state: WatchLoadState | undefined): Promise<void> {
   const file = watchLoadPath(config);
   if (!state) { await fs.promises.unlink(file).catch(() => undefined); return; }
@@ -128,12 +129,6 @@ export function readWatchLoad(config: Pick<GlobalConfig, 'stateDir'>, now: numbe
     if (state?.version !== 1 || !Number.isFinite(state.at) || !Number.isFinite(state.since)) return undefined;
     return now - state.at <= OVERLOAD_HOLD_TTL_MS ? state : undefined;
   } catch { return undefined; }
-}
-
-/** Queue admission: no new local start while the watch is overloaded. */
-export function watchOverloadHold(config: Pick<GlobalConfig, 'stateDir'>, now: number): string | undefined {
-  const state = readWatchLoad(config, now);
-  return state ? `wstrzymane: watch przeciążony od ${Math.max(0, Math.floor((now - state.since) / 60_000))} min (${state.reason}) – nowe lokalne starty czekają` : undefined;
 }
 
 /** macOS: 1 normal, 2 warn, 4 critical. Linux: PSI `full avg10` ≥ 10 critical, `some avg10` ≥ 20 warn. Elsewhere unknown. */

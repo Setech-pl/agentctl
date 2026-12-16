@@ -126,7 +126,7 @@ Jeśli launchd, systemd lub cron pilnuje `agentctl watch`, oceniaj go wyłączni
 | Kod | Werdykt | Co robi watchdog |
 |---|---|---|
 | 0 | `ok` | nic |
-| 1 | `degraded`: żyje i publikuje, ale jest przeciążony lub wolny; dane mogą być stare | nic. Nigdy go nie restartuj: sam odkłada opcjonalne etapy, wstrzymuje nowe starty lokalne i powiadamia właściciela (`watch.degraded_alarm_min`) |
+| 1 | `degraded`: żyje i publikuje, ale jest przeciążony lub wolny; dane mogą być stare | nic. Nigdy go nie restartuj: sam odkłada opcjonalne etapy (kolejka i starty działają dalej) i powiadamia właściciela (`watch.degraded_alarm_min`) |
 | 2 | `unknown`: jeszcze brak snapshotu | nic |
 | 3 | `stale`: od pewnego czasu nie publikuje, ale jeszcze nie umarł | czekaj |
 | 4 | `dead`: brak publikacji przez `watch.stale_alarm_s` albo `stale` i proces watcha nie istnieje | `agentctl watch --tmux --restart`, potem okres karencji (10 min) i podwajane odczekanie, gdy dalej umiera |

@@ -126,7 +126,7 @@ If launchd, systemd or cron watches `agentctl watch`, judge it only by `agentctl
 | Exit | Verdict | What the watchdog does |
 |---|---|---|
 | 0 | `ok` | nothing |
-| 1 | `degraded`: alive and publishing, but overloaded or slow; its data may be old | nothing. Never restart it: it sheds optional stages, holds new local starts and tells the owner itself (`watch.degraded_alarm_min`) |
+| 1 | `degraded`: alive and publishing, but overloaded or slow; its data may be old | nothing. Never restart it: it sheds optional stages (queue dispatch and starts go on) and tells the owner itself (`watch.degraded_alarm_min`) |
 | 2 | `unknown`: no snapshot yet | nothing |
 | 3 | `stale`: has not published for a while, but is not dead yet | wait |
 | 4 | `dead`: no publication for `watch.stale_alarm_s`, or stale and the watch process is gone | `agentctl watch --tmux --restart`, then a grace period (10 min) and a doubling back-off while it keeps dying |

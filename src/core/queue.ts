@@ -20,7 +20,6 @@ import { heavyBudget, heavyPreviewUsed, heavyWait, isHeavy } from './heavy.ts';
 import { secretRedactor } from './secret-redaction.ts';
 import { activeProviders, perProvider, isActive } from './providers/registry.ts';
 import { commitStart, releaseStarts, reserveStarts, withStartLock } from './start-lock.ts';
-import { watchOverloadHold } from './watch-load.ts';
 import { authorCheckoutBusy, authorTerminal, authorWaitReason, effectiveAfter, findAuthorRecord, repinReview, syncReviewLedger } from './review-gate.ts';
 import { queueFile as promptQueueFile } from './prompt-queue.ts';
 import { adoptRetryWindow } from './retry-window.ts';
@@ -1355,6 +1354,13 @@ export interface QueueTickOptions {
   log?: (line: string) => Promise<void> | void;
   /** PLACESTATFS0336 (internal): the tick's start-volume samples, shared by its placement checks. */
   volumes?: StartVolumeSamples;
+  /**
+   * QUEUESTARVE0337: the dispatch budget of this tick (the watch's queue stage signal). Once it fires, no further entry is considered and
+   * the notices after dispatch are skipped; starts already begun go on (they follow `signal`, which only a stopping watch aborts).
+   */
+  budget?: AbortSignal;
+  /** QUEUESTARVE0337: the watch is overloaded; dispatch and starts run as always, only the hold notices and announcements are shed. */
+  degraded?: boolean;
 }
 
 const firstLine = (s: string): string => s.split('\n')[0] ?? s;
@@ -1414,13 +1420,23 @@ async function recoverInterruptedStart(ctx: Context, entry: QueueEntry): Promise
 export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Notifier, opts: QueueTickOptions = {}): Promise<string[]> {
   const { config } = ctx;
   if (opts.signal?.aborted) return [];
-  await expireProviderHolds(ctx);
   const now = ctx.runner.now(), interval = config.watch.interval * 1000, lastTick = workerAt(config);
-  const loadHold = queueLoadHold(config);
-  if (config.queue.enabled && !loadHold && (lastTick === undefined || now - lastTick > 2 * interval)) {
+  // QUEUESTARVE0337 (prod 16.12): the heartbeat comes first. Before, the "opóźnienie watch" notice was written under the start lock ahead
+  // of it; on a loaded host that wait outlived the stage budget, the heartbeat never moved, the next tick saw the lag again and the queue
+  // stage was skipped for an hour.
+  await touchWorker(ctx);
+  const began = await dispatchQueue(ctx, memory, notifier, opts);
+  // The lag notice is decoration: said after dispatch (for the entries still waiting), never while the watch is overloaded or over budget.
+  if (!opts.degraded && !opts.budget?.aborted && !opts.signal?.aborted && config.queue.enabled && (lastTick === undefined || now - lastTick > 2 * interval) && !queueLoadHold(config)) {
     await recordHeldOrders(ctx, new Map(readQueue(config).filter(entry => (entry.status === 'queued' || entry.status === 'accepted') && !entry.holdNotified && now - Date.parse(entry.queuedAt) >= interval).map(entry => [entry.seq, 'opóźnienie watch'])));
   }
-  await touchWorker(ctx);
+  return began;
+}
+
+async function dispatchQueue(ctx: Context, memory: QueueMemory, notifier: Notifier, opts: QueueTickOptions): Promise<string[]> {
+  const { config } = ctx;
+  await expireProviderHolds(ctx);
+  const loadHold = queueLoadHold(config);
   // Accepted MCP confirms are validated even while the queue is paused or disabled: the answer (queued, or failed with the reason) is due either way.
   await validateAccepted(ctx, notifier, opts);
   if (opts.acceptedWrites !== false) await applyAcceptedWrites(ctx, notifier, opts);
@@ -1488,8 +1504,8 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
   // A start in progress whose window is not up yet already holds its place.
   for (const [task, i] of memory.inflight) if (!live.some((w) => w.window === task.toLowerCase())) { used[i.agent]++; live.push({ window: task.toLowerCase(), agent: i.agent, host: i.host, owner: i.owner, perf: i.perf }); }
 
-  // A block that the author's corrected report lifted is said before the released task starts (P94).
-  await announceReleased(ctx, notifier, rows, opts).catch((e: unknown) => opts.log?.(`queue: ${errorMessage(e)}`));
+  // A block that the author's corrected report lifted is said before the released task starts (P94); an overloaded watch sheds it.
+  if (!opts.degraded) await announceReleased(ctx, notifier, rows, opts).catch((e: unknown) => opts.log?.(`queue: ${errorMessage(e)}`));
   entries = readQueue(config);
   // PLACESTATFS0336: free space of the start volumes once per device for the whole tick, read asynchronously.
   const volumes = await queueStartVolumes(ctx, entries);
@@ -1519,6 +1535,7 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
     else await start(entry);
   };
   for (let entry of waiting(entries)) {
+    if (opts.budget?.aborted) break;
     if (entry.volumeBlock) continue;
     if (pause && !entry.direct && pausedFor(config, entry, pause)) continue;
     if (entry.retryAt && Date.parse(entry.retryAt) > ctx.runner.now()) continue;
@@ -1585,7 +1602,7 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
     }
     await consider(entry);
   }
-  while (memory.inflight.size < config.queue.parallelStarts) {
+  while (memory.inflight.size < config.queue.parallelStarts && !opts.budget?.aborted) {
     const next = nextQuotaTask(config, candidates.filter(hasPlace), live);
     if (!next) break;
     candidates.splice(candidates.indexOf(next), 1);
@@ -1593,6 +1610,8 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
     await start(next);
   }
   for (const task of [...memory.held.keys()]) if (!stillHeld.has(task)) memory.held.delete(task);
+  // QUEUESTARVE0337: the hold notices read the whole queue view; an overloaded or late tick leaves them to the next one.
+  if (opts.degraded || opts.budget?.aborted) return began;
   await refreshHeldOrders(ctx, live, rows, volumes);
   await recordUndispatchedOrders(ctx, live, rows, volumes);
   return began;
@@ -1666,15 +1685,8 @@ async function beginStart(ctx: Context, memory: QueueMemory, notifier: Notifier,
     const pre = queuePlacement(config, initial, [], readQueue(config), opts.rows ?? [], ctx.runner.now(), opts.volumes);
     if (pre.hold && /brak świeżej próbki (?:możliwości )?hosta/.test(pre.hold) && await sampleHostsForStart(ctx, pre.hold)) await opts.log?.(`queue: ${initial.task}: own host sample taken (${pre.hold})`);
   }
-  // WATCHOVERLOAD0328: no new local start while the watch is overloaded (stage timeouts, memory pressure); a start on another host goes on.
-  const overload = initial.host ? undefined : watchOverloadHold(config, ctx.runner.now());
-  if (overload) {
-    if (memory.held.get(initial.task) !== overload.replace(/ od \d+ min/, '')) {
-      memory.held.set(initial.task, overload.replace(/ od \d+ min/, ''));
-      await opts.log?.(`queue: ${initial.task} ${overload}`);
-    }
-    return undefined;
-  }
+  // QUEUESTARVE0337: an overloaded watch no longer holds local starts (WATCHOVERLOAD0328 did: its own stage timeouts kept the hold, and the
+  // queue, alive, starved for an hour). Admission is the limits, setup slots, disk, load (`queue.hold_on_load`) and placement.
   memory.held.delete(initial.task);
   let entry = initial;
   let reservation: string | undefined;
