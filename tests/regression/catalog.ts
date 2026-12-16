@@ -49,6 +49,7 @@ export const QUARANTINE: QuarantineEntry[] = [];
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'RSYNCARGS0337', fixedIn: '0.27.20', symptom: 'PERF-PC-1 could never start from the Mac: "perf: rsync failed (exit 1): rsync: unrecognized option `--protect-args\'" (macOS rsync is openrsync).', scenarios: [s('rsyncargs0337.test.ts', '^RSYNCARGS0337')] },
   { id: 'REMOTEIO0337', fixedIn: '0.27.20', symptom: 'Remote starts failed with "host pc: sh failed: ETIMEDOUT after 20000ms" and "claude on pc CLI version check failed (exit 1): ETIMEDOUT after 20000ms" while the Mac watch tick was slow: a late timer killed a remote command that had answered, and every start asked the host\'s CLI version over ssh with no cache and no cancellation.', scenarios: [s('remoteio0337.test.ts', '^REMOTEIO0337'), s('host-tasks.test.ts', '^REMOTEIO0337')] },
   { id: 'WATCHBLOCK0334', fixedIn: '0.27.19', symptom: 'The parent stopped a watch whose event loop did not answer for 10 minutes and nothing named the stage that blocked it.', scenarios: [s('watchblock0334.test.ts', '^WATCHBLOCK0334: the parent')] },
   { id: 'WALLNOISE0334', fixedIn: '0.27.19', symptom: 'The watch posted "Watch zdegradowany" to the owner\'s WALL about once an hour: every brief recovery ended the incident, the next degradation opened a new one, and the end was never posted.', scenarios: [s('wallnoise0334.test.ts', '^WALLNOISE0334')] },

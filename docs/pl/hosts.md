@@ -177,7 +177,7 @@ agentctl hosts add pc --ssh krzet@192.168.2.64 --port 2222
 agentctl hosts doctor pc
 ```
 
-W WSL uruchom sshd, zainstaluj tmux, Git, Node i rsync, utwórz `work_dir`, sklonuj repozytoria i zaloguj Claude oraz Codex. Doctor sprawdza BatchMode, nieinteraktywny PATH, dyski WSL i Windows, PowerShell, Windows Node oraz Chrome/Edge. W Windows wykonaj polecenia portproxy i zapory podane przez doctor. Odśwież portproxy po zmianie adresu WSL. Do pobierania z Maca włącz na nim Zdalne logowanie oraz sprawdź połączenie SSH z WSL w BatchMode. Użyj rsync 3 po obu stronach.
+W WSL uruchom sshd, zainstaluj tmux, Git, Node i rsync, utwórz `work_dir`, sklonuj repozytoria i zaloguj Claude oraz Codex. Doctor sprawdza BatchMode, nieinteraktywny PATH, dyski WSL i Windows, PowerShell, Windows Node oraz Chrome/Edge. W Windows wykonaj polecenia portproxy i zapory podane przez doctor. Odśwież portproxy po zmianie adresu WSL. Do pobierania z Maca włącz na nim Zdalne logowanie oraz sprawdź połączenie SSH z WSL w BatchMode. Na hoście roboczym użyj rsync 3. Na Macu działa też systemowy rsync (openrsync od macOS 15 albo rsync 2.6.9): agentctl raz pyta `rsync --version` i tam, gdzie brakuje `--protect-args`, zamiast tego escapuje ścieżkę zdalną dla zdalnej powłoki (RSYNCARGS0337).
 
 ```yaml
 placement: {default: auto, prefer: [pc, local], failover_after: 10m}

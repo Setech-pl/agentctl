@@ -13,7 +13,31 @@ import { assertHost } from './host-availability.ts';
 import { safeRelative } from './perf-spec.ts';
 
 const DISALLOWED = new Set(['.git', '.ssh', 'node_modules']);
-const options = ['--recursive', '--times', '--perms', '--checksum', '--protect-args'];
+const options = ['--recursive', '--times', '--perms', '--checksum'];
+
+/**
+ * RSYNCARGS0337 (prod 16.12: "PERF-PC-1: perf: rsync failed (exit 1): rsync: unrecognized option `--protect-args'"): the rsync of macOS
+ * (openrsync, "rsync version 2.6.9 compatible") has no --protect-args, so a perf task could never start from the Mac. How the remote
+ * path is kept from the remote shell depends on the local rsync, asked once with `rsync --version`: GNU rsync 3.x (Homebrew, Linux,
+ * WSL) gets --protect-args as before; openrsync, rsync 2.x or an unknown rsync get the remote path escaped for the remote shell.
+ */
+export type RsyncArgs = 'protect-args' | 'escape';
+export function rsyncArgsFor(version: string): RsyncArgs {
+  if (/openrsync/i.test(version)) return 'escape';
+  const gnu = /\brsync\s+version\s+v?(\d+)\./i.exec(version);
+  return gnu && Number(gnu[1]) >= 3 ? 'protect-args' : 'escape';
+}
+const rsyncFlavours = new WeakMap<object, RsyncArgs>();
+async function localRsyncArgs(ctx: Context): Promise<RsyncArgs> {
+  const known = rsyncFlavours.get(ctx.runner);
+  if (known) return known;
+  const r = await ctx.runner.exec('rsync', ['--version'], { readOnly: true, timeoutMs: 10_000, env: sshEnv(process.env), dryResult: { stdout: 'rsync  version 3.2.7  protocol version 31\n' } });
+  const mode = rsyncArgsFor(`${r.stdout}\n${r.stderr}`);
+  if (r.code === 0) rsyncFlavours.set(ctx.runner, mode);
+  return mode;
+}
+/** A remote path as the remote shell must read it when rsync does not protect it: every character outside a safe set is backslash-escaped. */
+const escapeRemotePath = (dir: string) => dir.replace(/[^A-Za-z0-9_@%+=:,./-]/g, ch => `\\${ch}`);
 
 async function directoryBytes(directory: string, limit: number): Promise<number> {
   if (!(await fs.promises.lstat(directory)).isDirectory()) throw new AgentctlError(`perf: expected a directory: ${directory}`);
@@ -40,8 +64,12 @@ function hostRsync(ctx: Context, name: string) {
   const host = ctx.config.hosts[name]!;
   const ssh = shellLine('ssh', ['-p', String(host.port), '-o', 'BatchMode=yes', '-o', 'StrictHostKeyChecking=yes', '-o', 'ConnectTimeout=5',
     ...(host.identityFile ? ['-i', host.identityFile] : [])]);
+  const flavour = localRsyncArgs(ctx);
+  flavour.catch(() => undefined);
   const run = async (from: string, to: string) => {
-    const result = await ctx.runner.exec('rsync', [...options, '--max-size', String(ctx.config.perf.maxArtifactBytes), '-e', ssh, '--', from, to], { timeoutMs: ctx.config.git.timeoutS * 1000, env: sshEnv(process.env) });
+    const protect = (await flavour) === 'protect-args' ? ['--protect-args'] : [];
+    const remote = (side: string) => side.startsWith(`${host.ssh}:`) && !protect.length ? `${host.ssh}:${escapeRemotePath(side.slice(host.ssh.length + 1))}` : side;
+    const result = await ctx.runner.exec('rsync', [...options, ...protect, '--max-size', String(ctx.config.perf.maxArtifactBytes), '-e', ssh, '--', remote(from), remote(to)], { timeoutMs: ctx.config.git.timeoutS * 1000, env: sshEnv(process.env) });
     if (result.code !== 0) throw new AgentctlError(`perf: rsync failed (exit ${result.code}): ${result.stderr.trim()}`);
   };
   return { run, address: (dir: string) => `${host.ssh}:${dir}/` };

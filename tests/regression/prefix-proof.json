@@ -3152,6 +3152,19 @@
       "RRSLOT0331: an unpulled complete report counts until the grace passes, then stops counting; the window stays"
     ]
   },
+  "RSYNCARGS0337": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "RSYNCARGS0337: perf artifacts and results go over openrsync without --protect-args, with the remote path escaped for the remote shell",
+      "RSYNCARGS0337: perf artifacts and results go over rsync 2.6.9 without --protect-args, with the remote path escaped for the remote shell",
+      "RSYNCARGS0337: GNU rsync 3.x keeps --protect-args and the remote path as it is; the local rsync is asked once",
+      "RSYNCARGS0337: perf artifacts and results go over openrsync without --protect-args, with the remote path escaped for the remote shell",
+      "RSYNCARGS0337: perf artifacts and results go over rsync 2.6.9 without --protect-args, with the remote path escaped for the remote shell"
+    ]
+  },
   "SENDCLEAR0321": {
     "rev": "v0.27.10",
     "outcome": "FAILS",
