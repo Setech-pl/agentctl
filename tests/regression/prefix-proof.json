@@ -2132,6 +2132,19 @@
       "PIDLOCK0323: a recycled holder PID can now belong to the lock contender"
     ]
   },
+  "PLACESTATFS0336": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "PLACESTATFS0336: a queue view reads the free space of a volume once, not once per queued entry",
+      "PLACESTATFS0336: the watch/MCP queue path samples free space asynchronously, once per device, and still holds on a low disk",
+      "PLACESTATFS0336: a watch queue tick with a full window limit does no synchronous statfs for its queued entries",
+      "PLACESTATFS0336: a queue view reads the free space of a volume once, not once per queued entry",
+      "PLACESTATFS0336: the watch/MCP queue path samples free space asynchronously, once per device, and still holds on a low disk"
+    ]
+  },
   "PLANWAIT0279": {
     "rev": "v0.27.8",
     "outcome": "IMPORT-ERROR",

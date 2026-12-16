@@ -13,7 +13,7 @@ import { collectMachine } from './machine.ts';
 import { readReservations, reservationText } from './limits.ts';
 import type { Reservations } from './limits.ts';
 import { peakHold } from './peak.ts';
-import { freshTaskDiskStartHold, taskDiskStartHold, worktreeCostEstimates, worktreeVolumeLabel } from './disk.ts';
+import { freshTaskDiskStartHold, sampleStartVolumes, StartVolumeSamples, taskDiskStartHold, worktreeCostEstimates, worktreeVolumeLabel } from './disk.ts';
 import { expireProviderHolds, providerHolds } from './provider-hold.ts';
 import { applyMcpRequests, readMcpRequests, type McpRequest } from './mcp-requests.ts';
 import { heavyBudget, heavyPreviewUsed, heavyWait, isHeavy } from './heavy.ts';
@@ -1009,6 +1009,15 @@ function entryWorktrees(config: GlobalConfig, entry: QueueEntry): ResolvedSpec['
   try { return resolveSpecForPlacement(splitSpecs(entry.spec)[0]!, {config}).repos; } catch { return []; }
 }
 
+/**
+ * PLACESTATFS0336: the free space of the start volumes, read asynchronously once per device before a view or watch tick; its placement
+ * checks then do no synchronous statfs (before: one per queued entry and check). An empty queue reads nothing.
+ */
+export async function queueStartVolumes(ctx: Context, entries: readonly QueueEntry[]): Promise<StartVolumeSamples> {
+  if (!entries.some(entry => entry.status === 'queued' || entry.status === 'accepted')) return new StartVolumeSamples();
+  return sampleStartVolumes(ctx).catch(() => new StartVolumeSamples());
+}
+
 async function entryDiskStartHold(ctx: Context, entry: QueueEntry): Promise<string | undefined> {
   const worktrees = entryWorktrees(ctx.config, entry);
   return entry.host ? taskDiskStartHold(ctx.config, entry.host, worktrees, ctx.runner.now()) : freshTaskDiskStartHold(ctx, undefined, worktrees);
@@ -1048,17 +1057,17 @@ export async function blockEntryReview(ctx: Context, entry: QueueEntry, error: R
  * For every entry: what it waits for. Entries are walked in turn order, each one that will start in the next tick uses up a window of its
  * provider, so the answer matches what `watch` does. `inflight` are the tasks this very process is starting.
  */
-function queuePlacement(config: GlobalConfig, entry: QueueEntry, live: Parameters<typeof choosePlacement>[2], entries: QueueEntry[], rows: StatusRow[], now: number) {
+function queuePlacement(config: GlobalConfig, entry: QueueEntry, live: Parameters<typeof choosePlacement>[2], entries: QueueEntry[], rows: StatusRow[], now: number, volumes?: StartVolumeSamples) {
   const reserving = entries.filter(e => e.perf && e.status === 'queued' && !perfExpired(config, e, now) && !perfScheduleHold(e, rows, now)
     && !unmetAfter(effectiveAfter(config, e, rows, now), rows, e.afterVerdicts).length
     && !globalQuotaWait(config, e.agent, live.filter(slot => slot.agent === e.agent && slot.counted !== false).length)
-    && e.host && !choosePlacement(config, e, [], now).hold);
+    && e.host && !choosePlacement(config, e, [], now, volumes).hold);
   if (entry.perf) {
     const first = reserving.find(e => e.host === entry.host);
     if (first && first.task !== entry.task) return { hold: `[${entry.host}] czeka na perf ${first.task}` };
   }
   const slots = entry.perf ? live : [...live, ...reserving.map(e => ({host: e.host, agent: e.agent, perf: true, counted: false}))];
-  try { return choosePlacement(config, entry, slots, now); }
+  try { return choosePlacement(config, entry, slots, now, volumes); }
   catch { return { host: entry.host, reason: `[${entry.host ?? 'local'}] walidacja spec przy starcie` }; }
 }
 
@@ -1069,7 +1078,8 @@ export function waitingPerfReservation(config: GlobalConfig, host: string, now: 
 
 type QueueLive = { window?: string; owner?: string; host?: string; agent?: AgentName; counted?: boolean; perf?: boolean; reportReady?: boolean };
 
-export function describeQueue(config: GlobalConfig, entries: QueueEntry[], live: QueueLive[], rows: StatusRow[] = [], nowMs: number = Date.now()): QueueView[] {
+/** `volumes`: start-volume free space sampled for this view (queueStartVolumes); by default each device is read once for the whole view. */
+export function describeQueue(config: GlobalConfig, entries: QueueEntry[], live: QueueLive[], rows: StatusRow[] = [], nowMs: number = Date.now(), volumes = new StartVolumeSamples()): QueueView[] {
   const redact = secretRedactor([config, process.env, ...queueDiagnosticSources(entries)]);
   const failed = new Set(entries.filter((e) => e.status === 'failed').map((e) => e.task));
   const used: Record<AgentName, number> = perProvider(activeProviders(config), () => 0);
@@ -1100,7 +1110,7 @@ export function describeQueue(config: GlobalConfig, entries: QueueEntry[], live:
     if (peak) return {position, entry, condition: {kind: 'hold', text: peak}, since: entry.queuedAt};
     const scheduled = perfScheduleHold(entry, rows, nowMs);
     if (scheduled || perfExpired(config, entry, nowMs)) return { position, entry, condition: { kind: 'hold', text: `[${entry.host}] ${scheduled ?? `perf: przekroczono wait_max – rezerwacja zwolniona; start, gdy host będzie wolny (albo agentctl queue retry ${entry.task})`}` }, since: entry.queuedAt };
-    const placement = queuePlacement(config, entry, hostSlots, entries, rows, nowMs);
+    const placement = queuePlacement(config, entry, hostSlots, entries, rows, nowMs, volumes);
     if (placement.hold) return { position, entry, condition: { kind: /host .* limit reached/.test(placement.hold) ? 'slot' : 'hold', text: placement.hold }, since: entry.queuedAt };
     entry = { ...entry, host: placement.host, placementReason: placement.reason };
     if (parallelFull) return {position, entry, condition: {kind: 'slot', text: 'czeka na równoległy start'}, since: entry.queuedAt};
@@ -1207,7 +1217,8 @@ export async function queueDependencyRows(ctx: Context, entries: readonly (Pick<
 export async function queueViews(ctx: Context, facts?: {rows: StatusRow[]; live: Awaited<ReturnType<typeof liveWindows>>}): Promise<QueueView[]> {
   const entries = readQueue(ctx.config);
   if (!entries.length) return [];
-  return describeQueue(ctx.config, entries, facts?.live ?? await liveWindows(ctx), facts?.rows ?? await queueDependencyRows(ctx, entries), ctx.runner.now());
+  const live = facts?.live ?? await liveWindows(ctx), rows = facts?.rows ?? await queueDependencyRows(ctx, entries);
+  return describeQueue(ctx.config, entries, live, rows, ctx.runner.now(), await queueStartVolumes(ctx, entries));
 }
 
 /** What `status` prints under its table: the waiting tasks and what each one waits for; nothing when the queue is empty. */
@@ -1273,11 +1284,11 @@ async function recordHeldOrders(ctx: Context, reasons: ReadonlyMap<number, strin
  * QUEUEHOLD0279: a hold notice is re-evaluated every tick. When its cause is gone (the entry would start now) the notice goes; when the cause
  * changed, the notice says the current one. Before, a hold noted once stayed on the entry until it left the queue.
  */
-async function refreshHeldOrders(ctx: Context, live: Awaited<ReturnType<typeof liveWindows>>, rows: StatusRow[]): Promise<void> {
+async function refreshHeldOrders(ctx: Context, live: Awaited<ReturnType<typeof liveWindows>>, rows: StatusRow[], volumes?: StartVolumeSamples): Promise<void> {
   const notices = readHoldNotices(ctx.config);
   if (!Object.keys(notices).length) return;
   const entries = readQueue(ctx.config);
-  const views = new Map(describeQueue(ctx.config, entries, live, rows, ctx.runner.now()).map(view => [view.entry.seq, view]));
+  const views = new Map(describeQueue(ctx.config, entries, live, rows, ctx.runner.now(), volumes ?? await queueStartVolumes(ctx, entries)).map(view => [view.entry.seq, view]));
   const next: Record<string, string> = {};
   for (const entry of entries) {
     const key = holdNoticeKey(entry), reason = notices[key];
@@ -1308,10 +1319,10 @@ async function clearEntryHold(ctx: Context, entry: QueueEntry, why: string, lock
   return cleared;
 }
 
-async function recordUndispatchedOrders(ctx: Context, live: Awaited<ReturnType<typeof liveWindows>>, rows: StatusRow[]): Promise<void> {
+async function recordUndispatchedOrders(ctx: Context, live: Awaited<ReturnType<typeof liveWindows>>, rows: StatusRow[], volumes?: StartVolumeSamples): Promise<void> {
   const entries = readQueue(ctx.config);
   if (!entries.some(e => e.status === 'queued' && !e.holdNotified)) return;
-  const views = describeQueue(ctx.config, entries, live, rows, ctx.runner.now());
+  const views = describeQueue(ctx.config, entries, live, rows, ctx.runner.now(), volumes ?? await queueStartVolumes(ctx, entries));
   await recordHeldOrders(ctx, new Map(views.filter(({entry, condition}) => entry.status === 'queued' && !entry.holdNotified && !['after', 'blocked'].includes(condition.kind))
     .map(({entry, condition}) => [entry.seq, condition.kind === 'ready' ? 'czeka na kolejny tick watch' : condition.text])));
 }
@@ -1342,6 +1353,8 @@ export interface QueueTickOptions {
   rows?: StatusRow[];
   /** Where a start is reported to (the watch log). */
   log?: (line: string) => Promise<void> | void;
+  /** PLACESTATFS0336 (internal): the tick's start-volume samples, shared by its placement checks. */
+  volumes?: StartVolumeSamples;
 }
 
 const firstLine = (s: string): string => s.split('\n')[0] ?? s;
@@ -1478,6 +1491,8 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
   // A block that the author's corrected report lifted is said before the released task starts (P94).
   await announceReleased(ctx, notifier, rows, opts).catch((e: unknown) => opts.log?.(`queue: ${errorMessage(e)}`));
   entries = readQueue(config);
+  // PLACESTATFS0336: free space of the start volumes once per device for the whole tick, read asynchronously.
+  const volumes = await queueStartVolumes(ctx, entries);
   const began: string[] = [];
   const holds = queueHolds(config, ctx.runner.now());
   const refreshed = new Set<AgentName>();
@@ -1488,7 +1503,7 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
   const hasPlace = (entry: QueueEntry): boolean => !overProviderLimit(config.limits[entry.agent], used[entry.agent])
     && (Boolean(entry.placement) || !chatQuotaWait(config, entry, live));
   const start = async (entry: QueueEntry): Promise<void> => {
-    const started = await beginStart(ctx, memory, notifier, entry, { ...opts, rows });
+    const started = await beginStart(ctx, memory, notifier, entry, { ...opts, rows, volumes });
     if (!started) {
       if (memory.held.has(entry.task)) stillHeld.add(entry.task);
       return;
@@ -1578,8 +1593,8 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
     await start(next);
   }
   for (const task of [...memory.held.keys()]) if (!stillHeld.has(task)) memory.held.delete(task);
-  await refreshHeldOrders(ctx, live, rows);
-  await recordUndispatchedOrders(ctx, live, rows);
+  await refreshHeldOrders(ctx, live, rows, volumes);
+  await recordUndispatchedOrders(ctx, live, rows, volumes);
   return began;
 }
 
@@ -1648,7 +1663,7 @@ async function beginStart(ctx: Context, memory: QueueMemory, notifier: Notifier,
   // HOSTSTARVE0334: a start held only by an old sample of its host samples that host itself (bounded, outside the start lock), so the
   // shed host stages of a degraded watch never starve remote starts; the claim below reads the fresh sample.
   if (initial.host || initial.placement) {
-    const pre = queuePlacement(config, initial, [], readQueue(config), opts.rows ?? [], ctx.runner.now());
+    const pre = queuePlacement(config, initial, [], readQueue(config), opts.rows ?? [], ctx.runner.now(), opts.volumes);
     if (pre.hold && /brak świeżej próbki (?:możliwości )?hosta/.test(pre.hold) && await sampleHostsForStart(ctx, pre.hold)) await opts.log?.(`queue: ${initial.task}: own host sample taken (${pre.hold})`);
   }
   // WATCHOVERLOAD0328: no new local start while the watch is overloaded (stage timeouts, memory pressure); a start on another host goes on.
@@ -1670,7 +1685,7 @@ async function beginStart(ctx: Context, memory: QueueMemory, notifier: Notifier,
     const slots = await liveWindows(ctx, undefined, undefined, true);
     if (heavyWait(config, isHeavy(fresh), heavyBudget(config, entries, slots).size)) return false;
     if (perfScheduleHold(fresh, opts.rows ?? [], now) || perfExpired(config, fresh, now)) return false;
-    const placement = queuePlacement(config, fresh, slots, entries, opts.rows ?? [], now);
+    const placement = queuePlacement(config, fresh, slots, entries, opts.rows ?? [], now, opts.volumes);
     if (placement.hold) return false;
     const showHost = fresh.placement || fresh.host || config.localHost || splitSpecs(fresh.spec)[0]?.header.host === 'local';
     fresh = { ...fresh, host: placement.host, placementReason: showHost ? placement.reason : undefined };

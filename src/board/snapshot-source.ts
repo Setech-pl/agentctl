@@ -13,7 +13,7 @@ import { collectStatus } from '../core/status.ts';
 import { taskProgress } from '../core/progress.ts';
 import type { Progress } from '../core/progress.ts';
 import { attachCollisions, collideText } from '../core/collisions.ts';
-import { describeQueue, isPaused, readQueue } from '../core/queue.ts';
+import { describeQueue, isPaused, queueStartVolumes, readQueue } from '../core/queue.ts';
 import type { QueueView } from '../core/queue.ts';
 import { findResumable } from '../core/resume.ts';
 import { managerView } from '../core/manager.ts';
@@ -365,7 +365,7 @@ export class BoardSource {
     for (const task of this.details.keys()) if (!tasks.has(task)) this.details.delete(task);
     attachCollisions(rows, config.collisions.ignore, config.collisions.enabled);
     const entries = readQueue(config);
-    const queue = entries.length > 0 ? describeQueue(config, entries, live, statusRows) : [];
+    const queue = entries.length > 0 ? describeQueue(config, entries, live, statusRows, Date.now(), await queueStartVolumes(ctx, entries)) : [];
     const queuePaused = isPaused(config) || !config.queue.enabled;
     const resumable = (await findResumable(ctx, { rows: statusRows, records: recordMap })).map((c) => c.task);
     const manager = await managerView(ctx);

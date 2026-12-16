@@ -49,6 +49,7 @@ export const QUARANTINE: QuarantineEntry[] = [];
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'PLACESTATFS0336', fixedIn: '0.27.20', symptom: 'ACTL-0335: a queue view ran a synchronous statfs for every queued entry: 1,000 queued tasks on one volume cost 1,000 statfsSync calls on the watch event loop each tick (placement.ts:40).', scenarios: [s('placestatfs0336.test.ts', '^PLACESTATFS0336')] },
   { id: 'WATCHBLOCK0334', fixedIn: '0.27.19', symptom: 'The parent stopped a watch whose event loop did not answer for 10 minutes and nothing named the stage that blocked it.', scenarios: [s('watchblock0334.test.ts', '^WATCHBLOCK0334: the parent')] },
   { id: 'WALLNOISE0334', fixedIn: '0.27.19', symptom: 'The watch posted "Watch zdegradowany" to the owner\'s WALL about once an hour: every brief recovery ended the incident, the next degradation opened a new one, and the end was never posted.', scenarios: [s('wallnoise0334.test.ts', '^WALLNOISE0334')] },
   { id: 'HOSTSTARVE0334', fixedIn: '0.27.19', symptom: 'PC starts waited for hours on "[pc] brak świeżej próbki hosta" while the watch was degraded: its host stages were shed and the queue refresh wrote no host sample while the local probe hung.', scenarios: [s('hoststarve0334.test.ts', '^HOSTSTARVE0334')] },

@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| PLACESTATFS0336 | ACTL-0335: a queue view ran a synchronous statfs for every queued entry: 1,000 queued tasks on one volume cost 1,000 statfsSync calls on the watch event loop each tick (placement.ts:40). | `tests/placestatfs0336.test.ts` (`^PLACESTATFS0336`) | 0.27.20 | fails on v0.27.19 (3 failing of 3) |
 | WATCHBLOCK0334 | The parent stopped a watch whose event loop did not answer for 10 minutes and nothing named the stage that blocked it. | `tests/watchblock0334.test.ts` (`^WATCHBLOCK0334: the parent`) | 0.27.19 | fails on v0.27.18 (1 failing of 1) |
 | WALLNOISE0334 | The watch posted "Watch zdegradowany" to the owner's WALL about once an hour: every brief recovery ended the incident, the next degradation opened a new one, and the end was never posted. | `tests/wallnoise0334.test.ts` (`^WALLNOISE0334`) | 0.27.19 | fails on v0.27.18 (1 failing of 1) |
 | HOSTSTARVE0334 | PC starts waited for hours on "[pc] brak świeżej próbki hosta" while the watch was degraded: its host stages were shed and the queue refresh wrote no host sample while the local probe hung. | `tests/hoststarve0334.test.ts` (`^HOSTSTARVE0334`) | 0.27.19 | fails on v0.27.18 (1 failing of 1) |
