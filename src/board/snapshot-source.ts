@@ -265,11 +265,21 @@ export class BoardSource {
   /** Entries held per task (bounded by the listed tasks). */
   get size(): number { return this.details.size; }
 
+  /** BOARDLATE0336: loads started and the newest one that wrote the shared caches; an older load that settles later writes nothing. */
+  private loadGeneration = 0;
+  private committedGeneration = 0;
+  private mayCommit(generation: number): boolean {
+    if (generation < this.committedGeneration) return false;
+    this.committedGeneration = generation;
+    return true;
+  }
+
   /** Forget the selected row's details so the next load asks Git again (a board action changed the task). */
   invalidate(task: string | null): void { if (task) this.details.delete(task); }
 
   async load(ctx: Context, cache: ProgressCache, req: BoardLoadRequest): Promise<BoardLoad> {
     this.stats.loads++;
+    const generation = ++this.loadGeneration;
     const now = ctx.runner.now();
     const watch = this.snapshots.read(ctx.config);
     const health = watchHealth(ctx.config, now, watch);
@@ -289,7 +299,9 @@ export class BoardSource {
       req.stage?.('zbieranie stanu zadań (tmux, Git)');
       const snap = await this.deps.collect(ctx, req.selected, cache, req.previewLines ?? PREVIEW_LINES, { deepClosed: deep });
       req.stage?.('lista okien tmux');
-      this.collected = { at: now, snap, live: await liveWindows(ctx, snap.rows), deep };
+      const live = await liveWindows(ctx, snap.rows);
+      if (!this.mayCommit(generation)) return { snap, source: 'collected', archivedHidden: 0 };
+      this.collected = { at: now, snap, live, deep };
       // The collection asked Git for every row: its answer for the detail row is the cached detail until that row's files change.
       const target = detailTarget(snap.rows, req.selected);
       const record = target ? this.records.get(ctx.config, target.windowName) : undefined;
@@ -298,13 +310,13 @@ export class BoardSource {
     }
     req.stage?.('szczegóły zadania (Git, transkrypt)');
     if (watch && (fresh || !this.collected || watch.at > this.collected.at)) {
-      return { ...(await this.assemble(ctx, req, watch.rows, watch.live, watch.disk, true)), source: fresh ? 'watch' : 'stale' };
+      return { ...(await this.assemble(ctx, req, watch.rows, watch.live, watch.disk, true, generation)), source: fresh ? 'watch' : 'stale' };
     }
     const last = this.collected!;
-    return { ...(await this.assemble(ctx, req, last.snap.rows, last.live, last.snap.disk, false)), source: 'collected' };
+    return { ...(await this.assemble(ctx, req, last.snap.rows, last.live, last.snap.disk, false, generation)), source: 'collected' };
   }
 
-  private async assemble(ctx: Context, req: BoardLoadRequest, baseRows: StatusRow[], live: LiveWindow[], baseDisk: DiskReport | undefined, fromWatch: boolean): Promise<Omit<BoardLoad, 'source'>> {
+  private async assemble(ctx: Context, req: BoardLoadRequest, baseRows: StatusRow[], live: LiveWindow[], baseDisk: DiskReport | undefined, fromWatch: boolean, generation: number): Promise<Omit<BoardLoad, 'source'>> {
     const { config, runner } = ctx;
     const now = runner.now();
     const selected = req.selected;
@@ -356,7 +368,7 @@ export class BoardSource {
         else {
           this.stats.detailLoads++;
           progress = await this.deps.progress(runner, record.repos);
-          this.details.set(row.task, { identity, progress });
+          if (this.mayCommit(generation)) this.details.set(row.task, { identity, progress });
         }
       }
       const worktrees = board.worktrees ?? (record?.repos ?? []).filter((r) => path.resolve(r.worktree) !== path.resolve(r.path)).map((r) => r.worktree);
@@ -373,7 +385,7 @@ export class BoardSource {
     const cohortNotes = Object.fromEntries(cohortMetas.filter(m => m.note?.startsWith('CONSULT ')).map(m => [cohortKey(m.name), m.note!]));
     const archivedCohorts = cohortMetas.filter((m) => m.archived).map((m) => cohortKey(m.name));
     const plans = snapshotPlans ?? this.fallbackPlans(config, now);
-    const disk = await this.freeSpace(ctx, baseDisk, now);
+    const disk = await this.freeSpace(ctx, baseDisk, now, generation);
     const hosts = Object.keys(config.hosts).length === 0 ? undefined : summarizeHosts(readHostsCache(), Object.keys(config.hosts)).map(h => ctx.hosts.connection(h.name).unreachable ? { ...h, state: 'unreachable' as const } : h);
     const base: Omit<BoardSnapshot, 'preview'> = {
       rows, queue, queuePaused, ...(disk ? { disk } : {}), ...(plans ? { plans } : {}), resumable, away: awayView(config), manager, archivedCohorts, cohortNotes,
@@ -395,11 +407,11 @@ export class BoardSource {
     return this.plansFallback.plans;
   }
 
-  private async freeSpace(ctx: Context, source: DiskReport | undefined, now: number): Promise<DiskReport | undefined> {
+  private async freeSpace(ctx: Context, source: DiskReport | undefined, now: number, generation: number): Promise<DiskReport | undefined> {
     if (!source) return this.disk?.value;
     if (this.disk && this.disk.source === source && now - this.disk.at < DISK_REFRESH_MS && now >= this.disk.at) return this.disk.value;
     const value = await refreshDiskFreeSpace(ctx, source).catch(() => source);
-    this.disk = { source, at: now, value };
+    if (this.mayCommit(generation)) this.disk = { source, at: now, value };
     return value;
   }
 

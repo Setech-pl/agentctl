@@ -267,6 +267,18 @@
       "BOARDIDLE0318: an idle board with a stale but publishing watch does near-zero work per second"
     ]
   },
+  "BOARDLATE0336": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "BOARDLATE0336: a board refresh abandoned while it hung and settling after a newer one does not repaint its older rows",
+      "BOARDLATE0336: a board collection that settles after a newer one does not replace the newer collection in the cache",
+      "BOARDLATE0336: a board refresh abandoned while it hung and settling after a newer one does not repaint its older rows",
+      "BOARDLATE0336: a board collection that settles after a newer one does not replace the newer collection in the cache"
+    ]
+  },
   "BOARDSNAP0297": {
     "rev": "v0.27.10",
     "outcome": "FAILS",

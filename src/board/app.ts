@@ -263,8 +263,12 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
       if (at !== undefined || warning) diagnosticTimer = timers.set(updateDiagnostics, 15_000);
     };
     updateDiagnostics();
+    // BOARDLATE0336 (review ACTL-0335, app.ts:281–290): a refresh the scheduler abandoned (BOARDHANG0334) can still settle later. Each
+    // refresh has a generation; a result older than the one already shown is dropped instead of repainting older rows over newer ones.
+    let refreshGeneration = 0, shownGeneration = 0;
     const configStore = new ConfigStore(() => loadGlobalConfig(path.dirname(ctx.config.path), ctx.runner.now()), ctx.config);
     const scheduler: RefreshScheduler = new RefreshScheduler(async () => {
+      const generation = ++refreshGeneration;
       const started = performance.now();
       scheduler.stage = 'konfiguracja';
       const config = configStore.refresh(ctx.runner.now()).config;
@@ -279,6 +283,11 @@ export function Board(props: { ctx: Context; insideTmux: boolean; self?: SelfArg
       manualRefresh.current = false;
       scheduler.stage = 'dane tablicy';
       const loaded = await source.current.load(ctx, cache.current, { selected: current.current.selected, previewLines: PREVIEW_LINES, deepClosed: current.current.showHidden, manual, stage: label => { scheduler.stage = label; } });
+      if (generation < shownGeneration) {
+        appendTimingLog(boardLog, `board refresh ${generation} settled after refresh ${shownGeneration} was shown; its result is dropped`);
+        return;
+      }
+      shownGeneration = generation;
       const snap = loaded.snap;
       lastBoardRefresh = ctx.runner.now();
       lastRefreshMs.current = performance.now() - started;

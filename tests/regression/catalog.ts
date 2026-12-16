@@ -49,6 +49,7 @@ export const QUARANTINE: QuarantineEntry[] = [];
 const s = (file: string, name?: string): Scenario => ({ file, ...(name ? { name } : {}) });
 
 export const BUGS: BugEntry[] = [
+  { id: 'BOARDLATE0336', fixedIn: '0.27.20', symptom: 'ACTL-0335: a board refresh abandoned after 60 s (BOARDHANG0334) that settled later repainted its older rows over the newer ones and put its older collection into the board cache (board/app.ts:281-290).', scenarios: [s('boardlate0336.test.ts', '^BOARDLATE0336')] },
   { id: 'PERFREAD0336', fixedIn: '0.27.20', symptom: 'ACTL-0335: every warm board refresh (and every status) reopened the TASK.md of every live task for the perf banner, even local tasks: 1,000 header opens per refresh (perf-holder.ts:26).', scenarios: [s('perfread0336.test.ts', '^PERFREAD0336')] },
   { id: 'PLACESTATFS0336', fixedIn: '0.27.20', symptom: 'ACTL-0335: a queue view ran a synchronous statfs for every queued entry: 1,000 queued tasks on one volume cost 1,000 statfsSync calls on the watch event loop each tick (placement.ts:40).', scenarios: [s('placestatfs0336.test.ts', '^PLACESTATFS0336')] },
   { id: 'WATCHBLOCK0334', fixedIn: '0.27.19', symptom: 'The parent stopped a watch whose event loop did not answer for 10 minutes and nothing named the stage that blocked it.', scenarios: [s('watchblock0334.test.ts', '^WATCHBLOCK0334: the parent')] },
