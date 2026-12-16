@@ -1356,6 +1356,8 @@ export class QueueMemory {
   readonly held = new Map<string, string>();
   /** PAUSE0329: this watcher has said whether the queue it found was paused. */
   pauseAnnounced = false;
+  /** SETUPLEAK0337: stale start holders already named in a `setup-slot-reclaimed` event (task@startingAt), so a recovery that cannot finish is not re-announced every tick. */
+  readonly reclaimed = new Set<string>();
 
   /** Resolves when every start that was begun has finished (tests, and a clean stop of `watch`). */
   async idle(): Promise<void> {
@@ -1487,9 +1489,11 @@ async function dispatchQueue(ctx: Context, memory: QueueMemory, notifier: Notifi
   // the prompt may be missing) or not: either way it goes to "failed", where a human decides.
   // SETUPLEAK0337: reconcile the holders first; every stale one is named in one event for the tick, then recovered as before.
   const stale = entries.filter(entry => entry.status === 'starting' && !memory.inflight.has(entry.task) && !startHolderLive(entry));
-  if (stale.length) {
-    const holders = stale.map(entry => `${entry.task} (PID ${entry.startingPid ?? 'brak'}${entry.startingPid === process.pid ? ', ten watch' : ''}, od ${entry.startingAt ?? 'nieznana'})`);
-    await recordJournal(ctx, { kind: 'setup-slot-reclaimed', text: `Zwolniono ${stale.length} slot(y) startu/setupu bez żywego procesu: ${holders.join(', ')}` });
+  const announce = stale.filter(entry => !memory.reclaimed.has(`${entry.task}@${entry.startingAt}`));
+  for (const entry of announce) memory.reclaimed.add(`${entry.task}@${entry.startingAt}`);
+  if (announce.length) {
+    const holders = announce.map(entry => `${entry.task} (PID ${entry.startingPid ?? 'brak'}${entry.startingPid === process.pid ? ', ten watch' : ''}, od ${entry.startingAt ?? 'nieznana'})`);
+    await recordJournal(ctx, { kind: 'setup-slot-reclaimed', text: `Zwolniono ${announce.length} slot(y) startu/setupu bez żywego procesu: ${holders.join(', ')}` });
     await opts.log?.(`queue: stale start holders reclaimed: ${holders.join(', ')}`);
   }
   for (const entry of stale) {

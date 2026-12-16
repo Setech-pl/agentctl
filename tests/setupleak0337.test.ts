@@ -9,7 +9,7 @@ import { readJournal } from '../src/core/journal.ts';
 import { commitQueueAdd, describeQueue, planQueueAdd, queueDir, queueTick, QueueMemory, readQueue, type QueueEntry } from '../src/core/queue.ts';
 import { setupProgressFile } from '../src/core/setup-progress.ts';
 import { splitSpecs } from '../src/core/spec.ts';
-import { DiskRunner, FakeTmux, makeConfig, useScratch } from './helpers.ts';
+import { DiskRunner, FakeTmux, makeConfig, seedTask, useScratch } from './helpers.ts';
 
 /*
  * SETUPLEAK0337 (prod 16.12 17:50–18:49, 0.27.19): 18 queued tasks showed "WSTRZYMANE: czeka na setup: 2/2" while the last setup event
@@ -70,6 +70,22 @@ it('SETUPLEAK0337: a setup slot held by this live watch with no start running is
   await queueTick(ctx, memory, { notify: async () => {} });
   await memory.idle();
   assert.equal(readJournal(config).filter(entry => entry.kind === 'setup-slot-reclaimed').length, 1);
+});
+
+it('SETUPLEAK0337: a stale holder whose recovery cannot finish (its window stays) is announced once, and its slot stays free', async () => {
+  const { root, config, ctx } = fixture('stuck');
+  await enqueue(ctx, root, ['STUCK-1', 'NEXT-3']);
+  leak(config, 'STUCK-1', { startingPid: process.pid, startingToken: 'start-that-ended', ...(currentProcessStart() ? { startingStart: currentProcessStart() } : {}) });
+  // The interrupted start left its task record and a window that refuses to close, so recoverInterruptedStart leaves the entry "starting".
+  seedTask(config, 'STUCK-1', { promptDelivery: 'launching' });
+  const windows = ctx.tmux.windows.bind(ctx.tmux);
+  ctx.tmux.windows = async () => [...await windows(), { id: '@99', name: 'stuck-1', plain: 'stuck-1' }];
+  ctx.tmux.killWindow = async () => ({ code: 1, stdout: '', stderr: 'refused' });
+  const memory = new QueueMemory();
+  const began: string[] = [];
+  for (let tick = 0; tick < 3; tick++) { began.push(...await queueTick(ctx, memory, { notify: async () => {} })); await memory.idle(); }
+  assert.deepEqual(began, ['NEXT-3'], 'the stuck holder does not take the only setup slot');
+  assert.equal(readJournal(config).filter(entry => entry.kind === 'setup-slot-reclaimed').length, 1, 'announced once, not every tick');
 });
 
 it('SETUPLEAK0337: a holder whose PID was reused by another process is stale; a live holder keeps its slot', async t => {
