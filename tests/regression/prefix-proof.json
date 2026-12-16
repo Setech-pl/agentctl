@@ -3239,6 +3239,18 @@
       "SESSIONMARK0330: the refusal pattern stays on one line"
     ]
   },
+  "SETUPLEAK0337": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "SETUPLEAK0337: a setup slot held by this live watch with no start running is reclaimed within one tick, with one event",
+      "SETUPLEAK0337: a holder whose PID was reused by another process is stale; a live holder keeps its slot",
+      "SETUPLEAK0337: a setup slot held by this live watch with no start running is reclaimed within one tick, with one event",
+      "SETUPLEAK0337: a holder whose PID was reused by another process is stale; a live holder keeps its slot"
+    ]
+  },
   "SLASHPROOF0326": {
     "rev": "v0.27.15",
     "outcome": "FAILS",

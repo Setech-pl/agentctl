@@ -10,6 +10,7 @@ Regenerate this file with `npm run regression -- --catalog`.
 
 | Bug | Symptom | Scenario | Fixed in | Pre-fix proof |
 | --- | --- | --- | --- | --- |
+| SETUPLEAK0337 | Prod 16.12: 18 tasks showed "czeka na setup: 2/2" for over an hour with no setup running since 17:13; a "starting" entry whose holder PID was the live watch itself never freed its slot until the watch restarted. | `tests/setupleak0337.test.ts` (`^SETUPLEAK0337`) | 0.27.20 | fails on v0.27.19 (2 failing of 2) |
 | QUEUESTARVE0337 | Prod 16.12: a live but overloaded watch started almost nothing for an hour (24 tasks "WSTRZYMANE: opóźnienie watch", "pominięty etap: queue"): overload held every local start and the lag notice under the start lock ran before the queue heartbeat. | `tests/queuestarve0337.test.ts` (`^QUEUESTARVE0337`) | 0.27.20 | fails on v0.27.19 (2 failing of 2) |
 | BOARDLATE0336 | ACTL-0335: a board refresh abandoned after 60 s (BOARDHANG0334) that settled later repainted its older rows over the newer ones and put its older collection into the board cache (board/app.ts:281-290). | `tests/boardlate0336.test.ts` (`^BOARDLATE0336`) | 0.27.20 | fails on v0.27.19 (2 failing of 2) |
 | PERFREAD0336 | ACTL-0335: every warm board refresh (and every status) reopened the TASK.md of every live task for the perf banner, even local tasks: 1,000 header opens per refresh (perf-holder.ts:26). | `tests/perfread0336.test.ts` (`^PERFREAD0336`) | 0.27.20 | fails on v0.27.19 (2 failing of 2) |

@@ -334,6 +334,7 @@ const KIND_LABEL: Record<JournalEntry['kind'], string> = {
   overloaded: 'PRZECIĄŻENIE',
   'overload-retry': 'PONOWIENIE',
   'queue-retry': 'PONOWIENIE STARTU',
+  'setup-slot-reclaimed': 'SLOT SETUPU ZWOLNIONY',
   'launch-legacy': 'START DO RĘCZNEGO WZNOWIENIA',
   'launch-failed': 'BŁĄD STARTU',
   'mcp-write': 'MCP',

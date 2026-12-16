@@ -54,7 +54,8 @@ it('QUEUESTARVE0337: an overloaded watch with slow ticks still dispatches and st
     await memory.queue.idle();
     await runner.sleep(60_000);
   }
-  assert.deepEqual(started, ['SLOW-1', 'SLOW-2', 'SLOW-3'], 'every queued task started while the watch was degraded');
+  const diagnosis = () => JSON.stringify({ queue: readQueue(config).map(entry => [entry.task, entry.status, entry.error ?? entry.holdReason]), journal: readJournal(config).map(entry => entry.text).slice(-8) });
+  assert.deepEqual(started, ['SLOW-1', 'SLOW-2', 'SLOW-3'], `every queued task started while the watch was degraded: ${diagnosis()}`);
   assert.deepEqual(readQueue(config), []);
   // The lag notice is decoration: shed while overloaded, never written before dispatch.
   assert.equal(readJournal(config).filter(entry => entry.kind === 'queue-held').length, 0);
