@@ -23,6 +23,8 @@ function world(name: string, apply: (r: McpRequest) => Promise<{ text: string }>
 }
 
 // WRITEQHANG0333: the loop no longer keeps the process alive, so the timer that bounds the wait does (and is cleared once it settled).
+// The bound only catches the hang (idle() that never returns); a loaded host with slow fsyncs must not fail it (0.27.19 release gate).
+const HANG_MS = 30_000;
 const within = <T>(promise: Promise<T>, ms: number): Promise<boolean> => new Promise<boolean>(resolve => {
   const timer = setTimeout(() => resolve(false), ms);
   void promise.then(() => { clearTimeout(timer); resolve(true); });
@@ -38,26 +40,26 @@ it('WRITEQIDLE0330: idle() of a running loop returns while each pass is slower t
   });
   w.loop.start();
   try {
-    assert.ok(await within(w.loop.idle(), 3000), 'idle() never returned');
+    assert.ok(await within(w.loop.idle(), HANG_MS), 'idle() never returned');
   } finally { await w.loop.stop(); }
 });
 
 it('WRITEQIDLE0330: idle() still waits for a request that is being applied', async () => {
   let release!: () => void;
   const gate = new Promise<void>(resolve => { release = resolve; });
-  let started = false;
-  const w = world('running-job', async () => { started = true; await gate; return { text: 'ok' }; });
+  let started!: () => void;
+  const applying = new Promise<void>(resolve => { started = resolve; });
+  const w = world('running-job', async () => { started(); await gate; return { text: 'ok' }; });
   const request: McpRequest = { id: '00000000-0000-4000-8000-000000000001', seq: 1, tool: 'close', args: { task: 'IDLE-1' }, scope: null, key: '1',
     label: 'IDLE-1', task: 'IDLE-1', requestedAt: new Date(Date.UTC(2026, 11, 13, 12)).toISOString(), status: 'pending' };
   fs.writeFileSync(path.join(mcpRequestDir(w.config), `${request.id}.json`), JSON.stringify(request));
   w.loop.start();
   try {
-    for (let i = 0; i < 200 && !started; i++) await new Promise(resolve => setTimeout(resolve, 10));
-    assert.ok(started, 'the request was applied');
+    assert.ok(await within(applying, HANG_MS), 'the request was applied');
     const idle = w.loop.idle();
     assert.equal(await within(idle, 100), false, 'idle() returned before the running request settled');
     release();
-    assert.ok(await within(idle, 3000));
+    assert.ok(await within(idle, HANG_MS));
     assert.equal(readMcpRequests(w.config)[0]?.status, 'done');
   } finally { release(); await w.loop.stop(); }
 });
