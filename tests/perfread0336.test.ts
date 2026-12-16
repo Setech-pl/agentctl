@@ -50,7 +50,7 @@ test('PERFREAD0336: a warm board refresh reopens no task header for the perf ban
   const others = f.opened.filter(file => file !== taskFile(f.config, 'pr-0'));
   assert.deepEqual(others, [], `unchanged headers reopened on a warm refresh: ${others.length} of ${TASKS}`);
   // A task that becomes an exclusive perf holder on a host is still shown at once.
-  const holder = { ...f.records[5]!, host: 'pc', perf: { exclusive: true } } as TaskRecord;
+  const holder = { ...f.records[5]!, host: 'pc', perf: { exclusive: true } as never } as TaskRecord;
   fs.writeFileSync(taskFile(f.config, holder.window), renderTaskMd(holder, 'Do the thing.'));
   const changed = await source.load(ctx, cache, { selected: 'PR-0' });
   assert.ok(changed.snap.banners?.some(line => /^perf \[pc\]: PR-5 trzyma rezerwację/.test(line)), JSON.stringify(changed.snap.banners));
@@ -62,7 +62,7 @@ test('PERFREAD0336: status banners parse a task header again only when its file 
   f.opened.length = 0;
   assert.deepEqual(perfHolders(f.config, f.rows), []);
   assert.deepEqual(f.opened, [], 'a repeated status reads no unchanged header');
-  const holder = { ...f.records[7]!, host: 'pc', perf: { exclusive: true } } as TaskRecord;
+  const holder = { ...f.records[7]!, host: 'pc', perf: { exclusive: true } as never } as TaskRecord;
   fs.writeFileSync(taskFile(f.config, holder.window), renderTaskMd(holder, 'Do the thing.'));
   assert.deepEqual(perfHolders(f.config, f.rows).map(h => `${h.host} ${h.task}`), ['pc PR-7']);
   assert.deepEqual(f.opened, [taskFile(f.config, 'pr-7')], 'only the changed header is read again');
