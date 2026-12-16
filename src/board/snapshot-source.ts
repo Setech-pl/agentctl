@@ -378,7 +378,8 @@ export class BoardSource {
     const base: Omit<BoardSnapshot, 'preview'> = {
       rows, queue, queuePaused, ...(disk ? { disk } : {}), ...(plans ? { plans } : {}), resumable, away: awayView(config), manager, archivedCohorts, cohortNotes,
       cohortsRecent: config.board.cohortsRecent, ...(hosts === undefined ? {} : { hosts }), pulledCollapseAfter: config.board.pulledCollapseAfter,
-      banners: boardBanners(config, statusRows, now), now, refreshedAt: clock(now),
+      // PERFREAD0336: the perf banner uses the records this load already has (RecordCache), no header is reopened for it.
+      banners: boardBanners(config, statusRows, now, window => recordMap.get(window)), now, refreshedAt: clock(now),
     };
     return { snap: { ...base, preview: await this.preview(ctx, selected, rows, queue, manager.state !== 'missing', previewLines) }, archivedHidden };
   }

@@ -2112,6 +2112,18 @@
       "PERF0279: the perf holder is shown with its state, said once after holder_wait_max, freed by its report; exclusive: false shares the host"
     ]
   },
+  "PERFREAD0336": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "PERFREAD0336: a warm board refresh reopens no task header for the perf banner",
+      "PERFREAD0336: status banners parse a task header again only when its file changed",
+      "PERFREAD0336: a warm board refresh reopens no task header for the perf banner",
+      "PERFREAD0336: status banners parse a task header again only when its file changed"
+    ]
+  },
   "PERFSLOT0332": {
     "rev": "74c79cfd3b6d36ca8c359880118b7aee30270f43",
     "outcome": "FAILS",

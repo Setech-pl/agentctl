@@ -6,7 +6,8 @@ import type { Notifier } from './notify.ts';
 import { exclusivePerf } from './perf-spec.ts';
 import { recordJournal } from './journal.ts';
 import type { StatusRow } from './status.ts';
-import { readTaskRecord } from './taskstore.ts';
+import { readTaskRecord, taskFile } from './taskstore.ts';
+import type { TaskRecord } from './taskstore.ts';
 import { formatDuration } from './util.ts';
 import { OWNER_IDENTITY, postMessage } from './wall.ts';
 
@@ -19,14 +20,43 @@ export interface PerfHolder { host: string; task: string; window: string; since:
 
 const OWNER_STATES: Record<string, string> = { 'needs-trust': 'czeka na zaufanie folderu (trust)', 'needs-input': 'czeka na odpowiedź właściciela', 'needs-attention': 'wymaga uwagi właściciela', waiting: 'czeka na polecenie' };
 
+/** A task record by window name; callers that already hold the records (the board) pass theirs. */
+export type RecordLookup = (window: string) => TaskRecord | undefined;
+
+/**
+ * PERFREAD0336 (review ACTL-0335, perf-holder.ts:26): the perf banner reopened the TASK.md of every live task at every status, MCP status,
+ * watch tick and board refresh, even for local tasks that can never hold a host. Without the caller's records a header is now parsed again
+ * only when its file identity (device, inode, size, mtime, ctime) changed; the cache keeps only the windows of the last call.
+ */
+const headers = new Map<string, { stamp: string; record: TaskRecord | undefined }>();
+function cachedRecord(config: GlobalConfig, window: string, seen: Set<string>): TaskRecord | undefined {
+  const file = taskFile(config, window);
+  seen.add(file);
+  let stamp = '-';
+  try {
+    const st = fs.statSync(file, { bigint: true });
+    stamp = `${st.dev}:${st.ino}:${st.size}:${st.mtimeNs}:${st.ctimeNs}`;
+  } catch { /* missing record */ }
+  const hit = headers.get(file);
+  if (hit && hit.stamp === stamp) return hit.record;
+  let record: TaskRecord | undefined;
+  try { record = stamp === '-' ? undefined : readTaskRecord(config, window); } catch { record = undefined; }
+  headers.set(file, { stamp, record });
+  return record;
+}
+
 /** The open exclusive perf tasks without a report: each holds its host. */
-export function perfHolders(config: GlobalConfig, rows: readonly StatusRow[]): PerfHolder[] {
-  return rows.flatMap(row => {
+export function perfHolders(config: GlobalConfig, rows: readonly StatusRow[], records?: RecordLookup): PerfHolder[] {
+  const seen = new Set<string>();
+  const lookup: RecordLookup = records ?? (window => cachedRecord(config, window, seen));
+  const holders = rows.flatMap(row => {
     if (row.closed || row.cancelled || row.window !== 'alive' || ['report-ready', 'dead', 'closed', 'cancelled', 'superseded', 'orphan'].includes(row.state)) return [];
-    const record = readTaskRecord(config, row.windowName);
+    const record = lookup(row.windowName);
     if (!record?.host || !exclusivePerf(record.perf)) return [];
     return [{ host: record.host, task: row.task, window: row.windowName, since: record.attemptStarted ?? record.started, state: row.state, waitingOwner: row.state in OWNER_STATES, attempt: record.attemptId ?? record.started }];
   });
+  if (!records) for (const file of headers.keys()) if (!seen.has(file)) headers.delete(file);
+  return holders;
 }
 
 export function perfHolderText(holder: PerfHolder, now: number): string {
@@ -34,7 +64,7 @@ export function perfHolderText(holder: PerfHolder, now: number): string {
   return `perf [${holder.host}]: ${holder.task} trzyma rezerwację od ${holder.since.slice(11, 16)} (${formatDuration(now - Date.parse(holder.since))}), stan ${holder.state}${owner ? ` – ${owner}; zadania hosta czekają` : ''}`;
 }
 
-export const perfHolderLines = (config: GlobalConfig, rows: readonly StatusRow[], now: number): string[] => perfHolders(config, rows).map(h => perfHolderText(h, now));
+export const perfHolderLines = (config: GlobalConfig, rows: readonly StatusRow[], now: number, records?: RecordLookup): string[] => perfHolders(config, rows, records).map(h => perfHolderText(h, now));
 
 const noticeFile = (config: GlobalConfig) => path.join(config.stateDir, 'perf-holder-notices.json');
 
