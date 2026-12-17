@@ -267,6 +267,18 @@
       "BOARDIDLE0318: an idle board with a stale but publishing watch does near-zero work per second"
     ]
   },
+  "BOARDLATE0336": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "BOARDLATE0336: a board refresh abandoned while it hung and settling after a newer one does not repaint its older rows",
+      "BOARDLATE0336: a board collection that settles after a newer one does not replace the newer collection in the cache",
+      "BOARDLATE0336: a board refresh abandoned while it hung and settling after a newer one does not repaint its older rows",
+      "BOARDLATE0336: a board collection that settles after a newer one does not replace the newer collection in the cache"
+    ]
+  },
   "BOARDSNAP0297": {
     "rev": "v0.27.10",
     "outcome": "FAILS",
@@ -2112,6 +2124,18 @@
       "PERF0279: the perf holder is shown with its state, said once after holder_wait_max, freed by its report; exclusive: false shares the host"
     ]
   },
+  "PERFREAD0336": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "PERFREAD0336: a warm board refresh reopens no task header for the perf banner",
+      "PERFREAD0336: status banners parse a task header again only when its file changed",
+      "PERFREAD0336: a warm board refresh reopens no task header for the perf banner",
+      "PERFREAD0336: status banners parse a task header again only when its file changed"
+    ]
+  },
   "PERFSLOT0332": {
     "rev": "74c79cfd3b6d36ca8c359880118b7aee30270f43",
     "outcome": "FAILS",
@@ -2130,6 +2154,19 @@
     "failing": [
       "PIDLOCK0323: a recycled holder PID can now belong to the lock contender",
       "PIDLOCK0323: a recycled holder PID can now belong to the lock contender"
+    ]
+  },
+  "PLACESTATFS0336": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "PLACESTATFS0336: a queue view reads the free space of a volume once, not once per queued entry",
+      "PLACESTATFS0336: the watch/MCP queue path samples free space asynchronously, once per device, and still holds on a low disk",
+      "PLACESTATFS0336: a watch queue tick with a full window limit does no synchronous statfs for its queued entries",
+      "PLACESTATFS0336: a queue view reads the free space of a volume once, not once per queued entry",
+      "PLACESTATFS0336: the watch/MCP queue path samples free space asynchronously, once per device, and still holds on a low disk"
     ]
   },
   "PLANWAIT0279": {

@@ -41,7 +41,7 @@ import { hostsViewLines } from './host-health.ts';
 import { readHostsCache, summarizeHosts } from './hosts.ts';
 import type { HostsBoardSummary } from './hosts.ts';
 import { findResumable, planResume, resumedOk, resumeOutcomeText, resumeTasks } from './resume.ts';
-import { describeQueue, moveToFront, readQueue, removeFromQueue, setPaused, isPaused } from './queue.ts';
+import { describeQueue, moveToFront, queueStartVolumes, readQueue, removeFromQueue, setPaused, isPaused } from './queue.ts';
 import type { QueueView } from './queue.ts';
 import { peekWindow } from './peek.ts';
 import { pullReady, pullTask } from './pull.ts';
@@ -922,7 +922,7 @@ export async function loadBoard(ctx: Context, selected: string | null, cache: Pr
   }
   attachCollisions(rows, config.collisions.ignore, config.collisions.enabled);
   const entries = readQueue(config);
-  const queue = entries.length > 0 ? describeQueue(config, entries, await liveWindows(ctx, statusRows), statusRows) : [];
+  const queue = entries.length > 0 ? describeQueue(config, entries, await liveWindows(ctx, statusRows), statusRows, Date.now(), await queueStartVolumes(ctx, entries)) : [];
   const queuePaused = isPaused(config) || !config.queue.enabled;
   const resumable = (await findResumable(ctx, { rows: statusRows })).map((c) => c.task);
   const manager = await managerView(ctx);
