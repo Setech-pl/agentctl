@@ -87,6 +87,11 @@ export function gitEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return env.LANGUAGE === 'en' ? env : { ...env, LANGUAGE: 'en' };
 }
 
+/** REMOTEIO0337: a command timer this late means the event loop was stalled, not that the command overran its budget. */
+export const TIMER_STALL_SLACK_MS = 1000;
+/** REMOTEIO0337: how long a late timer gives the pending I/O of the command before it stops the command. */
+export const TIMER_STALL_GRACE_MS = 1000;
+
 export class RealRunner implements Runner {
   readonly dryRun = false;
   private readonly inheritProcessGroup: boolean;
@@ -150,7 +155,20 @@ export class RealRunner implements Runner {
         }, opts.killGraceMs ?? 1000);
       };
       const abort = () => stop('interrupted');
-      const timeout = setTimeout(() => stop(`ETIMEDOUT after ${timeoutMs}ms`), timeoutMs);
+      // REMOTEIO0337 (prod 16.12: "host pc: sh failed: ETIMEDOUT after 20000ms" while the Mac watch tick was slow): after a stalled event
+      // loop the timers run before the I/O of a child that already ended, so a finished command was killed as timed out. A timer that
+      // fires more than TIMER_STALL_SLACK_MS late waits one short grace (at most 3 times) for the pending I/O before it stops the child.
+      let due = performance.now() + timeoutMs, rearms = 0;
+      const expire = (): void => {
+        if (performance.now() - due > TIMER_STALL_SLACK_MS && rearms < 3) {
+          rearms++;
+          due = performance.now() + TIMER_STALL_GRACE_MS;
+          timeout = setTimeout(expire, TIMER_STALL_GRACE_MS);
+          return;
+        }
+        stop(`ETIMEDOUT after ${timeoutMs}ms`);
+      };
+      let timeout = setTimeout(expire, timeoutMs);
       signal?.addEventListener('abort', abort, { once: true });
       const collect = (into: Buffer[], chunk: Buffer): void => {
         size += chunk.length;

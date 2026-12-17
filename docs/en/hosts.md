@@ -177,7 +177,7 @@ agentctl hosts add pc --ssh krzet@192.168.2.64 --port 2222
 agentctl hosts doctor pc
 ```
 
-In Ubuntu, install and start OpenSSH, install tmux, Git, Node and rsync, create the work directory, and clone the configured repositories. Sign in to both CLIs in WSL. On Windows, run the portproxy and firewall commands printed by doctor for NAT networking. Refresh the proxy after WSL gets a new address. Doctor checks the SSH key, non-interactive PATH, tools and login state, the WSL root and work volume, PowerShell, Windows Node, Chrome/Edge, and Windows C: space. For reverse fetch, enable macOS Remote Login and verify BatchMode SSH from WSL to the Mac as the worker account. Use rsync 3 on both machines.
+In Ubuntu, install and start OpenSSH, install tmux, Git, Node and rsync, create the work directory, and clone the configured repositories. Sign in to both CLIs in WSL. On Windows, run the portproxy and firewall commands printed by doctor for NAT networking. Refresh the proxy after WSL gets a new address. Doctor checks the SSH key, non-interactive PATH, tools and login state, the WSL root and work volume, PowerShell, Windows Node, Chrome/Edge, and Windows C: space. For reverse fetch, enable macOS Remote Login and verify BatchMode SSH from WSL to the Mac as the worker account. Use rsync 3 on the worker. On the Mac the system rsync (openrsync on macOS 15 and later, or rsync 2.6.9) works too: agentctl asks `rsync --version` once and, where `--protect-args` is missing, escapes the remote path for the remote shell instead (RSYNCARGS0337).
 
 ```yaml
 placement:

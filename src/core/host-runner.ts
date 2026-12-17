@@ -27,8 +27,11 @@ export class HostRunner implements Runner {
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) throw new AgentctlError(`Invalid host environment key: ${key}`);
       return `export ${key}=${shellQuote(value)};`;
     }).join(' ');
+    // REMOTEIO0337: a cancelled call (the start was interrupted) is no verdict on the host: it never marks the host unreachable.
+    if (opts.signal?.aborted) return { code: 1, stdout: '', stderr: 'interrupted' };
     const command = `${exports}${opts.cwd ? ` cd ${shellQuote(opts.cwd)} &&` : ''} ${shellLine(cmd, args)}`.trim();
-    const result = await runOnHost(this.local, this.name, this.host, command, opts.timeoutMs ?? SSH_COMMAND_TIMEOUT_MS, process.env, { input: opts.input, readOnly: opts.readOnly, dryResult: opts.dryResult });
+    const result = await runOnHost(this.local, this.name, this.host, command, opts.timeoutMs ?? SSH_COMMAND_TIMEOUT_MS, process.env, { input: opts.input, readOnly: opts.readOnly, dryResult: opts.dryResult, signal: opts.signal });
+    if (result.state !== 'reachable' && opts.signal?.aborted) return { code: result.code || 1, stdout: result.stdout, stderr: result.stderr };
     if (result.state !== 'reachable') {
       const detail = `${result.state}: ${result.stderr.trim()}`;
       await this.onConnection?.(false, detail);
