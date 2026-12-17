@@ -27,7 +27,10 @@ it('DEGRADEDTEXT0331: the degraded alarm says new local starts wait only when th
   assert.match(old, /dane sprzed 6 min/);
   assert.doesNotMatch(old, /starty czekają/);
   assert.match(old, /Kolejka startuje zadania dalej/);
-  assert.match(await alarm('overloaded', { since: Date.UTC(2026, 9, 31, 11, 0, 0), reason: '9 przekroczeń czasu etapów w 2 min' }), /Nowe lokalne starty czekają/);
+  // QUEUESTARVE0337: an overloaded watch no longer holds starts either; the alarm says what it sheds.
+  const overloaded = await alarm('overloaded', { since: Date.UTC(2026, 9, 31, 11, 0, 0), reason: '9 przekroczeń czasu etapów w 2 min' });
+  assert.doesNotMatch(overloaded, /starty czekają/);
+  assert.match(overloaded, /etapy dodatkowe są rzadsze, kolejka startuje zadania dalej/);
 });
 
 it('WSLSLEEP0331: a live holder keeps its lock taken before a WSL2 sleep, although the lock looks older than the boot', async () => {

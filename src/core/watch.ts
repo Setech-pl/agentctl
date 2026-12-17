@@ -105,7 +105,7 @@ export class WatchMemory {
   readonly tasks = new Map<string, Seen>();
   started = false;
   readonly steps: WatchSteps;
-  /** WATCHOVERLOAD0328: stage timeouts and memory pressure; sheds optional stages and holds local starts while overloaded. */
+  /** WATCHOVERLOAD0328: stage timeouts and memory pressure; sheds optional stages while overloaded (never dispatch: QUEUESTARVE0337). */
   readonly load = new WatchLoad();
   constructor(observe?: WatchStepObserver) {
     this.steps = new WatchSteps(observe);
@@ -405,8 +405,8 @@ async function noteLoad(ctx: Context, memory: WatchMemory): Promise<void> {
     ctx.out(text);
     if (!ctx.runner.dryRun) await ctx.runner.appendFile(watchLogPath(ctx), `${new Date(now).toISOString()}  ${text}\n`).catch(() => undefined);
   };
-  if (change === 'entered') await log(`watch: przeciążenie (${memory.load.reason}); etapy dodatkowe (${[...SHED_LIST].join(', ')}) rzadziej, nowe lokalne starty wstrzymane`);
-  if (change === 'left') await log('watch: przeciążenie minęło; wszystkie etapy w każdym cyklu, starty wznowione');
+  if (change === 'entered') await log(`watch: przeciążenie (${memory.load.reason}); etapy dodatkowe (${[...SHED_LIST].join(', ')}) rzadziej; kolejka i starty działają dalej`);
+  if (change === 'left') await log('watch: przeciążenie minęło; wszystkie etapy w każdym cyklu');
   if (!ctx.runner.dryRun && (change || memory.load.since !== undefined)) await saveWatchLoad(ctx.config, memory.load.summary(now)).catch(error => ctx.out(`watch load: ${errorMessage(error)}`));
 }
 
@@ -478,7 +478,8 @@ async function watchTickStages(ctx: Context, memory: WatchMemory, notifier: Noti
   stage('launch health', signal => checkLaunchHealth(ctx, memory.launchHealth, notifier, options.self, signal));
   // Admission observes slots and named dependencies. Full status and report processing are optional for it.
   stage('host yield', () => reconcileHostYield(ctx));
-  stage('queue', () => queueTick(ctx, memory.queue, notifier, { self: options.self, signal: options.signal, log: startLog, acceptedWrites: false }),
+  // QUEUESTARVE0337: dispatch runs every tick, also while overloaded, within the stage budget (its signal); only notices are shed.
+  stage('queue', signal => queueTick(ctx, memory.queue, notifier, { self: options.self, signal: options.signal, budget: signal, degraded: memory.load.since !== undefined, log: startLog, acceptedWrites: false }),
     ...options.writeLoop ? [] : ['accepted MCP writes']);
   stage('WALL maintenance', () => maintainWall(ctx));
   // RETAIN0291: closed tasks older than watch.archive_after_h leave the state folder once an hour, so every tick reads only live work.

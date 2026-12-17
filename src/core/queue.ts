@@ -20,7 +20,6 @@ import { heavyBudget, heavyPreviewUsed, heavyWait, isHeavy } from './heavy.ts';
 import { secretRedactor } from './secret-redaction.ts';
 import { activeProviders, perProvider, isActive } from './providers/registry.ts';
 import { commitStart, releaseStarts, reserveStarts, withStartLock } from './start-lock.ts';
-import { watchOverloadHold } from './watch-load.ts';
 import { authorCheckoutBusy, authorTerminal, authorWaitReason, effectiveAfter, findAuthorRecord, repinReview, syncReviewLedger } from './review-gate.ts';
 import { queueFile as promptQueueFile } from './prompt-queue.ts';
 import { adoptRetryWindow } from './retry-window.ts';
@@ -133,6 +132,11 @@ export interface QueueEntry {
   startingPid?: number;
   /** STARTRESIDUE0328: start identity of the starting process, so a recycled PID is not taken for a live start. */
   startingStart?: string;
+  /**
+   * SETUPLEAK0337: the token of this one start. The process that claimed the entry holds it only while the start runs there, so an entry
+   * whose holder PID is that very (live) process, but whose start ended or was dropped by a loop restart, is told from a live start.
+   */
+  startingToken?: string;
   /** The cancelled authors of `after` that the watcher has announced as "blocked" already (once per author). */
   blockedNotified?: string[];
   /** The once-per-registration hold event was emitted. */
@@ -782,7 +786,7 @@ export async function unblockEntry(ctx: Context, input: string, opts: { dropAfte
       const spec = resolveSpec(splitSpecs(fresh.spec)[0]!, { config: ctx.config });
       const missing = spec.host || spec.placement ? undefined : missingWorktreeVolume(spec.repos);
       if (missing) throw new WorktreeVolumeError(missing, fresh.task);
-      const { volumeBlock: _volume, startingPid: _pid, startingAt: _start, startingStart: _identity, ...rest } = fresh;
+      const { volumeBlock: _volume, startingPid: _pid, startingAt: _start, startingStart: _identity, startingToken: _token, ...rest } = fresh;
       const updated: QueueEntry = { ...rest, status: 'queued', reuse: true };
       if (!opts.preview) {
         if (spec.host) {
@@ -1002,8 +1006,23 @@ function entryPeakHold(config: GlobalConfig, entry: QueueEntry, now: number): st
   try { const header = splitSpecs(entry.spec)[0]!.header; return peakHold(config, {agent: entry.agent, ...(typeof header.class === 'string' ? {class: header.class} : {}), peakOk: header.peak_ok === true}, now); }
   catch { return peakHold(config, {agent: entry.agent}, now); }
 }
+/** SETUPLEAK0337: tokens of the starts this process runs now (claimed here, not yet ended). */
+const ownStarts = new Set<string>();
+
+/**
+ * SETUPLEAK0337: the process that claimed a "starting" entry is still starting it. Another process: its PID is alive and, where the OS
+ * tells, it is the same process (start identity, STARTRESIDUE0328), so a recycled PID is not a holder. This process: only while the start
+ * with the entry's token runs here; a start that ended without updating its entry, or one a watch loop restart dropped, holds nothing.
+ */
+export function startHolderLive(entry: Pick<QueueEntry, 'startingPid' | 'startingStart' | 'startingToken'>): boolean {
+  if (!entry.startingPid) return false;
+  if (entry.startingPid === process.pid && entry.startingToken) return ownStarts.has(entry.startingToken);
+  return holderAlive(entry.startingPid, entry.startingStart);
+}
+
+/** Starts that hold a setup slot: "starting", before the window phase, with a live holder (a stale holder frees its slot at once). */
 function setupSlots(config: GlobalConfig, entries: QueueEntry[]): number {
-  return entries.filter(e => e.status === 'starting' && readSetupProgress(config, e.task)?.phase !== 'launching').length;
+  return entries.filter(e => e.status === 'starting' && startHolderLive(e) && readSetupProgress(config, e.task)?.phase !== 'launching').length;
 }
 function entryWorktrees(config: GlobalConfig, entry: QueueEntry): ResolvedSpec['repos'] {
   try { return resolveSpecForPlacement(splitSpecs(entry.spec)[0]!, {config}).repos; } catch { return []; }
@@ -1030,7 +1049,7 @@ export async function blockEntryVolume(ctx: Context, entry: QueueEntry, mount: s
   const changed = await withStartLock(ctx, async () => {
     const current = readQueue(ctx.config).find(candidate => candidate.task === entry.task && candidate.seq === entry.seq);
     if (!current || current.volumeBlock) return false;
-    const { startingPid: _pid, startingAt: _start, startingStart: _identity, ...rest } = current;
+    const { startingPid: _pid, startingAt: _start, startingStart: _identity, startingToken: _token, ...rest } = current;
     await writeEntry(ctx, { ...rest, status: 'queued', volumeBlock: mount });
     return true;
   });
@@ -1044,7 +1063,7 @@ export async function blockEntryReview(ctx: Context, entry: QueueEntry, error: R
   const changed = await withStartLock(ctx, async () => {
     const current = readQueue(ctx.config).find(candidate => candidate.task === entry.task && candidate.seq === entry.seq);
     if (!current || current.status === 'accepted' || current.status === 'failed' || current.reviewBlock?.text === error.message && current.status !== 'starting') return false;
-    const { startingPid: _pid, startingAt: _start, startingStart: _identity, ...rest } = current;
+    const { startingPid: _pid, startingAt: _start, startingStart: _identity, startingToken: _token, ...rest } = current;
     const reviewBlock = { text: error.message, retryOnUpdate: error.retryOnUpdate };
     await writeEntry(ctx, error.retryOnUpdate ? { ...rest, status: 'queued', reviewBlock }
       : { ...rest, status: 'failed', reviewBlock, error: error.message, failedAt: new Date(ctx.runner.now()).toISOString() });
@@ -1337,6 +1356,8 @@ export class QueueMemory {
   readonly held = new Map<string, string>();
   /** PAUSE0329: this watcher has said whether the queue it found was paused. */
   pauseAnnounced = false;
+  /** SETUPLEAK0337: stale start holders already named in a `setup-slot-reclaimed` event (task@startingAt), so a recovery that cannot finish is not re-announced every tick. */
+  readonly reclaimed = new Set<string>();
 
   /** Resolves when every start that was begun has finished (tests, and a clean stop of `watch`). */
   async idle(): Promise<void> {
@@ -1355,6 +1376,13 @@ export interface QueueTickOptions {
   log?: (line: string) => Promise<void> | void;
   /** PLACESTATFS0336 (internal): the tick's start-volume samples, shared by its placement checks. */
   volumes?: StartVolumeSamples;
+  /**
+   * QUEUESTARVE0337: the dispatch budget of this tick (the watch's queue stage signal). Once it fires, no further entry is considered and
+   * the notices after dispatch are skipped; starts already begun go on (they follow `signal`, which only a stopping watch aborts).
+   */
+  budget?: AbortSignal;
+  /** QUEUESTARVE0337: the watch is overloaded; dispatch and starts run as always, only the hold notices and announcements are shed. */
+  degraded?: boolean;
 }
 
 const firstLine = (s: string): string => s.split('\n')[0] ?? s;
@@ -1396,7 +1424,7 @@ async function recoverInterruptedStart(ctx: Context, entry: QueueEntry): Promise
     await recordJournal(ctx, { kind: 'queue-start', task: entry.task, owner: entry.owner, text: `${entry.task}: watch przejął stan po przerwanym starcie; zachowano dostarczenie promptu` });
     return;
   }
-  const { startingAt, startingPid, startingStart: _identity, ...queued } = entry;
+  const { startingAt, startingPid, startingStart: _identity, startingToken: _token, ...queued } = entry;
   await withStartLock(ctx, async () => {
     const fresh = readQueue(config).find(e => e.seq === entry.seq && e.task === entry.task);
     if (fresh?.status !== 'starting' || fresh.startingPid !== startingPid || fresh.startingAt !== startingAt) return;
@@ -1414,13 +1442,23 @@ async function recoverInterruptedStart(ctx: Context, entry: QueueEntry): Promise
 export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Notifier, opts: QueueTickOptions = {}): Promise<string[]> {
   const { config } = ctx;
   if (opts.signal?.aborted) return [];
-  await expireProviderHolds(ctx);
   const now = ctx.runner.now(), interval = config.watch.interval * 1000, lastTick = workerAt(config);
-  const loadHold = queueLoadHold(config);
-  if (config.queue.enabled && !loadHold && (lastTick === undefined || now - lastTick > 2 * interval)) {
+  // QUEUESTARVE0337 (prod 16.12): the heartbeat comes first. Before, the "opóźnienie watch" notice was written under the start lock ahead
+  // of it; on a loaded host that wait outlived the stage budget, the heartbeat never moved, the next tick saw the lag again and the queue
+  // stage was skipped for an hour.
+  await touchWorker(ctx);
+  const began = await dispatchQueue(ctx, memory, notifier, opts);
+  // The lag notice is decoration: said after dispatch (for the entries still waiting), never while the watch is overloaded or over budget.
+  if (!opts.degraded && !opts.budget?.aborted && !opts.signal?.aborted && config.queue.enabled && (lastTick === undefined || now - lastTick > 2 * interval) && !queueLoadHold(config)) {
     await recordHeldOrders(ctx, new Map(readQueue(config).filter(entry => (entry.status === 'queued' || entry.status === 'accepted') && !entry.holdNotified && now - Date.parse(entry.queuedAt) >= interval).map(entry => [entry.seq, 'opóźnienie watch'])));
   }
-  await touchWorker(ctx);
+  return began;
+}
+
+async function dispatchQueue(ctx: Context, memory: QueueMemory, notifier: Notifier, opts: QueueTickOptions): Promise<string[]> {
+  const { config } = ctx;
+  await expireProviderHolds(ctx);
+  const loadHold = queueLoadHold(config);
   // Accepted MCP confirms are validated even while the queue is paused or disabled: the answer (queued, or failed with the reason) is due either way.
   await validateAccepted(ctx, notifier, opts);
   if (opts.acceptedWrites !== false) await applyAcceptedWrites(ctx, notifier, opts);
@@ -1449,10 +1487,16 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
   entries = readQueue(config);
   // A start that died with its watcher: the entry says "starting" and nothing here is doing it. Its task exists (the window is up,
   // the prompt may be missing) or not: either way it goes to "failed", where a human decides.
-  for (const entry of entries) {
-    if (entry.status !== 'starting' || memory.inflight.has(entry.task)) continue;
-    // STARTRESIDUE0328: after a reboot the PID of the killed starter may belong to another process; its recorded start tells them apart.
-    if (entry.startingPid && holderAlive(entry.startingPid, entry.startingStart)) continue;
+  // SETUPLEAK0337: reconcile the holders first; every stale one is named in one event for the tick, then recovered as before.
+  const stale = entries.filter(entry => entry.status === 'starting' && !memory.inflight.has(entry.task) && !startHolderLive(entry));
+  const announce = stale.filter(entry => !memory.reclaimed.has(`${entry.task}@${entry.startingAt}`));
+  for (const entry of announce) memory.reclaimed.add(`${entry.task}@${entry.startingAt}`);
+  if (announce.length) {
+    const holders = announce.map(entry => `${entry.task} (PID ${entry.startingPid ?? 'brak'}${entry.startingPid === process.pid ? ', ten watch' : ''}, od ${entry.startingAt ?? 'nieznana'})`);
+    await recordJournal(ctx, { kind: 'setup-slot-reclaimed', text: `Zwolniono ${announce.length} slot(y) startu/setupu bez żywego procesu: ${holders.join(', ')}` });
+    await opts.log?.(`queue: stale start holders reclaimed: ${holders.join(', ')}`);
+  }
+  for (const entry of stale) {
     const record = readTaskRecordById(config, entry.task);
     if (!entry.host && !entry.placement && !record) {
       const repos = entryWorktrees(config, entry);
@@ -1488,8 +1532,8 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
   // A start in progress whose window is not up yet already holds its place.
   for (const [task, i] of memory.inflight) if (!live.some((w) => w.window === task.toLowerCase())) { used[i.agent]++; live.push({ window: task.toLowerCase(), agent: i.agent, host: i.host, owner: i.owner, perf: i.perf }); }
 
-  // A block that the author's corrected report lifted is said before the released task starts (P94).
-  await announceReleased(ctx, notifier, rows, opts).catch((e: unknown) => opts.log?.(`queue: ${errorMessage(e)}`));
+  // A block that the author's corrected report lifted is said before the released task starts (P94); an overloaded watch sheds it.
+  if (!opts.degraded) await announceReleased(ctx, notifier, rows, opts).catch((e: unknown) => opts.log?.(`queue: ${errorMessage(e)}`));
   entries = readQueue(config);
   // PLACESTATFS0336: free space of the start volumes once per device for the whole tick, read asynchronously.
   const volumes = await queueStartVolumes(ctx, entries);
@@ -1519,6 +1563,7 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
     else await start(entry);
   };
   for (let entry of waiting(entries)) {
+    if (opts.budget?.aborted) break;
     if (entry.volumeBlock) continue;
     if (pause && !entry.direct && pausedFor(config, entry, pause)) continue;
     if (entry.retryAt && Date.parse(entry.retryAt) > ctx.runner.now()) continue;
@@ -1585,7 +1630,7 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
     }
     await consider(entry);
   }
-  while (memory.inflight.size < config.queue.parallelStarts) {
+  while (memory.inflight.size < config.queue.parallelStarts && !opts.budget?.aborted) {
     const next = nextQuotaTask(config, candidates.filter(hasPlace), live);
     if (!next) break;
     candidates.splice(candidates.indexOf(next), 1);
@@ -1593,6 +1638,8 @@ export async function queueTick(ctx: Context, memory: QueueMemory, notifier: Not
     await start(next);
   }
   for (const task of [...memory.held.keys()]) if (!stillHeld.has(task)) memory.held.delete(task);
+  // QUEUESTARVE0337: the hold notices read the whole queue view; an overloaded or late tick leaves them to the next one.
+  if (opts.degraded || opts.budget?.aborted) return began;
   await refreshHeldOrders(ctx, live, rows, volumes);
   await recordUndispatchedOrders(ctx, live, rows, volumes);
   return began;
@@ -1666,18 +1713,12 @@ async function beginStart(ctx: Context, memory: QueueMemory, notifier: Notifier,
     const pre = queuePlacement(config, initial, [], readQueue(config), opts.rows ?? [], ctx.runner.now(), opts.volumes);
     if (pre.hold && /brak świeżej próbki (?:możliwości )?hosta/.test(pre.hold) && await sampleHostsForStart(ctx, pre.hold)) await opts.log?.(`queue: ${initial.task}: own host sample taken (${pre.hold})`);
   }
-  // WATCHOVERLOAD0328: no new local start while the watch is overloaded (stage timeouts, memory pressure); a start on another host goes on.
-  const overload = initial.host ? undefined : watchOverloadHold(config, ctx.runner.now());
-  if (overload) {
-    if (memory.held.get(initial.task) !== overload.replace(/ od \d+ min/, '')) {
-      memory.held.set(initial.task, overload.replace(/ od \d+ min/, ''));
-      await opts.log?.(`queue: ${initial.task} ${overload}`);
-    }
-    return undefined;
-  }
+  // QUEUESTARVE0337: an overloaded watch no longer holds local starts (WATCHOVERLOAD0328 did: its own stage timeouts kept the hold, and the
+  // queue, alive, starved for an hour). Admission is the limits, setup slots, disk, load (`queue.hold_on_load`) and placement.
   memory.held.delete(initial.task);
   let entry = initial;
   let reservation: string | undefined;
+  const token = randomUUID();
   const claim = async (fresh: QueueEntry): Promise<boolean> => {
     const now = ctx.runner.now();
     const entries = readQueue(config);
@@ -1692,11 +1733,18 @@ async function beginStart(ctx: Context, memory: QueueMemory, notifier: Notifier,
     const used = slots.filter(slot => slot.agent === fresh.agent && slot.counted !== false).length;
     if (globalQuotaWait(config, fresh.agent, used) || chatQuotaWait(config, fresh, slots)) return false;
     const identity = currentProcessStart();
-    await writeEntry(ctx, { ...fresh, status: 'starting', startingPid: process.pid, startingAt: new Date(now).toISOString(), ...(identity ? { startingStart: identity } : {}) });
+    ownStarts.add(token);
+    try {
+      await writeEntry(ctx, { ...fresh, status: 'starting', startingPid: process.pid, startingAt: new Date(now).toISOString(), startingToken: token, ...(identity ? { startingStart: identity } : {}) });
+    } catch (error) {
+      ownStarts.delete(token);
+      throw error;
+    }
     if (!fresh.noAgent) {
       try {
         [reservation] = await reserveStarts(ctx, [{ task: fresh.task, window: windowName(fresh.task), agent: fresh.agent, host: fresh.host, owner: fresh.owner, perf: fresh.perf, reuseWorktree: fresh.reuseWorktree }]);
       } catch (error) {
+        ownStarts.delete(token);
         await writeEntry(ctx, fresh);
         throw error;
       }
@@ -1733,91 +1781,99 @@ async function beginStart(ctx: Context, memory: QueueMemory, notifier: Notifier,
     ? await withFileLock(`${promptQueueFile(ctx, findAuthorRecord(config, author)?.window ?? windowName(author))}.lock`, claimStart)
     : await claimStart();
   if (!claimed) return undefined;
-  const starting: QueueEntry = readQueue(config).find(e => e.seq === entry.seq && e.task === entry.task)!;
-  const log: string[] = [];
-  const startCtx = new ContextClass(ctx.runner, config, (l) => void log.push(l));
-  const run = async (): Promise<void> => {
-    try {
-      await opts.log?.(`queue: starting ${entry.task} (${entry.agent})`);
-      const raws = splitSpecs(entry.spec, `queue entry ${entry.task}`);
-      const spec = resolveSpec(raws[0] as RawSpec, { config, placedHost: entry.host ?? 'local', owner: entry.owner, hostProvider: entry.agent });
-      spec.placementReason = entry.placementReason;
-      if (entry.owner || config.quotas) spec.owner = entry.owner ?? DEFAULT_OWNER;
-      // The review invariant (own report, own checkout) is checked by the door every agent window goes through (window-guard).
-      if (entry.autoReview) spec.autoReview = entry.autoReview;
-      // RETRYADOPT0334: a retry takes over the window of its own earlier start instead of refusing it; any other window is refused with the commands.
-      const adopted = entry.reuse && !entry.noAgent && await adoptRetryWindow(startCtx, { ...spec, agent: entry.agentOverride ?? spec.agent }) === 'adopted';
-      if (entry.reuse && !adopted) {
-        if (!spec.host && !spec.reviewMode && spec.mergeBaseCheck !== 'candidate') {
-          // Repair receipt-backed residue on each retry, outside the queue-wide admission lock.
-          await recoverInterruptedWorktrees(ctx.runner, spec.repos);
-          await checkRetryWorktrees(ctx.runner, spec.repos, { ctx, task: entry.task });
+  // SETUPLEAK0337: from here the start runs until `run` ends; anything thrown before it is handed over releases the holder at once.
+  let handed = false;
+  try {
+    const starting: QueueEntry = readQueue(config).find(e => e.seq === entry.seq && e.task === entry.task) ?? { ...entry, status: 'starting' };
+    const log: string[] = [];
+    const startCtx = new ContextClass(ctx.runner, config, (l) => void log.push(l));
+    const run = async (): Promise<void> => {
+      try {
+        await opts.log?.(`queue: starting ${entry.task} (${entry.agent})`);
+        const raws = splitSpecs(entry.spec, `queue entry ${entry.task}`);
+        const spec = resolveSpec(raws[0] as RawSpec, { config, placedHost: entry.host ?? 'local', owner: entry.owner, hostProvider: entry.agent });
+        spec.placementReason = entry.placementReason;
+        if (entry.owner || config.quotas) spec.owner = entry.owner ?? DEFAULT_OWNER;
+        // The review invariant (own report, own checkout) is checked by the door every agent window goes through (window-guard).
+        if (entry.autoReview) spec.autoReview = entry.autoReview;
+        // RETRYADOPT0334: a retry takes over the window of its own earlier start instead of refusing it; any other window is refused with the commands.
+        const adopted = entry.reuse && !entry.noAgent && await adoptRetryWindow(startCtx, { ...spec, agent: entry.agentOverride ?? spec.agent }) === 'adopted';
+        if (entry.reuse && !adopted) {
+          if (!spec.host && !spec.reviewMode && spec.mergeBaseCheck !== 'candidate') {
+            // Repair receipt-backed residue on each retry, outside the queue-wide admission lock.
+            await recoverInterruptedWorktrees(ctx.runner, spec.repos);
+            await checkRetryWorktrees(ctx.runner, spec.repos, { ctx, task: entry.task });
+          }
+        }
+        if (!adopted) await newTasks(startCtx, [spec], {
+          ...(entry.agentOverride ? { agent: entry.agentOverride } : {}),
+          noSwitch: true,
+          queueReservation: reservation,
+          skipAfter: true,
+          reuse: Boolean(entry.reuse),
+          ...(entry.noAgent ? { noAgent: true, knownAuthors: entry.directAuthor && entry.directAuthorOrder ? new Map([[entry.directAuthor, entry.directAuthorOrder]]) : new Map<string, AgentModel>() } : {}),
+          trackStart: true,
+          waitTrust: true,
+          ...(opts.self ? { self: opts.self } : {}),
+          ...(opts.signal ? { signal: opts.signal } : {}),
+        });
+        // no_agent intentionally writes no TASK.md. Commit its successful preparation and dependent metadata under the admission lock.
+        await commitStart(ctx, async () => {
+          if (entry.noAgent) for (const dependent of readQueue(config)) {
+            if (dependent.noAgent && dependent.directAuthor === entry.task) await writeEntry(ctx, { ...dependent, authorPrepared: true });
+          }
+          fs.rmSync(entryFile(config, starting), { force: true });
+        }, entry.task, opts.signal);
+        fs.rmSync(queueLogFile(config, starting), { force: true });
+        await opts.log?.(`queue: ${entry.task} started`);
+        const done = entry.noAgent ? `Przygotowano ${entry.task} (worktree, setup i linki, bez agenta)` : entry.direct ? `Uruchomiono ${entry.task} (MCP new, setup zakończony)` : `Uruchomiono ${entry.task} z kolejki`;
+        await notifyPlain(ctx, notifier, entry.task, done, opts.self);
+        await recordJournal(ctx, { kind: 'queue-start', task: entry.task, owner: entry.owner, text: `${done} (${entry.agent}) ${entry.placementReason ?? ''}`.trim(), ...(entry.cohort ? { cohort: entry.cohort } : {}) });
+      } catch (e) {
+        if (e instanceof LaunchExited) {
+          await dropEntry(ctx, starting);
+          await opts.log?.(`queue: ${entry.task}: ${e.message.split('\n')[0]}`);
+          return;
+        }
+        if (opts.signal?.aborted) {
+          if (await liveStartedRecord(ctx, entry.task)) await dropEntry(ctx, starting);
+          return;
+        }
+        if (e instanceof HostUnreachable && entry.placement && !readTaskRecord(config, windowName(entry.task))) {
+          await writeEntry(ctx, { ...entry, status: 'queued', host: undefined, retryAt: new Date(ctx.runner.now() + 30_000).toISOString(), error: e.message });
+          return;
+        }
+        if (e instanceof WorktreeVolumeError) { await blockEntryVolume(ctx, entry, e.mount, notifier, opts.self); return; }
+        if (e instanceof ReviewBlocked) { await blockEntryReview(ctx, entry, e); return; }
+        if (/window limit for .* reached|czeka na kwotę|host .* limit reached|provider hold:|szczyt do|wstrzymane: (?:dysk|trwa GC)/.test(errorMessage(e))) { await writeEntry(ctx, { ...entry, status: 'queued' }); return; }
+        // A never-ready window is untrusted state nobody watches: close it so it cannot hold a slot (the record and its worktree stay).
+        const closedLeftover = await closeNeverReadyWindow(ctx, entry.task, { force: Boolean(opts.signal?.aborted) }).catch(() => false);
+        if (await liveStartedRecord(ctx, entry.task)) {
+          // A trust timeout leaves a live pending task, not a failed start. The ordinary watch delivery path continues it.
+          await dropEntry(ctx, starting);
+          const text = `${entry.task}: okno zadania działa; watch obsługuje oczekujący prompt po potwierdzeniu dialogu i gotowości agenta`;
+          await opts.log?.(`queue: ${text}`);
+          await recordJournal(ctx, { kind: 'queue-start', task: entry.task, owner: entry.owner, text, ...(entry.cohort ? { cohort: entry.cohort } : {}) });
+          return;
+        }
+        await failEntry(ctx, starting, `${e instanceof AgentctlError && e.hint ? `${e.message}\nHint: ${e.hint}` : errorMessage(e)}${closedLeftover ? '\nThe window that never became ready was closed; the worktree stays. queue_retry starts a fresh window over it.' : keptWindowNote(ctx, entry.task)}`, notifier, opts, !opts.signal?.aborted, log).catch(() => undefined);
+      } finally {
+        try { if (reservation) await releaseStarts(ctx, [reservation]); }
+        finally {
+          memory.inflight.delete(entry.task);
+          ownStarts.delete(token);
+          clearSetupProgress(config, entry.task);
         }
       }
-      if (!adopted) await newTasks(startCtx, [spec], {
-        ...(entry.agentOverride ? { agent: entry.agentOverride } : {}),
-        noSwitch: true,
-        queueReservation: reservation,
-        skipAfter: true,
-        reuse: Boolean(entry.reuse),
-        ...(entry.noAgent ? { noAgent: true, knownAuthors: entry.directAuthor && entry.directAuthorOrder ? new Map([[entry.directAuthor, entry.directAuthorOrder]]) : new Map<string, AgentModel>() } : {}),
-        trackStart: true,
-        waitTrust: true,
-        ...(opts.self ? { self: opts.self } : {}),
-        ...(opts.signal ? { signal: opts.signal } : {}),
-      });
-      // no_agent intentionally writes no TASK.md. Commit its successful preparation and dependent metadata under the admission lock.
-      await commitStart(ctx, async () => {
-        if (entry.noAgent) for (const dependent of readQueue(config)) {
-          if (dependent.noAgent && dependent.directAuthor === entry.task) await writeEntry(ctx, { ...dependent, authorPrepared: true });
-        }
-        fs.rmSync(entryFile(config, starting), { force: true });
-      }, entry.task, opts.signal);
-      fs.rmSync(queueLogFile(config, starting), { force: true });
-      await opts.log?.(`queue: ${entry.task} started`);
-      const done = entry.noAgent ? `Przygotowano ${entry.task} (worktree, setup i linki, bez agenta)` : entry.direct ? `Uruchomiono ${entry.task} (MCP new, setup zakończony)` : `Uruchomiono ${entry.task} z kolejki`;
-      await notifyPlain(ctx, notifier, entry.task, done, opts.self);
-      await recordJournal(ctx, { kind: 'queue-start', task: entry.task, owner: entry.owner, text: `${done} (${entry.agent}) ${entry.placementReason ?? ''}`.trim(), ...(entry.cohort ? { cohort: entry.cohort } : {}) });
-    } catch (e) {
-      if (e instanceof LaunchExited) {
-        await dropEntry(ctx, starting);
-        await opts.log?.(`queue: ${entry.task}: ${e.message.split('\n')[0]}`);
-        return;
-      }
-      if (opts.signal?.aborted) {
-        if (await liveStartedRecord(ctx, entry.task)) await dropEntry(ctx, starting);
-        return;
-      }
-      if (e instanceof HostUnreachable && entry.placement && !readTaskRecord(config, windowName(entry.task))) {
-        await writeEntry(ctx, { ...entry, status: 'queued', host: undefined, retryAt: new Date(ctx.runner.now() + 30_000).toISOString(), error: e.message });
-        return;
-      }
-      if (e instanceof WorktreeVolumeError) { await blockEntryVolume(ctx, entry, e.mount, notifier, opts.self); return; }
-      if (e instanceof ReviewBlocked) { await blockEntryReview(ctx, entry, e); return; }
-      if (/window limit for .* reached|czeka na kwotę|host .* limit reached|provider hold:|szczyt do|wstrzymane: (?:dysk|trwa GC)/.test(errorMessage(e))) { await writeEntry(ctx, { ...entry, status: 'queued' }); return; }
-      // A never-ready window is untrusted state nobody watches: close it so it cannot hold a slot (the record and its worktree stay).
-      const closedLeftover = await closeNeverReadyWindow(ctx, entry.task, { force: Boolean(opts.signal?.aborted) }).catch(() => false);
-      if (await liveStartedRecord(ctx, entry.task)) {
-        // A trust timeout leaves a live pending task, not a failed start. The ordinary watch delivery path continues it.
-        await dropEntry(ctx, starting);
-        const text = `${entry.task}: okno zadania działa; watch obsługuje oczekujący prompt po potwierdzeniu dialogu i gotowości agenta`;
-        await opts.log?.(`queue: ${text}`);
-        await recordJournal(ctx, { kind: 'queue-start', task: entry.task, owner: entry.owner, text, ...(entry.cohort ? { cohort: entry.cohort } : {}) });
-        return;
-      }
-      await failEntry(ctx, starting, `${e instanceof AgentctlError && e.hint ? `${e.message}\nHint: ${e.hint}` : errorMessage(e)}${closedLeftover ? '\nThe window that never became ready was closed; the worktree stays. queue_retry starts a fresh window over it.' : keptWindowNote(ctx, entry.task)}`, notifier, opts, !opts.signal?.aborted, log).catch(() => undefined);
-    } finally {
-      try { if (reservation) await releaseStarts(ctx, [reservation]); }
-      finally {
-        memory.inflight.delete(entry.task);
-        clearSetupProgress(config, entry.task);
-      }
-    }
-  };
-  // TICKBLOCK0322: a start outlives the tick that claimed it; it resolves paths afresh, never from that tick's memo.
-  const promise = withoutLocationMemo(run).catch(error => opts.log?.(`queue: ${entry.task}: ${errorMessage(error)}`)).then(() => undefined);
-  memory.inflight.set(entry.task, { agent: entry.agent, host: entry.host, owner: entry.owner, perf: entry.perf, promise });
-  return entry;
+    };
+    // TICKBLOCK0322: a start outlives the tick that claimed it; it resolves paths afresh, never from that tick's memo.
+    const promise = withoutLocationMemo(run).catch(error => opts.log?.(`queue: ${entry.task}: ${errorMessage(error)}`)).then(() => undefined);
+    handed = true;
+    memory.inflight.set(entry.task, { agent: entry.agent, host: entry.host, owner: entry.owner, perf: entry.perf, promise });
+    return entry;
+  } finally {
+    if (!handed) ownStarts.delete(token);
+  }
 }
 
 /** The failed start's window stayed open (`start_failure.keep_window`): say so, with the file that holds its last screen. */

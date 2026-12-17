@@ -130,9 +130,9 @@ export async function watchDegradedAlarm(ctx: Context, overload: { since?: numbe
     health.dataAgeMs !== undefined && !health.dataFresh ? `dane sprzed ${Math.floor(health.dataAgeMs / 60_000)} min` : undefined,
     health.skipped.length ? `pominięte etapy: ${health.skipped.slice(0, 6).join(', ')}` : undefined,
   ].filter(Boolean);
-  // DEGRADEDTEXT0331: only an overloaded watch holds new local starts (watchOverloadHold); old data alone does not.
+  // DEGRADEDTEXT0331 / QUEUESTARVE0337: neither overload nor old data holds the queue; an overloaded watch sheds only optional stages.
   const text = `⚠ WATCH ZDEGRADOWANY (${instanceName(ctx.config)}) od ${minutes} min: ${parts.join('; ') || health.verdict}. Watch żyje i publikuje – nie restartuj go; ` +
-    (overload.since !== undefined ? 'odciąż maszynę (agentctl queue pause, zamknij zbędne zadania). Nowe lokalne starty czekają.' : 'sprawdź obciążenie maszyny. Kolejka startuje zadania dalej.');
+    (overload.since !== undefined ? 'odciąż maszynę (zamknij zbędne zadania); etapy dodatkowe są rzadsze, kolejka startuje zadania dalej.' : 'sprawdź obciążenie maszyny. Kolejka startuje zadania dalej.');
   const wall = hooks.post !== undefined && (lastWallAt === undefined || now - lastWallAt >= DEGRADED_WALL_MIN_GAP_MS);
   save({ ...incident, notifiedAt: now, ...(wall ? { walled: true, lastWallAt: now } : {}) });
   await hooks.notify?.(text).catch(() => undefined);

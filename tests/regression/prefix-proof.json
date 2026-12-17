@@ -2245,6 +2245,18 @@
       "QUEUEHOLD0279: queue retry (CLI and MCP) accepts a held queued task and clears its hold"
     ]
   },
+  "QUEUESTARVE0337": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "QUEUESTARVE0337: an overloaded watch with slow ticks still dispatches and starts queued tasks every tick",
+      "QUEUESTARVE0337: a tick over its dispatch budget stops considering entries, keeps its heartbeat, and the next tick dispatches",
+      "QUEUESTARVE0337: an overloaded watch with slow ticks still dispatches and starts queued tasks every tick",
+      "QUEUESTARVE0337: a tick over its dispatch budget stops considering entries, keeps its heartbeat, and the next tick dispatches"
+    ]
+  },
   "QUEUEVOLUME0326": {
     "rev": "v0.27.15",
     "outcome": "FAILS",
@@ -3225,6 +3237,19 @@
       "SESSIONMARK0330: the refusal pattern stays on one line",
       "SESSIONMARK0330: a long-running agent whose ended window shows the refusal text keeps its session",
       "SESSIONMARK0330: the refusal pattern stays on one line"
+    ]
+  },
+  "SETUPLEAK0337": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "SETUPLEAK0337: a setup slot held by this live watch with no start running is reclaimed within one tick, with one event",
+      "SETUPLEAK0337: a stale holder whose recovery cannot finish (its window stays) is announced once, and its slot stays free",
+      "SETUPLEAK0337: a holder whose PID was reused by another process is stale; a live holder keeps its slot",
+      "SETUPLEAK0337: a setup slot held by this live watch with no start running is reclaimed within one tick, with one event",
+      "SETUPLEAK0337: a stale holder whose recovery cannot finish (its window stays) is announced once, and its slot stays free"
     ]
   },
   "SLASHPROOF0326": {
