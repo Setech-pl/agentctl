@@ -527,6 +527,19 @@
       "DISKHEALTH0331: the health check waits for the first real disk reading instead of failing on the placeholder"
     ]
   },
+  "DISPATCH0339": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 4,
+    "passed": 2,
+    "failing": [
+      "DISPATCH0339: a dispatch stage cut by its budget, or still running from the previous tick, is never in the skip list and runs again",
+      "DISPATCH0339: a tick whose status collection ran out of budget still delivers a pending prompt from the last complete rows",
+      "DISPATCH0339: a delivery pass cut by its budget resumes at the next task, so a slow first task cannot starve the others",
+      "DISPATCH0339: a background queue run still going when the next tick comes gets a follow-up run, not a skip",
+      "DISPATCH0339: a dispatch stage cut by its budget, or still running from the previous tick, is never in the skip list and runs again"
+    ]
+  },
   "DOCTOR0278-COLLAPSE": {
     "rev": "v0.27.7",
     "outcome": "FAILS",
@@ -1492,6 +1505,16 @@
     "failing": [
       "tests/gate.test.ts",
       "tests/gate.test.ts"
+    ]
+  },
+  "LAUNCHGAP0339": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "LAUNCHGAP0339: a start whose window is not open yet is never classified as a vanished window",
+      "LAUNCHGAP0339: a start whose window is not open yet is never classified as a vanished window"
     ]
   },
   "LIMITS0255-OWNER": {

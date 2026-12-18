@@ -101,6 +101,10 @@ export interface WatchEvent {
 }
 
 /** What the watcher remembers between ticks. */
+/** DISPATCH0339: the parts of the "task delivery and reports" pass, in order. */
+const DELIVERY_PHASES = ['delivery', 'prompt queues', 'report outputs'] as const;
+type DeliveryPhase = (typeof DELIVERY_PHASES)[number];
+
 export class WatchMemory {
   readonly tasks = new Map<string, Seen>();
   started = false;
@@ -128,6 +132,10 @@ export class WatchMemory {
   /** Queued tasks this watcher is in the middle of starting. */
   readonly queue = new QueueMemory();
   admission?: Promise<void>;
+  /** DISPATCH0339: a second queue run asked for while one is still running; it follows that run (one at a time, never dropped). */
+  admissionFollowUp = false;
+  /** DISPATCH0339: where the last budget cut stopped the pass of "task delivery and reports"; the next tick resumes there. */
+  deliveryCursor?: { phase: DeliveryPhase; key: string };
   readonly maintenance = new Set<Promise<void>>();
   readonly stopHostSamples = new AbortController();
   readonly launchHealth = new LaunchHealthMemory();
@@ -532,15 +540,30 @@ async function watchTickStages(ctx: Context, memory: WatchMemory, notifier: Noti
     if (signal.aborted) memory.statusSweep = { config, rows };
     else memory.rows = observed = rows;
   });
+  // DISPATCH0339: prompt delivery, prompt queues and report outputs run in every tick. Without this tick's status rows (status collection
+  // cut or still running) they work from the last complete rows; a budget that runs out stops the pass at its next item, and the next
+  // tick resumes the pass there (memory.deliveryCursor) instead of starting again at the first task.
   stage('task delivery and reports', async signal => {
-    if (!observed && !isolated) return;
-    let allRows = observed ?? [];
-    if (observed && await autoClosePulled(ctx, allRows)) allRows = await collect();
+    const fresh = observed;
+    const base = fresh ?? memory.rows;
+    if (!base && !isolated) return;
+    let allRows = base ?? [];
+    if (fresh && await autoClosePulled(ctx, allRows)) allRows = await collect();
     const inventory = await memory.launchHealth.records.current(ctx.config, ctx.runner.now());
     const records = new Map(inventory.map(record => [record.window, record]));
+    const resume = memory.deliveryCursor;
+    memory.deliveryCursor = undefined;
+    // The items of `phase` this tick: all of them, or (resuming) those from the item the last cut stopped at.
+    const pass = <T>(phase: DeliveryPhase, items: T[], key: (item: T) => string): T[] => {
+      if (!resume || resume.phase !== phase) return items;
+      const at = items.findIndex(item => key(item) === resume.key);
+      return at < 0 ? items : items.slice(at);
+    };
+    const runs = (phase: DeliveryPhase) => !resume || DELIVERY_PHASES.indexOf(phase) >= DELIVERY_PHASES.indexOf(resume.phase);
+    const cut = (phase: DeliveryPhase, key: string) => { memory.deliveryCursor = { phase, key }; };
     let changed = false;
-    for (const row of allRows) {
-      if (signal.aborted) break;
+    if (runs('delivery')) for (const row of pass('delivery', allRows, row => row.windowName)) {
+      if (signal.aborted) return cut('delivery', row.windowName);
       const record = !row.closed && !row.cancelled && !row.archived ? records.get(row.windowName) : undefined;
       if (row.tmuxLost || row.launchExit || row.state === 'host-unreachable') continue;
       let delivery = record?.promptDelivery;
@@ -560,12 +583,13 @@ async function watchTickStages(ctx: Context, memory: WatchMemory, notifier: Noti
         if (result !== 'pending') changed = true;
       }
     }
-    if (signal.aborted) return;
-    if (changed) allRows = await collect();
+    if (signal.aborted) return cut('prompt queues', '');
+    // A fresh sweep after a delivery only when this tick has its own rows: the fallback rows are the last complete ones, kept as they are.
+    if (changed && fresh) allRows = await collect();
     const byWindow = new Map(allRows.map(row => [row.windowName, row.state]));
     const current = changed ? await memory.launchHealth.records.current(ctx.config, ctx.runner.now()) : inventory;
-    for (const record of current) {
-      if (signal.aborted) break;
+    if (runs('prompt queues')) for (const record of pass('prompt queues', current, record => record.window)) {
+      if (signal.aborted) return cut('prompt queues', record.window);
       if (record.closed || record.cancelled || record.host && ctx.hosts.connection(record.host).unreachable) continue;
       // Avoid opening the shared start lock for inactive FIFOs. Drain revalidates under the lock.
       const pending = record.pendingPrompt && record.promptDelivery !== 'sent';
@@ -573,20 +597,21 @@ async function watchTickStages(ctx: Context, memory: WatchMemory, notifier: Noti
         await drainPromptQueue(ctx, record.window, byWindow.get(record.window));
       }
     }
-    if (!observed) return;
+    if (signal.aborted) return cut('report outputs', '');
+    if (!base) return;
     // A waiting agent may have written its report somewhere else than the spec says: record a candidate without changing the execution state.
-    if (!isolated && !signal.aborted && await syncWaitingReports(ctx, allRows, records, signal)) allRows = await collect();
+    if (fresh && !isolated && !signal.aborted && await syncWaitingReports(ctx, allRows, records, signal)) allRows = await collect();
     const ready = new Set(allRows.filter(row => row.state === 'report-ready').map(row => row.task));
     const byTask = new Map(allRows.map(row => [row.task, row]));
-    for (const record of current) {
-      if (signal.aborted) break;
+    for (const record of pass('report outputs', current, record => record.window)) {
+      if (signal.aborted) return cut('report outputs', record.window);
       const row = byTask.get(record.task);
       const signature = row?.reportSignature;
       if (!signature || row.report !== 'yes' || !(ready.has(record.task) || record.closed || record.cancelled) || memory.journaledReports.get(record) === signature) continue;
       await journalOutputs(ctx, record);
       if (row.outputs_pending !== true && !signal.aborted) memory.journaledReports.set(record, signature);
     }
-    if (!signal.aborted) {
+    if (!signal.aborted && fresh) {
       await memory.transitionJournal.capture(ctx, allRows);
       memory.rows = processed = allRows;
     }
@@ -755,8 +780,20 @@ async function watchTickStages(ctx: Context, memory: WatchMemory, notifier: Noti
   const priority = memory.steps.priority(stages);
   if (options.backgroundStarts) {
     const nextTurn = new Promise<void>(resolve => setImmediate(resolve));
-    if (!memory.admission) memory.admission = nextTurn.then(() => execute('queue')).catch(error => ctx.out(errorMessage(error))).finally(() => { memory.admission = undefined; });
-    else for (const name of ['accepted MCP writes', 'queue']) memory.steps.busy(name);
+    // DISPATCH0339: a queue run still going (a slow tick) gets one follow-up run of this tick's dispatch, not a skip.
+    const admit = (): Promise<void> => execute('queue').catch(error => ctx.out(errorMessage(error)));
+    const track = (work: Promise<void>): void => {
+      const tracked: Promise<void> = work.finally(() => { if (memory.admission === tracked) memory.admission = undefined; });
+      memory.admission = tracked;
+    };
+    if (!memory.admission) track(nextTurn.then(admit));
+    else {
+      memory.steps.busy('accepted MCP writes');
+      if (!memory.admissionFollowUp) {
+        memory.admissionFollowUp = true;
+        track(memory.admission.then(() => { memory.admissionFollowUp = false; return admit(); }));
+      }
+    }
     if (!options.safeMode && !isolated) void disk().catch(() => undefined);
     const foreground = new Set(['status collection', 'snapshot preparation', 'degraded snapshot', 'state write recovery event']);
     // STATUSJSON0288: the short interval-based publication budget only protects readers that already have a complete snapshot to retain

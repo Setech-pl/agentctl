@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import type { GlobalConfig } from './config.ts';
+import { DISPATCH_STAGES } from './watch-steps.ts';
 
 /**
  * WATCHOVERLOAD0328 (prod 12.12: eight agents started within three minutes, then 300–540 stage timeouts an hour until the Mac ran out of
@@ -98,7 +99,8 @@ export class WatchLoad {
 
   /** True: skip this stage in this tick. Never sheds a stage the watch needs for status, queue, delivery or the snapshot. */
   shed(name: string): boolean {
-    if (this.since === undefined || !SHEDDABLE_STAGES.has(name)) return false;
+    // DISPATCH0339: dispatch, delivery and report stages are never shed, whatever the shed list says.
+    if (this.since === undefined || !SHEDDABLE_STAGES.has(name) || DISPATCH_STAGES.has(name)) return false;
     let state = this.backoff.get(name);
     if (!state) this.backoff.set(name, state = { every: 2, next: this.tick });
     if (this.tick < state.next) { this.shedNow.add(name); return true; }
