@@ -7,6 +7,7 @@ import { PATTERN_FLAGS } from './config.ts';
 import { tmuxLoss, WINDOW_GONE } from './tmux-loss.ts';
 import { expectedStartClosure, inLaunchGrace, launchExitText, legacyLaunch, readLaunchExit, saveLaunchTail } from './start-failure.ts';
 import type { LaunchExit } from './start-failure.ts';
+import { pendingStarts } from './start-lock.ts';
 import { readQueue } from './queue.ts';
 import { provider, matchesProviderCommand, isProviderLauncher } from './providers/registry.ts';
 import { atomicWriteFile, stateWriteFailure } from './atomic-file.ts';
@@ -262,6 +263,7 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
   let verifiedWindows: ReturnType<typeof ctx.localTmux.windows> | undefined;
   const live = new Set(infos.filter(w => w.exitCode === undefined).map(w => w.plain));
   let queuedStarts: Set<string> | undefined;
+  let startingTasks: Set<string> | undefined;
   const rows: StatusRow[] = [];
   const refBatch = statusRefBatch(runner, opts.watchPanes);
   const openReports: { record: TaskRecord; row: StatusRow }[] = [];
@@ -351,6 +353,14 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
       if (!record.launchAt && !record.repos.some(repo => fs.existsSync(repo.worktree))) continue;
       queuedStarts ??= new Set(readQueue(config).filter(e => e.status !== 'failed').map(e => e.task));
       if (queuedStarts.has(record.task)) continue;
+    }
+    // LAUNCHGAP0339 (release 0.27.20, live-phone LP-4): TASK.md says `launching` (STARTLOSS0334) before tmux opens the window. Until the
+    // start writes launch_at, a missing window of a start whose live process still holds its reservation is a start in progress, not a
+    // window that vanished: without this the row fell through to "dead", the watch said "okno zniknęło bez raportu" and the phone got it
+    // ahead of the report. The starter owns the display meanwhile (as the queue does for a queued start).
+    if (!alive && record.started && record.promptDelivery === 'launching' && !record.launchAt && !record.cancelled && !record.closed && !archived) {
+      startingTasks ??= new Set(pendingStarts(config).map(start => start.task));
+      if (startingTasks.has(record.task)) continue;
     }
     // Closed, cancelled or archived and not live: the board only counts them (unless a section is expanded), so the
     // prompt queue, the outputs and the tokens are not collected for them. Everything that decides the state stays.

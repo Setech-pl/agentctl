@@ -1494,6 +1494,16 @@
       "tests/gate.test.ts"
     ]
   },
+  "LAUNCHGAP0339": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "LAUNCHGAP0339: a start whose window is not open yet is never classified as a vanished window",
+      "LAUNCHGAP0339: a start whose window is not open yet is never classified as a vanished window"
+    ]
+  },
   "LIMITS0255-OWNER": {
     "rev": "v0.26.0",
     "outcome": "FAILS",
