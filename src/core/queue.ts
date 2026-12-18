@@ -1358,6 +1358,8 @@ export class QueueMemory {
   pauseAnnounced = false;
   /** SETUPLEAK0337: stale start holders already named in a `setup-slot-reclaimed` event (task@startingAt), so a recovery that cannot finish is not re-announced every tick. */
   readonly reclaimed = new Set<string>();
+  /** DISPATCH0339: the entry (seq) at which the last dispatch ran out of its budget; the next dispatch begins there. */
+  resumeAt: number | undefined;
 
   /** Resolves when every start that was begun has finished (tests, and a clean stop of `watch`). */
   async idle(): Promise<void> {
@@ -1562,8 +1564,13 @@ async function dispatchQueue(ctx: Context, memory: QueueMemory, notifier: Notifi
     if (config.quotas) candidates.push(entry);
     else await start(entry);
   };
-  for (let entry of waiting(entries)) {
-    if (opts.budget?.aborted) break;
+  // DISPATCH0339: a tick whose budget ran out stopped at an entry; this tick begins there and wraps around, so entries that are slow to
+  // judge at the head of the line cannot keep the ones behind them from ever being considered.
+  const line = waiting(entries);
+  const from = memory.resumeAt === undefined ? 0 : Math.max(0, line.findIndex(entry => entry.seq === memory.resumeAt));
+  memory.resumeAt = undefined;
+  for (let entry of [...line.slice(from), ...line.slice(0, from)]) {
+    if (opts.budget?.aborted) { memory.resumeAt = entry.seq; break; }
     if (entry.volumeBlock) continue;
     if (pause && !entry.direct && pausedFor(config, entry, pause)) continue;
     if (entry.retryAt && Date.parse(entry.retryAt) > ctx.runner.now()) continue;
