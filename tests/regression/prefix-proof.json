@@ -302,7 +302,7 @@
     ]
   },
   "CLASSNAME0342": {
-    "rev": "cbb9be154841996914ef2dbe7124dd6615fd22dd",
+    "rev": "v0.27.19",
     "outcome": "FAILS",
     "failed": 1,
     "passed": 1,
@@ -335,7 +335,7 @@
     ]
   },
   "CODEXFLUSH0342": {
-    "rev": "cbb9be154841996914ef2dbe7124dd6615fd22dd",
+    "rev": "v0.27.19",
     "outcome": "FAILS",
     "failed": 3,
     "passed": 0,
@@ -1163,7 +1163,7 @@
     ]
   },
   "GCPLAN0342": {
-    "rev": "cbb9be154841996914ef2dbe7124dd6615fd22dd",
+    "rev": "v0.27.19",
     "outcome": "FAILS",
     "failed": 2,
     "passed": 0,

@@ -791,7 +791,7 @@ Claude, Kimi and GLM keep the class table. The default equivalents table used by
 
 A provider with `providers_config.<p>.enforce_matrix: true` (default for codex only) runs the matrix cell when the spec's model/effort is
 outside it; `model_pin: true` keeps the order. A spec without `class:` is judged as class feature (review with `review_of`). The task name
-never picks the class (CLASSNAME0342, 0.27.21: `CITY-SCREENS-SMOKE-1` ran `gpt-6-luna` as class smoke): when it suggests one
+never picks the class (CLASSNAME0342, 0.27.20: `CITY-SCREENS-SMOKE-1` ran `gpt-6-luna` as class smoke): when it suggests one
 (`-REVIEW`/`-REV` → review, `-FIX`/`-HOTFIX` → bugfix, `MERGE-TRAIN`, `INTEGRATION` or `-MERGE` → merge, `PERF` or `-GATE` → gate, `-REPORT` → report,
 `-SMOKE` → smoke, `-SIM` → sim, `-DESIGN` → design, `ARCH`/`AUDIT`/`MIGRATION` → escalate), the preview only warns
 `the task name suggests class smoke; not applied … Set class: smoke to run its matrix cell`. The preview shows `class: feature (no class: in the spec)` and
