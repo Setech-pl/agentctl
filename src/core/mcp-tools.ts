@@ -62,8 +62,8 @@ import { adoptTask } from './adopt.ts';
 import { reportInfo } from './report-detect.ts';
 import { managerView, startManager, stopManager } from './manager.ts';
 import { runDoctor } from './doctor.ts';
-import { probeHosts } from './host-health.ts';
-import { readHostsCache, writeHostsCache } from './hosts.ts';
+import { probeHosts, writeHostsHealth } from './host-health.ts';
+import { readHostsCache } from './hosts.ts';
 import { sendPhoneTest } from './phone.ts';
 import { recordJournal, readJournal } from './journal.ts';
 import type { GcPlan } from './gc.ts';
@@ -1913,7 +1913,7 @@ MCP_TOOLS.push(
       await probeLocalHost(ctx.runner, ctx.config),
       ...await probeHosts(ctx.runner, ctx.config.hosts, ctx.config, { timeoutMs: 5000 }),
     ] : readHostsCache()?.hosts ?? []);
-    if (a.refresh) await writeHostsCache(ctx.runner, hosts);
+    if (a.refresh) await writeHostsHealth(ctx, hosts);
     return { cached: !a.refresh, writtenAt: fresh?.writtenAt, hosts, placement: await hostPlacementStats(ctx, hosts), policy: ctx.config.placement };
   }),
   extraWrite('hosts_pause', 'hosts pause <HOST> [--until <TIME>]', 'Reserve a host for the owner', { host: z.string().min(1).max(32), until: optionalText }, async (ctx, a) => setHostPause(ctx, a.host, true, a.until)),

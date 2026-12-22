@@ -309,6 +309,7 @@ const KIND_LABEL: Record<JournalEntry['kind'], string> = {
   'perf-holder': 'REZERWACJA PERF',
   'host-unreachable': 'HOST NIEDOSTĘPNY',
   'host-recovered': 'HOST OSIĄGALNY',
+  'host-toolchain': 'NARZĘDZIA HOSTA',
   'watch-resumed': 'WATCH',
   'watch-dead': 'WATCH NIE DZIAŁA',
   'watch-degraded': 'WATCH ZDEGRADOWANY',

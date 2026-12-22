@@ -12,8 +12,8 @@ import { dryCloseTimingPreview, dryQueueTimingPreview, measureReadTimings, rende
 import { queueViews } from './core/queue.ts';
 import { attachHint, tmuxCommand } from './core/tmux-socket.ts';
 import { collectMachine, machineLine } from './core/machine.ts';
-import { probeHosts, probeLocalHost, renderHostsHealth } from './core/host-health.ts';
-import { readHostsCache, writeHostsCache } from './core/hosts.ts';
+import { probeHosts, probeLocalHost, renderHostsHealth, writeHostsHealth } from './core/host-health.ts';
+import { readHostsCache } from './core/hosts.ts';
 import { exportDataset, validateDatasetOptions } from './core/dataset.ts';
 import type { DatasetOptions } from './core/dataset.ts';
 import { DEFAULT_PROVIDERS } from './core/providers/types.ts';
@@ -491,7 +491,7 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
       }
       const fresh = opts.refresh ? undefined : readHostsCache(deps.env ?? process.env, Date.now(), 60_000);
       const health = fresh?.hosts ?? (await Promise.all([probeLocalHost(ctx.runner, ctx.config), probeHosts(ctx.runner, ctx.config.hosts, ctx.config, { env: deps.env ?? process.env })])).flat();
-      if (!fresh) await writeHostsCache(ctx.runner, health, deps.env ?? process.env);
+      if (!fresh) await writeHostsHealth(ctx, health, deps.env ?? process.env);
       const placement = await hostPlacementStats(ctx, health);
       if (opts.json) return line(JSON.stringify({ cached: Boolean(fresh), hosts: health, placement }, null, 2));
       const text = [...renderHostsHealth(health), ...placement.map(h => `[${h.name}] ${h.availability} · active ${h.running}/${h.max_total ?? '∞'}${h.perf_holder ? ` · ${h.perf_holder}` : h.perf ? ` · perf ${h.perf}` : ''}`)].join('\n') + '\n';

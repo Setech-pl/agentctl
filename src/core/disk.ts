@@ -1,7 +1,7 @@
 import { kickAutoGc, takeAutoGcKick } from './auto-gc.ts';
 import { planRemoteGc } from './host-gc.ts';
-import { readHostsCache, writeHostsCache } from './hosts.ts';
-import { probeHosts, probeLocalHost } from './host-health.ts';
+import { readHostsCache } from './hosts.ts';
+import { probeHosts, probeLocalHost, writeHostsHealth } from './host-health.ts';
 import { readQueue } from './queue.ts';
 import { resolveSpec, splitSpecs } from './spec.ts';
 import fs from 'node:fs';
@@ -358,7 +358,7 @@ export async function refreshHostHealth(ctx: Context, forceSample = false, budge
     const [local, remote] = await Promise.all([probeLocalHost(ctx.runner, ctx.config), probeHosts(ctx.runner, ctx.config.hosts, ctx.config, { timeoutMs: 5000 })]);
     // Reachability shown in the UI tolerates a failed ping. A GC scan requires a successful ping this round.
     probed = remote.filter(host => host.state === 'reachable' && host.reachabilityFailures === 0).map(host => host.name);
-    await writeHostsCache(ctx.runner, [local, ...remote]);
+    await writeHostsHealth(ctx, [local, ...remote]);
   })();
   try {
     await Promise.race([sample, new Promise<void>(resolve => { timer = setTimeout(resolve, budgetMs); timer.unref?.(); })]);
@@ -400,7 +400,7 @@ export async function sampleHostsForStart(ctx: Context, hold: string): Promise<b
       const [health] = await probeHosts(ctx.runner, { [name]: ctx.config.hosts[name]! }, ctx.config, { timeoutMs: 5000 });
       if (!health) return false;
       const others = (readHostsCache(process.env, ctx.runner.now())?.hosts ?? []).filter(host => host.name !== name);
-      await writeHostsCache(ctx.runner, [...others, health]);
+      await writeHostsHealth(ctx, [...others, health]);
       return true;
     })().catch(() => false);
     let timer: NodeJS.Timeout | undefined;

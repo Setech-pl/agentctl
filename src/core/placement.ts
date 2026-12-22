@@ -9,7 +9,8 @@ import { hostAvailability } from './host-availability.ts';
 import { foreignHostPaths, foreignPathText } from './host-paths.ts';
 import { checkHostLimit } from './host-limits.ts';
 import type { HostSlot } from './host-limits.ts';
-import { hostCapabilitiesFresh, readHostsCache } from './hosts.ts';
+import { hostCapabilitiesFresh, hostsCachePath, readHostsCache } from './hosts.ts';
+import type { HostHealth, HostsCache } from './hosts.ts';
 import { collectMachine } from './machine.ts';
 import { legacyLocalTarget, resolveSpecForPlacement, specHost, splitSpecs } from './spec.ts';
 import { findRecordAnywhere } from './taskstore.ts';
@@ -27,6 +28,28 @@ export interface PlacementOrder {
   perf?: boolean;
 }
 
+/** HOSTTOOLS0343: a degraded toolchain sample holds starts for this long at most when no newer sample comes (the watch samples every 30-60 s). */
+export const TOOLCHAIN_HOLD_MAX_AGE_MS = 10 * 60_000;
+
+let cacheMemo: { key: string; cache: HostsCache | undefined } | undefined;
+/** The hosts cache, parsed again only when its file changed (placement runs for every queued entry of a view). */
+function hostsCacheMemo(now: number): HostsCache | undefined {
+  let key = '-';
+  try { const st = fs.statSync(hostsCachePath(process.env)); key = `${hostsCachePath(process.env)}:${st.mtimeMs}:${st.size}:${Math.floor(now / 60_000)}`; } catch { /* no cache */ }
+  if (cacheMemo?.key !== key) cacheMemo = { key, cache: key === '-' ? undefined : readHostsCache(process.env, now) };
+  return cacheMemo.cache;
+}
+
+/**
+ * HOSTTOOLS0343 (WALL agentctl-932, 22.12: dyld "Library not loaded: libsimdjson.39.dylib" after `brew upgrade`): a host whose `node -v`
+ * or `npm -v` fails holds every new start that runs a setup there, instead of failing those setups one by one.
+ */
+export function toolchainHold(name: string, sample: Pick<HostHealth, 'toolchain' | 'capabilitiesAt' | 'probedAt'> | undefined, needsSetup: boolean, now: number): string | undefined {
+  const problem = sample?.toolchain?.problem;
+  if (!problem || !needsSetup || now - Date.parse(sample!.capabilitiesAt ?? sample!.probedAt) > TOOLCHAIN_HOLD_MAX_AGE_MS) return undefined;
+  return `[${name}] host zdegradowany: ${problem}; start z setupem czeka na sprawne node/npm`;
+}
+
 export type Placement = { host?: string; reason: string; hold?: never } | { hold: string; host?: never; reason?: never };
 
 /** `volumes`: the free-space samples of this view or watch tick (PLACESTATFS0336); without them each call reads its devices itself. */
@@ -40,7 +63,10 @@ export function choosePlacement(config: GlobalConfig, order: PlacementOrder, liv
     // High load only alerts unless the owner opts in to holding starts on it (queue.hold_on_load).
     const machine = !config.queue.holdOnLoad || config.capacity.loadThreshold === undefined ? undefined : collectMachine(config);
     if (available || machine?.overloaded) return { hold: available ?? `obciążenie (load1 ${machine!.loadAverage[0]!.toFixed(1)} > ${machine!.threshold}) [local]` };
-    const disk = diskStartHold(config, resolveSpecForPlacement(raw, { config, owner: order.owner }).repos, volumes);
+    const local = resolveSpecForPlacement(raw, { config, owner: order.owner });
+    const broken = toolchainHold('local', hostsCacheMemo(now)?.hosts.find(sample => sample.name === 'local'), needsSetup(raw, local, false), now);
+    if (broken) return { hold: broken };
+    const disk = diskStartHold(config, local.repos, volumes);
     return disk ? { hold: disk } : { reason: '[local] host domyślny' };
   }
   const cache = readHostsCache(process.env, now);
@@ -73,6 +99,8 @@ export function choosePlacement(config: GlobalConfig, order: PlacementOrder, liv
     if (available) { reasons.push(available); continue; }
     const policy = host ? config.hosts[host] : config.localHost;
     if (host && !policy) { reasons.push(`[${host}] brak konfiguracji`); continue; }
+    const broken = toolchainHold(name, sample, needsSetup(raw, source, Boolean(host)), now);
+    if (broken) { reasons.push(broken); continue; }
     // HOSTPATH0343: an automatic order is never placed on a host where the absolute paths it names (another host's home) do not exist.
     const foreign = auto ? foreignHostPaths(config, raw, name, health, source.report) : [];
     if (foreign.length) { reasons.push(`[${name}] ${foreignPathText(foreign)}`); continue; }
@@ -129,4 +157,10 @@ export function choosePlacement(config: GlobalConfig, order: PlacementOrder, liv
   return { host: selected.name === 'local' ? undefined : selected.name, reason: `${auto
     ? `[${selected.name}] ${selected.name === related[0] ? 'worktree powiązanego zadania' : `wolne limity, ${selected.running} aktywnych zadań`}`
     : `[${selected.name}] host wskazany w zleceniu`}${login ? `; ${login}` : ''}` };
+}
+
+/** HOSTTOOLS0343: whether a start runs a setup on its host. A remote host may add its own project setup unless every repository sets one explicitly. */
+function needsSetup(raw: { header: Record<string, unknown> }, spec: ReturnType<typeof resolveSpecForPlacement>, remote: boolean): boolean {
+  if (raw.header.read_only === true || spec.reviewMode) return false;
+  return Boolean(spec.setupFromTask) || spec.repos.some(r => (r.setup?.length ?? 0) > 0 || r.nodeModules === 'clone') || (remote && !spec.repos.every(r => r.setupExplicit));
 }
