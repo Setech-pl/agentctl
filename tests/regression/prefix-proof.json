@@ -540,6 +540,18 @@
       "DISPATCH0339: a dispatch stage cut by its budget, or still running from the previous tick, is never in the skip list and runs again"
     ]
   },
+  "DISPATCH0341": {
+    "rev": "cbb9be154841996914ef2dbe7124dd6615fd22dd",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "DISPATCH0341: a dispatch stage still running from the previous tick gets one follow-up run; the tick does not wait for it",
+      "DISPATCH0341: a sequential watch tick is not held by a queue run still going from the previous tick",
+      "DISPATCH0341: a dispatch stage still running from the previous tick gets one follow-up run; the tick does not wait for it",
+      "DISPATCH0341: a sequential watch tick is not held by a queue run still going from the previous tick"
+    ]
+  },
   "DOCTOR0278-COLLAPSE": {
     "rev": "v0.27.7",
     "outcome": "FAILS",
@@ -3001,6 +3013,19 @@
       "REMOTEENV0279: Mac provider homes are never forwarded to a host; hosts.<h>.env homes are; doctor warns on a Mac path in a host env"
     ]
   },
+  "REMOTEGONE0341": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "REMOTEGONE0341: one sample without a new task's window never marks it gone; the absence is confirmed first",
+      "REMOTEGONE0341: a sample taken before the window was opened says nothing about the window",
+      "REMOTEGONE0341: a window the server lists under the task's name but cannot attribute is unknown, never gone",
+      "REMOTEGONE0341: one sample without a new task's window never marks it gone; the absence is confirmed first",
+      "REMOTEGONE0341: a sample taken before the window was opened says nothing about the window"
+    ]
+  },
   "REMOTEIO0337": {
     "rev": "v0.27.19",
     "outcome": "FAILS",
@@ -3427,6 +3452,19 @@
     "failing": [
       "tests/watch-snapshot.test.ts",
       "tests/watch-snapshot.test.ts"
+    ]
+  },
+  "STATUSSCALE0341": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "STATUSSCALE0341: a status sweep lists the folder of an open task only when the folder changed",
+      "STATUSSCALE0341: the watch status child keeps the settled rows of closed tasks between passes",
+      "STATUSSCALE0341: a pass cut by its budget publishes every row: live windows read, the rest carried, and the next pass resumes at its cursor",
+      "STATUSSCALE0341: a status sweep lists the folder of an open task only when the folder changed",
+      "STATUSSCALE0341: the watch status child keeps the settled rows of closed tasks between passes"
     ]
   },
   "STATUSTASKS0333": {

@@ -8,7 +8,9 @@ import { commandStage } from './command-stage.ts';
 export const WATCH_SIZE_TIMEOUT_S = 120;
 
 type Job =
-  | { kind: 'disk' | 'sizes' | 'integration' | 'status' }
+  | { kind: 'disk' | 'sizes' | 'integration' }
+  /** STATUSSCALE0341: a bounded pass (budgetMs) carries the rows it does not reach from `previous` and resumes at `cursor`. */
+  | { kind: 'status'; partial?: { budgetMs: number; previous: StatusRow[]; cursor?: string | undefined } }
   | { kind: 'auto-gc'; volumes: AutoGcVolume[]; held: boolean }
   | { kind: 'reports'; windows: string[] }
   | { kind: 'snapshot'; rows: StatusRow[]; disk?: DiskReport; safeMode?: boolean; statusStats?: StatusCollectStats | undefined };

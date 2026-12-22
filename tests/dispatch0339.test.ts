@@ -61,12 +61,13 @@ it('DISPATCH0339: a dispatch stage cut by its budget, or still running from the 
     expire();
     await first;
     assert.equal(signals[0]!.aborted, true, `${name}: the cut stage is told to stop at its next item`);
-    // Tick 2: the cut run is still finishing; the new run waits for it within its own budget and then runs (not a skip).
+    // Tick 2: the cut run is still finishing; the stage runs again as soon as it ends (not a skip). DISPATCH0341: the tick does not wait.
     let ran = 0;
     const second = memory.steps.run(ctx, log, name, async () => { ran++; }, clock);
     await settle();
     release();
     await second;
+    await settle();
     assert.equal(ran, 1, `${name}: the next tick ran the stage after the cut run finished`);
     // Tick 3 and 4: a run that does not finish within the next tick's budget is "continuing", still not a skip.
     const third = memory.steps.run(ctx, log, name, slow, clock);

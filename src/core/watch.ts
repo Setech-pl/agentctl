@@ -63,7 +63,7 @@ import { inspectReport } from './report-state.ts';
 import { secretRedactor } from './secret-redaction.ts';
 import { randomUUID } from 'node:crypto';
 import { readVerdict } from './verdict.ts';
-import { collectStatus } from './status.ts';
+import { collectStatus, statusCollectStats } from './status.ts';
 import type { StatusCollectStats, StatusRow } from './status.ts';
 import type { TaskState } from './state.ts';
 import { decorateName } from './icons.ts';
@@ -100,6 +100,14 @@ export interface WatchEvent {
   duplicate?: boolean;
 }
 
+/**
+ * STATUSSCALE0341: the budget of one status pass that has the last rows to fall back on: half the interval, at most half a stage budget, so
+ * snapshot preparation still fits into the publication cycle (interval * 750 ms).
+ */
+export function statusPassBudget(intervalS: number): number {
+  return Math.max(1000, Math.min(WATCH_STEP_TIMEOUT_MS / 2, intervalS * 500));
+}
+
 /** What the watcher remembers between ticks. */
 /** DISPATCH0339: the parts of the "task delivery and reports" pass, in order. */
 const DELIVERY_PHASES = ['delivery', 'prompt queues', 'report outputs'] as const;
@@ -118,6 +126,8 @@ export class WatchMemory {
   statusSweep?: { config: GlobalConfig; rows: StatusRow[] } | undefined;
   statusSample?: Promise<StatusRow[]> | undefined;
   statusStats?: StatusCollectStats | undefined;
+  /** STATUSSCALE0341: the task the next status pass starts at, after a pass its budget cut. */
+  statusCursor?: string | undefined;
   diskSample?: Promise<DiskReport> | undefined;
   diskReading?: {config: GlobalConfig; report: DiskReport};
   snapshot?: Record<string, unknown>;
@@ -440,17 +450,33 @@ async function watchTickStages(ctx: Context, memory: WatchMemory, notifier: Noti
   const allRows = () => processed ?? observed;
   const activeRows = () => allRows()?.filter(r => !r.closed && !r.cancelled);
   const inventory = () => memory.inventory(ctx);
+  // STATUSSCALE0341 (release gate 0.27.20: status collection 17.9 s at load1 41; prod 22.12: "dane sprzed 101 min – pominięty etap: status
+  // collection"): once there are published rows, a status pass has a budget of its own, well inside the stage's and the publication's.
+  // What it does not reach keeps its last row and the next pass resumes there, so the stage publishes fresh rows in every tick instead of
+  // being skipped while one sweep of every task runs past the budget.
+  const passBudget = statusPassBudget(ctx.config.watch.interval);
   const collect = async () => {
+    const previous = memory.rows;
     if (isolated) {
-      return memory.statusSample ??= watchMaintenance(ctx, {kind: 'status'}, 90_000, options.signal)
-        .then(sample => { memory.statusStats = sample.stats; return sample.rows; })
+      const partial = previous ? {budgetMs: passBudget, previous, cursor: memory.statusCursor} : undefined;
+      return memory.statusSample ??= watchMaintenance(ctx, {kind: 'status', ...(partial ? {partial} : {})}, 90_000, options.signal)
+        .then(sample => { memory.statusStats = sample.stats; memory.statusCursor = sample.stats?.cursor; return sample.rows; })
         .finally(() => { memory.statusSample = undefined; });
     }
     if (memory.closedConfig !== ctx.config) {
       memory.closedConfig = ctx.config;
       memory.closedRows = new WeakMap();
     }
-    return collectStatus(ctx, {progress: false, archived: false, verifyWatchLoss: true, remoteCachedOnly: true, records: {current: (await statusInventory()).current, archived: []}, watchClosedRows: memory.closedRows});
+    // Wall time, like the child's budget: the stage's step clock stays the stage's own (a pass never carries before STATUS_CHUNK reads).
+    const budget = new AbortController();
+    const timer = previous ? setTimeout(() => budget.abort(), passBudget) : undefined;
+    timer?.unref?.();
+    try {
+      const rows = await collectStatus(ctx, {progress: false, archived: false, verifyWatchLoss: true, remoteCachedOnly: true, records: {current: (await statusInventory()).current, archived: []}, watchClosedRows: memory.closedRows,
+        ...(previous ? {partial: {signal: budget.signal, previous, cursor: memory.statusCursor}} : {})});
+      if (previous) memory.statusCursor = statusCollectStats()?.cursor;
+      return rows;
+    } finally { clearTimeout(timer); }
   };
   // Start both stores together. The recovery stage joins the same in-flight current-store scan.
   const inventoryReady = isolated ? undefined : inventory();

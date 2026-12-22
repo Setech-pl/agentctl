@@ -22,6 +22,7 @@ import { peekTask } from '../src/core/peek.ts';
 import { waitForReady } from '../src/core/ready.ts';
 import { sendPrompts } from '../src/core/send.ts';
 import { collectStatus } from '../src/core/status.ts';
+import { hostSampleIdentity } from '../src/core/host-sampler.ts';
 import { liveWindows, planBatch } from '../src/core/plan.ts';
 import { queuePrompt, deliverPendingPrompt } from '../src/core/prompt-delivery.ts';
 import { drainPromptQueue, readPromptQueue } from '../src/core/prompt-queue.ts';
@@ -745,6 +746,64 @@ it('AMBIGUOUS0333: resume does not take a remote window as gone while the server
   // The recorded window is replaced by two windows of the same name (a restart next to a leftover): the identity is ambiguous.
   w.tmux.windows.length = 0; w.tmux.add('r-1', '$ '); w.tmux.add('r-1', '$ ');
   await assert.rejects(withResponseBudget(() => planResume(w.ctx, ['R-1']), () => { throw new Error('response budget'); }), /cannot be resumed/);
+});
+
+/*
+ * REMOTEGONE0341 (WALL agentctl-931/932 on host pc: "okno zniknęło bez raportu" right after REVIEW-CLUTTER-PUSH-1, HEMS-2-PC-WSL-FIX-1,
+ * PC-WSL-CLEAN-1 and RC2-GATE-PC-1 started; each agent went on and reported 30–60 min later). VANISH0331 confirmed an absence only for a
+ * window an earlier sample had seen; the window of a task that had just started was declared gone on one sample without it: taken while
+ * the start opened it (the pc tmux server exits with its last window, so "no server running"), or before its launch, or with a leftover
+ * window of the same name that the server listed but could not attribute.
+ */
+it('REMOTEGONE0341: one sample without a new task\'s window never marks it gone; the absence is confirmed first', async () => {
+  const { sampleRemoteHosts, HOST_ABSENCE_CONFIRM_MS } = await import('../src/core/host-sampler.ts');
+  const w = world(); await startAtTrust(w); await acceptTrust(w);
+  const watchRow = async () => { await sampleRemoteHosts(w.ctx, [w.record()]); return (await collectStatus(w.ctx, { progress: false, remoteCachedOnly: true }))[0]!; };
+  // The first sample of the new task: the host's tmux server is not up yet (a new server for the first window of a batch).
+  const windows = [...w.tmux.windows];
+  w.tmux.windows.length = 0; w.listing({ code: 1, stdout: '', stderr: 'no server running on /tmp/tmux-1000/default' });
+  let row = await watchRow();
+  assert.notEqual(row.state, 'dead', row.hint ?? '');
+  assert.match(row.hint ?? '', /stan nieznany, potwierdzam/);
+  // The next sample sees the window: the task works, nothing was declared lost.
+  w.tmux.windows.push(...windows); w.listing(); await w.runner.sleep(13_000);
+  row = await watchRow();
+  assert.equal(row.state, 'working');
+  // The same with the server's own answer (it lists other windows): one sample without the window is not enough either.
+  w.tmux.add('other', '$ ');
+  w.tmux.windows.splice(w.tmux.windows.findIndex(win => win.name === 'r-1'), 1);
+  await w.runner.sleep(13_000);
+  assert.notEqual((await watchRow()).state, 'dead');
+  // A really missing window is marked gone once the absence is confirmed.
+  await w.runner.sleep(HOST_ABSENCE_CONFIRM_MS);
+  assert.equal((await watchRow()).state, 'dead');
+});
+
+it('REMOTEGONE0341: a sample taken before the window was opened says nothing about the window', async () => {
+  const w = world(); await startAtTrust(w); await acceptTrust(w);
+  const before = w.runner.now();
+  // The sample of the start's first moments: the task had started, tmux had not opened its window yet.
+  await w.ctx.hosts.markSampled('pc', [w.record()], new Map([['r-1', { at: before, identity: hostSampleIdentity(w.record()) }]]));
+  await w.runner.sleep(5_000);
+  await setHeaderFields(w.ctx.runner, taskFile(w.config, 'r-1'), { launch_at: new Date(w.runner.now()).toISOString() });
+  const row = (await collectStatus(w.ctx, { progress: false, remoteCachedOnly: true }))[0]!;
+  assert.notEqual(row.state, 'dead', row.hint ?? '');
+  assert.equal(row.window, 'alive');
+});
+
+it('REMOTEGONE0341: a window the server lists under the task\'s name but cannot attribute is unknown, never gone', async () => {
+  const { sampleRemoteHosts, HOST_ABSENCE_CONFIRM_MS } = await import('../src/core/host-sampler.ts');
+  const w = world(); await startAtTrust(w); await acceptTrust(w);
+  const watchRow = async () => { await sampleRemoteHosts(w.ctx, [w.record()]); return (await collectStatus(w.ctx, { progress: false, remoteCachedOnly: true }))[0]!; };
+  assert.equal((await watchRow()).state, 'working');
+  // A dead window of an earlier attempt and the new one share the name; neither carries the recorded window ID yet.
+  w.tmux.windows.length = 0; w.tmux.add('r-1', 'Working (esc to interrupt)'); w.tmux.add('r-1', '$ ');
+  await w.runner.sleep(13_000);
+  assert.notEqual((await watchRow()).state, 'dead');
+  await w.runner.sleep(2 * HOST_ABSENCE_CONFIRM_MS);
+  const row = await watchRow();
+  assert.notEqual(row.state, 'dead', row.hint ?? '');
+  assert.match(row.hint ?? '', /stan nieznany/);
 });
 
 /*
