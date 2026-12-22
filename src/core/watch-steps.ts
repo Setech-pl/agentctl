@@ -17,9 +17,9 @@ export const WATCH_SLOW_STAGE_MS = 5_000;
 /**
  * DISPATCH0339 (prod 18.12 08:14 on 0.27.20: "WATCH ZDEGRADOWANY … pominięte etapy: queue, task delivery and reports, snapshot
  * preparation"): queue dispatch, prompt delivery and report processing run in every tick. A budget that runs out cuts such a stage (its
- * signal aborts, it stops at the next item and resumes there in the next tick); a run still going from the previous tick is waited for
- * within this tick's budget, then the stage runs again. Neither is a skip: these stages are never in the heartbeat's skip list and never
- * shed (watch-load.ts sheds only SHEDDABLE_STAGES).
+ * signal aborts, it stops at the next item and resumes there in the next tick); a run still going from the previous tick gets one
+ * follow-up run that starts when it ends, and the tick goes on without waiting for it (DISPATCH0341). Neither is a skip: these stages are
+ * never in the heartbeat's skip list and never shed (watch-load.ts sheds only SHEDDABLE_STAGES).
  */
 export const DISPATCH_STAGES: ReadonlySet<string> = new Set(['queue', 'task delivery and reports']);
 export class WatchStalled extends Error {}
@@ -53,8 +53,10 @@ export class WatchSteps {
   readonly sleep: SleepMonitor;
   constructor(observe?: WatchStepObserver, sleep: SleepMonitor = new SleepMonitor()) { this.observe = observe; this.sleep = sleep; latest = this; }
   private readonly running = new Map<string, number>();
-  /** DISPATCH0339: the work of each running stage, so a dispatch stage can wait for its previous run within the next tick's budget. */
+  /** DISPATCH0339: the work of each running stage, so a dispatch stage can run again as soon as its previous run ends. */
   private readonly work = new Map<string, Promise<unknown>>();
+  /** DISPATCH0341: the one follow-up run of a dispatch stage that a tick asked for while its previous run was still going. */
+  private readonly followUps = new Map<string, () => Promise<unknown>>();
   private readonly skipped = new Map<string, {since: number; count: number; promoted: number}>();
   private promotion = 0;
   private last?: {step: string; state: string; since: number; reason?: string};
@@ -169,16 +171,6 @@ export class WatchSteps {
     }
   }
 
-  /** DISPATCH0339: whether the running work of `name` settles within `budget` (on the step clock). */
-  private async settled(name: string, timer: BudgetClock, budget: number): Promise<boolean> {
-    const work = this.work.get(name);
-    if (!work) return !this.running.has(name);
-    let cancel = () => {};
-    const expired = new Promise<false>(resolve => { cancel = timer.schedule(() => resolve(false), budget); });
-    try { return await Promise.race([work.then(() => true), expired]); }
-    finally { cancel(); }
-  }
-
   async run<T>(ctx: Context, log: string, name: string, step: (signal: AbortSignal) => Promise<T>, timer = clock, budget = WATCH_STEP_TIMEOUT_MS): Promise<T | undefined> {
     const execute = () => this.execute(ctx, log, name, step, timer, budget);
     return this.observe ? this.observe(name, execute) : execute();
@@ -205,7 +197,6 @@ export class WatchSteps {
       }
     };
     const dispatch = DISPATCH_STAGES.has(name);
-    let deadline = timer.now() + budget;
     const previous = this.running.get(name);
     if (previous !== undefined) {
       // The original timeout already logged the reason. Avoid repeating it on every tick.
@@ -213,17 +204,23 @@ export class WatchSteps {
         heartbeat('skipped', previous);
         return undefined;
       }
-      // DISPATCH0339: the previous run was cut and is finishing its item; wait for it within this tick's budget, then run again.
-      if (!await this.settled(name, timer, budget)) {
-        heartbeat('continuing', previous);
-        return undefined;
-      }
-      budget = Math.max(0, deadline - timer.now());
+      // DISPATCH0341: the previous run was cut and is finishing its item. The stage runs again as soon as it ends (one follow-up run,
+      // with the step of the latest tick), but the tick does not wait for it: DISPATCH0339 waited within this tick's budget, which held a
+      // sequential tick for a whole stage budget (the interval) per dispatch stage still running.
+      const queued = this.followUps.has(name);
+      this.followUps.set(name, () => this.run(ctx, log, name, step, timer, budget));
+      if (!queued) void (this.work.get(name) ?? Promise.resolve()).then(() => {
+        const next = this.followUps.get(name);
+        this.followUps.delete(name);
+        return next?.();
+      }).catch(() => undefined);
+      heartbeat('continuing', previous);
+      return undefined;
     }
     this.running.set(name, at);
     heartbeat('running', at);
     const abort = new AbortController();
-    deadline = timer.now() + budget;
+    const deadline = timer.now() + budget;
     let cancel = () => {};
     const expired = new Promise<undefined>(resolve => {
       cancel = timer.schedule(() => {

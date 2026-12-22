@@ -540,6 +540,18 @@
       "DISPATCH0339: a dispatch stage cut by its budget, or still running from the previous tick, is never in the skip list and runs again"
     ]
   },
+  "DISPATCH0341": {
+    "rev": "cbb9be154841996914ef2dbe7124dd6615fd22dd",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "DISPATCH0341: a dispatch stage still running from the previous tick gets one follow-up run; the tick does not wait for it",
+      "DISPATCH0341: a sequential watch tick is not held by a queue run still going from the previous tick",
+      "DISPATCH0341: a dispatch stage still running from the previous tick gets one follow-up run; the tick does not wait for it",
+      "DISPATCH0341: a sequential watch tick is not held by a queue run still going from the previous tick"
+    ]
+  },
   "DOCTOR0278-COLLAPSE": {
     "rev": "v0.27.7",
     "outcome": "FAILS",
