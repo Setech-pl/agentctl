@@ -269,7 +269,18 @@ export interface HostCli {
  * installed but cannot run (dyld "Library not loaded: libsimdjson.39.dylib" after `brew upgrade`): the host is degraded and holds every
  * new start that needs a setup there. A tool that is not installed at all is listed in `missing` and degrades nothing.
  */
-export interface HostToolchain { node?: string; npm?: string; missing?: string[]; problem?: string }
+export interface HostToolchain { node?: string; npm?: string; missing?: string[]; problem?: string; /** When `npm -v` last ran (it is cached, see NPM_CHECK_TTL_MS). */ npmAt?: string }
+
+/**
+ * HOSTTOOLS0343: `node -v` (one native binary start) runs with every capability sample; `npm -v` (a whole node program) at most this
+ * often, and at once when node failed or changed, or the host is degraded, so the sample stays within its timeout on a loaded host.
+ */
+export const NPM_CHECK_TTL_MS = 5 * 60_000;
+
+/** Whether this sample runs `npm -v` (otherwise the last npm result is kept). */
+export function npmCheckDue(previous: HostToolchain | undefined, now: number): boolean {
+  return !previous?.npmAt || previous.problem !== undefined || now - Date.parse(previous.npmAt) >= NPM_CHECK_TTL_MS;
+}
 
 export interface HostRepo {
   name: string;

@@ -19,10 +19,11 @@ it('HOSTTOOLS0343: a host whose node/npm cannot load is degraded with the stderr
   const root = scratch.sub('tools'), clone = path.join(root, 'app');
   fs.mkdirSync(clone, { recursive: true });
   const config = makeConfig(root, `providers: [claude, codex]\nlimits: {claude: 5, codex: 5}\nworktree_root: ${path.join(root, 'wt')}\nhosts:\n  pc:\n    ssh: owner@fake-pc\n    work_dir: /home/pc-owner/work\n    repos: {app: /home/pc-owner/src/app}\n    providers: [claude]\n    load_threshold: 50\n`);
-  let broken = false;
+  let broken = false, npmRuns = 0;
   // 22.12: `brew upgrade` left node linked against a removed libsimdjson; node, npm and every node launcher (claude) abort in dyld.
   class BrewRunner extends DiskRunner {
     override async exec(cmd: string, args: string[], opts: ExecOptions = {}) {
+      if (cmd === 'npm') npmRuns++;
       if ((cmd === 'node' || cmd === 'npm') && args[0] === '-v') return broken ? { code: 134, stdout: '', stderr: `${DYLD}\n  Referenced from: /opt/homebrew/Cellar/node/25.2.1/bin/node\n` } : { code: 0, stdout: cmd === 'node' ? 'v25.2.1\n' : '11.6.0\n', stderr: '' };
       if (cmd === 'claude' && args[0] === '--version') return broken ? { code: 134, stdout: '', stderr: `${DYLD}\n` } : { code: 0, stdout: '2.1.353 (Claude Code)\n', stderr: '' };
       if (cmd === 'codex') return { code: 0, stdout: args[0] === '--version' ? 'codex-cli 0.166.0\n' : 'Logged in\n', stderr: '' };
@@ -38,7 +39,11 @@ it('HOSTTOOLS0343: a host whose node/npm cannot load is degraded with the stderr
   const events = () => readJournal(config, -1).filter(e => e.kind === 'host-toolchain').map(e => e.text);
 
   const healthy = await sample();
-  assert.deepEqual(healthy.toolchain, { node: 'v25.2.1', npm: '11.6.0' });
+  assert.equal(healthy.toolchain?.node, 'v25.2.1');
+  assert.equal(healthy.toolchain?.npm, '11.6.0');
+  // node -v runs with every capability sample; npm -v (a whole node program) is cached for NPM_CHECK_TTL_MS while node is unchanged.
+  assert.equal((await sample()).toolchain?.npm, '11.6.0');
+  assert.equal(npmRuns, 1);
   assert.equal(healthy.clis?.[0]?.present, true);
   assert.deepEqual(events(), []);
 

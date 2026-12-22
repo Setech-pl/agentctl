@@ -4,7 +4,7 @@ import { collectMachine } from './machine.ts';
 import type { GlobalConfig } from './config.ts';
 import { providerCommand } from './providers/registry.ts';
 import type { HostConfig, HostHealth, HostCli, HostRepo, HostToolchain } from './hosts.ts';
-import { formatGb, hostCapabilitiesFresh, hostCapabilitiesStale, hostsCachePath, reachabilityAfterPing, readHostsCache, writeHostsCache } from './hosts.ts';
+import { formatGb, npmCheckDue, hostCapabilitiesFresh, hostCapabilitiesStale, hostsCachePath, reachabilityAfterPing, readHostsCache, writeHostsCache } from './hosts.ts';
 import { recordJournalOnce } from './journal.ts';
 import type { Context } from './context.ts';
 import { pingHost, probeTimedOut, runOnHost, SSH_COMMAND_TIMEOUT_MS } from './host-ssh.ts';
@@ -35,7 +35,9 @@ function hostPath(value: string): string {
 }
 
 /** One remote shell script; sections are tagged so the parser below stays trivial. */
-export function healthScript(host: HostConfig, config: Pick<GlobalConfig, 'providersConfig'>, doctor = false): string {
+/** `toolchain`: the last toolchain of the host (HOSTTOOLS0343: npm runs when due, or when node fails or reports another version). */
+export function healthScript(host: HostConfig, config: Pick<GlobalConfig, 'providersConfig'>, doctor = false, toolchain?: { npmDue: boolean; node?: string }): string {
+  const first = `"$(printf '%s\\n' "$o" | grep -v '^[[:space:]]*$' | head -n 1 | tr -d '\\r')"`;
   const lines: string[] = [
     ...Object.entries(host.env ?? {}).map(([key, value]) => `export ${key}=${shQuote(value)}`),
     'echo ==df==',
@@ -52,7 +54,8 @@ export function healthScript(host: HostConfig, config: Pick<GlobalConfig, 'provi
     'printf \'%s\\n\' "$HOME"',
     // HOSTTOOLS0343: node and npm as a setup runs them; exit code and the first output line (a dyld error when the binary cannot load).
     'echo ==toolchain==',
-    `for t in node npm; do o=$("$t" -v 2>&1); c=$?; printf '%s %s %s\\n' "$t" "$c" "$(printf '%s\\n' "$o" | grep -v '^[[:space:]]*$' | head -n 1 | tr -d '\\r')"; done`,
+    `o=$(node -v 2>&1); c=$?; l=${first}; printf 'node %s %s\\n' "$c" "$l"`,
+    `if [ ${toolchain?.npmDue === false ? 0 : 1} = 1 ] || [ "$c" -ne 0 ] || [ "$l" != ${shQuote(toolchain?.node ?? '')} ]; then o=$(npm -v 2>&1); c=$?; printf 'npm %s %s\\n' "$c" ${first}; fi`,
   ];
   if (host.availability?.processes.length) {
     lines.push('echo ==processes==');
@@ -94,8 +97,14 @@ export function healthScript(host: HostConfig, config: Pick<GlobalConfig, 'provi
 }
 
 /** HOSTTOOLS0343: `node -v` / `npm -v` results into the sample: exit 127 (not installed) is `missing`, any other failure the `problem`. */
-export function toolchainOf(results: readonly { tool: string; code: number; text: string }[]): HostToolchain {
+export function toolchainOf(results: readonly { tool: string; code: number; text: string }[], previous?: HostToolchain, at?: string): HostToolchain {
   const toolchain: HostToolchain = {};
+  // npm not run this time: its last result stands (a failed npm makes the host degraded, and then npm runs every sample).
+  if (!results.some(r => r.tool === 'npm') && previous) {
+    if (previous.npm) toolchain.npm = previous.npm;
+    if (previous.missing?.includes('npm')) toolchain.missing = ['npm'];
+    if (previous.npmAt) toolchain.npmAt = previous.npmAt;
+  } else if (at) toolchain.npmAt = at;
   for (const { tool, code, text } of results) {
     const line = text.split(/\r?\n/).map(l => l.trim()).find(Boolean) ?? '';
     if (code === 0) (toolchain as Record<string, string>)[tool] = /v?\d+(?:\.\d+)+/.exec(line)?.[0] ?? line;
@@ -110,7 +119,7 @@ function parseMiB(text: string): number {
 }
 
 /** The tagged script output back into fields; missing or malformed sections just stay undefined. `repoPaths` is the ordered remote path of each repos section. */
-export function parseHealthOutput(name: string, stdout: string, latencyMs: number | undefined, probedAt: string, repoPaths: string[] = []): Omit<HostHealth, 'state' | 'detail'> {
+export function parseHealthOutput(name: string, stdout: string, latencyMs: number | undefined, probedAt: string, repoPaths: string[] = [], previousToolchain?: HostToolchain): Omit<HostHealth, 'state' | 'detail'> {
   const health: Omit<HostHealth, 'state' | 'detail'> = { name, probedAt };
   if (latencyMs !== undefined) health.latencyMs = latencyMs;
   const lines = stdout.split('\n');
@@ -142,7 +151,7 @@ export function parseHealthOutput(name: string, stdout: string, latencyMs: numbe
         results.push({ tool: m[1]!, code: Number(m[2]), text: m[3]! });
         i++;
       }
-      if (results.length) health.toolchain = toolchainOf(results);
+      if (results.length) health.toolchain = toolchainOf(results, previousToolchain, probedAt);
     } else if (tag === '==clierr==') {
       const m = /^(\d+) ?(.*)$/.exec((lines[i] ?? '').trim());
       if (m) { i++; if (m[1] !== '0') cliErrors.set(rest[0] ?? '', `${m[2] || 'no output'} (exit ${m[1]})`); }
@@ -226,9 +235,10 @@ export async function probeHost(runner: Runner, name: string, host: HostConfig, 
     if (!opts.doctor && previous?.capabilitiesAt && !previous.capabilitiesStale && hostCapabilitiesFresh(previous, runner.now())) {
       health = { ...previous, ...sample, detail: undefined, offlineSince: undefined };
     } else {
-      const run = await runOnHost(runner, name, host, healthScript(host, config, opts.doctor), opts.timeoutMs ?? SSH_COMMAND_TIMEOUT_MS, opts.env, { readOnly: true });
+      const tools = { npmDue: npmCheckDue(previous?.toolchain, runner.now()), node: previous?.toolchain?.node };
+      const run = await runOnHost(runner, name, host, healthScript(host, config, opts.doctor, tools), opts.timeoutMs ?? SSH_COMMAND_TIMEOUT_MS, opts.env, { readOnly: true });
       if (run.state === 'reachable' && run.code === 0) {
-        const parsed = parseHealthOutput(name, run.stdout, sample.latencyMs, probedAt, Object.values(host.repos));
+        const parsed = parseHealthOutput(name, run.stdout, sample.latencyMs, probedAt, Object.values(host.repos), previous?.toolchain);
         if (parsed.disk) parsed.disk.workDir = host.workDir;
         health = { ...sample, ...parsed, capabilitiesAt: new Date(runner.now()).toISOString() };
       } else {
@@ -328,14 +338,23 @@ export async function probeLocalHost(runner: Runner, config: GlobalConfig): Prom
     })),
     availability?.processes.length ? runner.exec('ps', ['-Aco', 'comm='], opts) : undefined,
     availability?.gpuBusyPct !== undefined ? runner.exec('nvidia-smi', ['--query-gpu=name,memory.total,memory.used,utilization.gpu', '--format=csv,noheader'], opts) : undefined,
-    // HOSTTOOLS0343: the node and npm a setup on this machine would run.
-    Promise.all(['node', 'npm'].map(async tool => ({ tool, run: await runner.exec(tool, ['-v'], opts) }))),
+    // HOSTTOOLS0343: the node and npm a setup on this machine would run (npm when due, or when node failed or changed).
+    (async () => {
+      const node = await runner.exec('node', ['-v'], opts);
+      const runs = [{ tool: 'node', run: node }];
+      const version = node.code === 0 ? toolchainOf([{ tool: 'node', code: 0, text: node.stdout }]).node : undefined;
+      if (node.code !== 0 || version !== previous?.toolchain?.node || npmCheckDue(previous?.toolchain, runner.now())) runs.push({ tool: 'npm', run: await runner.exec('npm', ['-v'], opts) });
+      return runs;
+    })(),
   ]);
-  const stale = providers.some(provider => provider.timedOut) || [processes, gpu, ...tools.map(t => t.run)].some(run => run && probeTimedOut(run.stderr));
+  const stale = providers.some(provider => provider.timedOut) || [processes, gpu].some(run => run && probeTimedOut(run.stderr));
+  // A tool check that timed out says nothing about the tools: the last result stands, and the capability sample is not made stale.
+  const toolsKnown = !tools.some(({ run }) => probeTimedOut(run.stderr));
+  const toolchain = toolsKnown ? toolchainOf(tools.map(({ tool, run }) => ({ tool, code: run.code, text: run.code === 0 ? run.stdout : `${run.stderr}\n${run.stdout}` })), previous?.toolchain, sample.probedAt) : previous?.toolchain;
   if (stale && previous) return { ...previous, ...sample, capabilitiesStale: true };
   return {
     ...sample, clis: providers.flatMap(({ cli }) => cli ? [cli] : []),
-    toolchain: toolchainOf(tools.map(({ tool, run }) => ({ tool, code: run.code, text: run.code === 0 ? run.stdout : `${run.stderr}\n${run.stdout}` }))),
+    ...(toolchain ? { toolchain } : {}),
     ...(stale ? { capabilitiesStale: true } : { capabilitiesAt: new Date(runner.now()).toISOString() }),
     ...(processes?.code === 0 ? { processes: processes.stdout.trim().split(/\r?\n/).map(line => line.trim()) } : {}),
     ...(gpu?.code === 0 ? { gpu: parseHealthOutput('local', `==gpu==\n${gpu.stdout}`, undefined, '').gpu } : {}),
