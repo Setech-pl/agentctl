@@ -21,7 +21,7 @@ import { screenMetadata } from './tmux.ts';
 import type { Capture } from './tmux.ts';
 import { readTaskRecord, setHeaderFields, taskFile } from './taskstore.ts';
 import type { TaskRecord } from './taskstore.ts';
-import { transcriptMessage } from './transcript.ts';
+import { otherMessageSince, transcriptMessage } from './transcript.ts';
 import { errorMessage } from './util.ts';
 
 /** A recorded paste remains owned when Codex scrolls or wraps its visible window. */
@@ -44,6 +44,8 @@ export const KIMI_SETTLING = 'ekran Kimi jeszcze się zmienia – Enter po ustab
 export const NOT_DELIVERED = 'nie dostarczono – tekst w polu wpisywania';
 /** The screen shows the message in the agent's queue; no hook and no transcript has said so. It is a classification, not a confirmation. */
 export const QUEUED_IN_AGENT = 'w kolejce agenta – niepotwierdzone';
+/** CODEXFLUSH0342: the agent took a turn after our Enter and is still in it; the proof (turn-end notify, transcript) comes with or before its end. */
+export const AGENT_WORKING = 'agent pracuje po naszym Enter – potwierdzenie przy końcu tury';
 /** Enters in the call that pasted. */
 const PASTE_ENTERS = 3;
 /**
@@ -548,7 +550,7 @@ async function deliverOnce(ctx: Context, window: string): Promise<'sent' | 'pend
       const source = proofOf(text);
       if (source) return sent(source);
       if (await keepConfirmedQueue(ctx, record)) return 'confirming';
-      let queued: 'queued-in-agent' | null = null;
+      let queued: 'queued-in-agent' | null = null, takenIntoTurn = false;
       if (screen.code === 0 && record.agent !== 'unknown') {
         const settings = ctx.config.agents[record.agent], area = fieldArea(text, settings.footerPatterns, record.agent);
         // P92: a Kimi paste that got no Enter because the screen kept changing. Nothing was submitted, so the first Enter cannot double anything:
@@ -574,6 +576,20 @@ async function deliverOnce(ctx: Context, window: string): Promise<'sent' | 'pend
           }
           return attention(enters >= MAX_ENTERS ? `Enter was pressed ${enters} times for this exact paste and the input still shows it` : 'the paste of agentctl still stands in the input and no Enter is sent for it any more', true);
         }
+        // Codex only: Claude's hook proves its follow-ups at once, and a Claude field a human typed into is still the human's.
+        const ownText = record.pendingPrompt ? record.pendingPrompt.replace(/\s+/g, ' ').trim().slice(0, 24) : '';
+        const pasteGone = !area.length || (ownText !== '' && !fieldText(area).replace(/\s+/g, ' ').includes(ownText));
+        const turnRunning = record.agent === 'codex' && classifyScreen(text, settings) === 'working' && pasteGone
+          && !otherMessageSince(ctx, record, record.pendingPrompt ?? '', Date.parse(record.deliveryEnterAt ?? record.deliveryStartedAt ?? ''));
+        // CODEXFLUSH0342: after an Enter of ours, a running turn whose composer shows something other than our paste (Codex redraws it
+        // mid-turn, or a human types the next message) means our paste left the input: it is not "in the input field".
+        const leftForTurn = record.deliveryResult === 'not-delivered-in-field' && (record.deliveryEnters ?? 0) > 0 && !/Enter[^:]* failed:/i.test(record.promptError ?? '')
+          && turnRunning && inspectField(text, record.agent).readable;
+        if (leftForTurn) {
+          record.deliveryResult = undefined;
+          if (record.promptDelivery === 'needs-attention') record.promptDelivery = 'confirming';
+          await setHeaderFields(ctx.runner, file, { prompt_delivery: record.promptDelivery ?? 'confirming', delivery_result: null, prompt_error: `${DELIVERY_WARNING}: ${AGENT_WORKING}` });
+        }
         if (record.deliveryResult === 'not-delivered-in-field' && area.length && record.promptDelivery !== 'needs-attention') {
           // A redraw can show a half-drawn field for one capture: a human edit is what two captures in a row agree on.
           await ctx.runner.sleep(RETRY_SETTLE_MS);
@@ -589,12 +605,17 @@ async function deliverOnce(ctx: Context, window: string): Promise<'sent' | 'pend
         }
         queued = deliveryClass(record, text, screen.dimInput);
         if (queued && record.deliveryResult !== 'queued-in-agent') await setHeaderFields(ctx.runner, file, { delivery_result: 'queued-in-agent', prompt_error: `${DELIVERY_WARNING}: ${QUEUED_IN_AGENT}` });
+        // CODEXFLUSH0342: a follow-up pasted into an idle agent, whose Enter left an empty input and whose turn now runs, is being worked on.
+        // Codex proves it only when the turn ends (notify input-messages) or in its transcript: no "not confirmed" while the turn runs.
+        takenIntoTurn = !queued && record.promptKind === 'followup' && !record.deliveryWasBusy && (record.deliveryEnters ?? 0) > 0
+          && record.deliveryResult !== 'not-delivered-in-field' && turnRunning && inspectField(text, record.agent).readable;
       }
       // 0.26.3 (ACTL-0261, HEMS-2-INT-38): a message sent to a busy agent is processed when its turn ends, which can be long after
       // delivery_confirm_s. Without hook or transcript proof it stays "queued – unconfirmed"; an older release's
       // "no acknowledgement" needs-attention for such a delivery is taken back on the next pass.
       const busyQueued = record.deliveryWasBusy === true && (record.deliveryEnters ?? 0) > 0 && record.deliveryResult !== 'not-delivered-in-field';
       if (busyQueued && record.promptDelivery === 'needs-attention' && /^Prompt delivery not confirmed: no acknowledgement/.test(record.promptError ?? '')) return uncertain(QUEUED_IN_AGENT, 'queued-in-agent');
+      if (takenIntoTurn && (record.promptDelivery !== 'needs-attention' || /^Prompt delivery not confirmed: no acknowledgement/.test(record.promptError ?? ''))) return uncertain(AGENT_WORKING);
       if (record.promptDelivery === 'needs-attention') {
         // An initial prompt that was never pasted (a start that failed before any paste; a window that became ready
         // late) can be re-armed without duplicating anything: the normal paste path serves it on the next pass.

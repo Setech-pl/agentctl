@@ -324,6 +324,19 @@
       "CLISCOPE0331: pull_ready of a chat also takes reports of tasks without a chat owner (CLI-created), never another chat's"
     ]
   },
+  "CODEXFLUSH0342": {
+    "rev": "cbb9be154841996914ef2dbe7124dd6615fd22dd",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "CODEXFLUSH0342: a message waiting for turn end goes out once the turn ended, past the released unconfirmed delivery",
+      "CODEXFLUSH0342: a follow-up the Codex turn is visibly working on is not \"not confirmed\" nor \"in the input field\"",
+      "CODEXFLUSH0342: close names a queued message as not sent and an entered one as possibly taken, never both as \"undelivered\"",
+      "CODEXFLUSH0342: a message waiting for turn end goes out once the turn ended, past the released unconfirmed delivery",
+      "CODEXFLUSH0342: a follow-up the Codex turn is visibly working on is not \"not confirmed\" nor \"in the input field\""
+    ]
+  },
   "CODEXSESSION0328": {
     "rev": "v0.27.16",
     "outcome": "FAILS",

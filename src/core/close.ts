@@ -69,9 +69,19 @@ export async function closeTask(ctx: Context, taskArg: string, opts: CloseOption
   if (record && !record.closed) {
     const warning = reportMessageWarning(ctx, window, record);
     // Close discards every message not yet delivered; each one leaves a trace (an interrupted transfer shows the same id in both places).
-    const dropped = new Map(readPromptQueue(ctx, window).map(p => [p.id, p.queuedAt] as const));
-    if (record.pendingPrompt && record.promptDelivery !== 'sent') dropped.set(record.deliveryId ?? 'legacy', record.deliveryStartedAt ?? record.started);
-    for (const [id, since] of dropped) await recordJournal(ctx, { kind: 'delivery', task: record.task, text: `${record.task}: close odrzucił niedostarczoną wiadomość (${id.slice(0, 8)}), oczekiwała od ${since} [dostawa ${id.slice(0, 8)}]` });
+    // CODEXFLUSH0342: say what really happened to each one. A queued message was never pasted; a pasted one that an Enter of ours took
+    // out of the input may be what the agent worked on (only its proof was missing); only a paste still in the input was not delivered.
+    const dropped = new Map<string, { since: string; how: 'queued' | 'entered' | 'in-field' }>(readPromptQueue(ctx, window).map(p => [p.id, { since: p.queuedAt, how: 'queued' }]));
+    if (record.pendingPrompt && record.promptDelivery !== 'sent') {
+      const entered = Boolean(record.deliveryStartedAt) && (record.deliveryEnters ?? 0) > 0 && record.deliveryResult !== 'not-delivered-in-field';
+      dropped.set(record.deliveryId ?? 'legacy', { since: record.deliveryStartedAt ?? record.started, how: entered ? 'entered' : record.deliveryStartedAt ? 'in-field' : 'queued' });
+    }
+    for (const [id, { since, how }] of dropped) {
+      const what = how === 'queued' ? `close usunął z kolejki wiadomość, która nie została wysłana do agenta (${id.slice(0, 8)}), czekała od ${since}`
+        : how === 'entered' ? `close zamknął okno przed potwierdzeniem wiadomości (${id.slice(0, 8)}) wklejonej i zatwierdzonej Enterem o ${since} – agent mógł ją przyjąć`
+        : `close odrzucił niedostarczoną wiadomość (${id.slice(0, 8)}) – stała w polu wpisywania od ${since}`;
+      await recordJournal(ctx, { kind: 'delivery', task: record.task, text: `${record.task}: ${what} [dostawa ${id.slice(0, 8)}]` });
+    }
     if (fs.existsSync(promptQueueFile(ctx, window))) await runner.writeFile(promptQueueFile(ctx, window), '[]');
     await setHeaderFields(runner, taskFile(config, window), { delivery_report_baseline: null, pending_prompt: null, prompt_delivery: null, report_message_warning: warning ?? null, closed: true, closed_at: new Date(runner.now()).toISOString() });
     // Before the worktree goes: the progress is read from it.
