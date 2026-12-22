@@ -26,7 +26,8 @@ describe('ACTL-0275 C: matrix preview, inference, config and stats', () => {
   it('the preview shows the inferred class and the rewrite', () => {
     const spec = resolveWith('', { task: 'ACTL-7-REVIEW', agent: 'codex', model: 'gpt-6.1-sol', effort: 'high' });
     const lines = summarizeSpecs([spec]).join('\n');
-    assert.match(lines, /class: {4}review \(inferred from the task name\)/);
+    assert.match(lines, /class: {4}feature \(no class: in the spec\)/);
+    assert.match(lines, /warning: {2}the task name suggests class review; not applied/);
     assert.match(lines, /rewritten: codex gpt-6\.1-sol\/high → gpt-6\.2-sol\/medium \(matrix\)/);
     const explicit = resolveWith('', { task: 'ACTL-8', agent: 'codex', class: 'bugfix' });
     assert.doesNotMatch(summarizeSpecs([explicit]).join('\n'), /inferred|rewritten/);

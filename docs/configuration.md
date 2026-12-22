@@ -275,7 +275,7 @@ Queued tasks live in `<config dir>/queue/` (one JSON file each, with the spec te
 | `agents.<agent>.working_pattern` | regex | see below | g | A turn is running, including Claude 2.1.x spinner progress. The spinner frame `✳` is not in the pattern: it counts only as a spinner line (word, `…`, a bracket that starts with the elapsed time) right above the input box, never in the transcript, whatever the pattern says. |
 | `agents.<agent>.delivery_pattern` | regex | see below | g | New adapter assistant output acknowledges a submitted prompt; input drafts never count. |
 | `preview` | mapping | `{ttl_s: 600}` | g | MCP preview token lifetime and argument identity. |
-| `preview.ttl_s` | positive seconds | `600` | g | Lifetime measured from preview creation; responses include TTL and expiry. Canonical YAML key order/formatting and trailing prompt whitespace are ignored. Read tools and unrelated starts do not invalidate previews. Destructive target changes still require a fresh preview; refusals identify TTL, changed fields, session or invalidation. |
+| `preview.ttl_s` | positive seconds | `600` | g | Lifetime measured from preview creation; responses include TTL and expiry. A GC plan from `gc_preview` and its `gc` token live at least 3600 s (GCPLAN0342); the scope is checked again at apply. Canonical YAML key order/formatting and trailing prompt whitespace are ignored. Read tools and unrelated starts do not invalidate previews. Destructive target changes still require a fresh preview; refusals identify TTL, changed fields, session or invalidation. |
 | `delivery_confirm_s` | seconds | `60` | g | Watch deadline for uncertain prompt delivery; positive number. Start/send succeeds with a warning while checking; no evidence by the deadline produces needs-attention. |
 | `agents.<agent>.interrupt_key` | tmux key name | `Escape` | g | Key sent by `agentctl interrupt`. |
 | `agents.<agent>.footer_patterns` | list of regexes | see below | g | Lines of TUI chrome that `status` and `peek` skip. |
@@ -790,9 +790,11 @@ top, and then your `model_matrix:` cells.
 Claude, Kimi and GLM keep the class table. The default equivalents table used by `move` and `--agent` stays the shipped class table.
 
 A provider with `providers_config.<p>.enforce_matrix: true` (default for codex only) runs the matrix cell when the spec's model/effort is
-outside it; `model_pin: true` keeps the order. A spec without `class:` gets one from its task name: `review_of` or `-REVIEW`/`-REV` → review,
-`-FIX`/`-HOTFIX` (`-FIX-2`) → bugfix, `MERGE-TRAIN`, `INTEGRATION` or `-MERGE` → merge, `PERF` or `-GATE` → gate, `-REPORT` → report,
-`-SMOKE` → smoke, `-SIM` → sim, `-DESIGN` → design, otherwise feature. The preview shows `class: feature (inferred from the task name)` and
+outside it; `model_pin: true` keeps the order. A spec without `class:` is judged as class feature (review with `review_of`). The task name
+never picks the class (CLASSNAME0342, 0.27.21: `CITY-SCREENS-SMOKE-1` ran `gpt-6-luna` as class smoke): when it suggests one
+(`-REVIEW`/`-REV` → review, `-FIX`/`-HOTFIX` → bugfix, `MERGE-TRAIN`, `INTEGRATION` or `-MERGE` → merge, `PERF` or `-GATE` → gate, `-REPORT` → report,
+`-SMOKE` → smoke, `-SIM` → sim, `-DESIGN` → design, `ARCH`/`AUDIT`/`MIGRATION` → escalate), the preview only warns
+`the task name suggests class smoke; not applied … Set class: smoke to run its matrix cell`. The preview shows `class: feature (no class: in the spec)` and
 `rewritten: codex gpt-6.1-sol/high → gpt-6.2-sol/medium (matrix)`. TASK.md keeps the order as written (`requested`) and records `model_class`
 and `matrix_rewritten`; `log` shows both orders and `stats` counts `matrix_rewritten` per agent/model/effort group.
 

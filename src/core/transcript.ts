@@ -205,6 +205,23 @@ export function transcriptMessage(ctx: Context, record: TaskRecord, pending: str
 }
 
 /**
+ * CODEXFLUSH0342: did this task's own transcript take another message of the human at or after `sinceMs` (so a turn that runs now is not
+ * the one for `pending`)? False when there is no selected transcript: nothing says the turn is someone else's.
+ */
+export function otherMessageSince(ctx: Context, record: TaskRecord, pending: string, sinceMs: number): boolean {
+  if (record.agent === 'unknown' || record.agent === 'agy' || record.host || Number.isNaN(sinceMs)) return false;
+  const selected = selectedFile(ctx, record);
+  if (!selected?.file) return false;
+  let text: string;
+  try {
+    if (fs.statSync(selected.file).mtimeMs < sinceMs) return false;
+    text = readTail(selected.file, selected.identity!);
+  } catch { return false; }
+  const rows = claudeShaped(record.agent) ? claudeMessages(text) : codexMessages(text);
+  return rows.some(row => row.at >= sinceMs && !sameMessage(row.text, pending, record.agent));
+}
+
+/**
  * AGY0284: agy has no hooks; its own transcripts (the conversations the task's agy process logs name for its worktree) show a message the user
  * sent as a USER_INPUT step. created_at has whole seconds, so the second of `sinceMs` counts.
  */
