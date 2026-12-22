@@ -3429,6 +3429,19 @@
       "tests/watch-snapshot.test.ts"
     ]
   },
+  "STATUSSCALE0341": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "STATUSSCALE0341: a status sweep lists the folder of an open task only when the folder changed",
+      "STATUSSCALE0341: the watch status child keeps the settled rows of closed tasks between passes",
+      "STATUSSCALE0341: a pass cut by its budget publishes every row: live windows read, the rest carried, and the next pass resumes at its cursor",
+      "STATUSSCALE0341: a status sweep lists the folder of an open task only when the folder changed",
+      "STATUSSCALE0341: the watch status child keeps the settled rows of closed tasks between passes"
+    ]
+  },
   "STATUSTASKS0333": {
     "rev": "v0.27.17",
     "outcome": "FAILS",

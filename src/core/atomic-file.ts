@@ -2,6 +2,8 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { ResponseBudgetError } from './response-budget.ts';
+import { fileVersion } from './file-version.ts';
+import { pollCacheGet, pollCacheSet } from './poll-cache.ts';
 
 export interface StateWriteFailure { file: string; reason: string; at: string }
 const failures = new Map<string, StateWriteFailure>();
@@ -46,9 +48,30 @@ async function replaceAsync(file: string, content: string | Buffer): Promise<voi
   }
 }
 
+/**
+ * STATUSSCALE0341 (release gate 0.27.20: status collection 17.9 s, 14.3 s of it in 218 readdirSync calls at load1 41): the marker and the
+ * interrupted temporaries of a TASK.md are entries of its task folder, so a listing of that folder stays true while the folder's version
+ * (fileVersion: inode, size, mtime, ctime) is unchanged. A status sweep then costs one stat per task instead of a marker read and a
+ * directory listing. The listing is kept in the poll cache, which the watch's status child persists between ticks.
+ */
+function taskFolderEntries(file: string): { marker: boolean; temps: string[] } | undefined {
+  const dir = path.dirname(file), prefix = `.${path.basename(file)}.`;
+  try {
+    const version = fileVersion(fs.statSync(dir, { bigint: true }));
+    const key = `state-folder:${dir}`;
+    const hit = pollCacheGet<{ marker: boolean; temps: string[] }>(key, version);
+    if (hit) return hit;
+    const names = fs.readdirSync(dir);
+    const entries = { marker: names.includes(path.basename(marker(file))), temps: names.filter(n => n.startsWith(prefix) && n.endsWith('.tmp')) };
+    pollCacheSet(key, version, entries);
+    return entries;
+  } catch { return undefined; }
+}
+
 export function stateWriteFailure(file: string): StateWriteFailure | undefined {
   const key = path.resolve(file);
-  try {
+  const folder = path.basename(file) === 'TASK.md' ? taskFolderEntries(file) : undefined;
+  if (!folder || folder.marker) try {
     const value = JSON.parse(fs.readFileSync(marker(file), 'utf8')) as StateWriteFailure;
     if (value.file === key && typeof value.reason === 'string') return value;
   } catch { /* memory remains available even if the disk cannot hold an error marker */ }
@@ -57,7 +80,7 @@ export function stateWriteFailure(file: string): StateWriteFailure | undefined {
   if (path.basename(file) === 'TASK.md') {
     try {
       const prefix = `.${path.basename(file)}.`;
-      for (const name of fs.readdirSync(path.dirname(file)).filter(n => n.startsWith(prefix) && n.endsWith('.tmp'))) {
+      for (const name of folder?.temps ?? fs.readdirSync(path.dirname(file)).filter(n => n.startsWith(prefix) && n.endsWith('.tmp'))) {
         const pid = Number(name.slice(prefix.length).split('.')[0]);
         if (!Number.isInteger(pid) || pid <= 0) continue;
         try { process.kill(pid, 0); continue; } catch (error) { if ((error as NodeJS.ErrnoException).code !== 'ESRCH') continue; }

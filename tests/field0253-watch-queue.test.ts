@@ -87,7 +87,8 @@ test('FIELD0253-ADMISSION: a late 1200-task status sweep cannot stop accepted or
     assert.deepEqual(readQueue(config), []);
     assert.equal(captures, 1, 'watch must reuse the in-flight sweep');
     release();
-    for (let i = 0; i < 500 && !memory.statusSweep; i++) await new Promise<void>(resolve => setImmediate(resolve));
+    // STATUSSCALE0341: the sweep ends after its idle-observation write (async fsync on the threadpool), not within a few event-loop turns.
+    for (let i = 0; i < 500 && !memory.statusSweep; i++) await new Promise<void>(resolve => setTimeout(resolve, 10));
     const firstRows = memory.statusSweep?.rows;
     assert.ok(firstRows, 'the original sweep eventually completed');
     assert.equal(firstRows.filter(row => row.archived).length, 0, 'RETAIN0291: watch never reads the archive');
