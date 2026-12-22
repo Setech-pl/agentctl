@@ -612,7 +612,7 @@ async function planMcpGc(ctx: Context, args: GcPreviewArgs, refreshHosts = false
 }
 
 function gcPreviewResult(ctx: Context, plan: GcPlan, args: GcPreviewArgs): ToolResult {
-  return ok(JSON.stringify({ ...gcView(plan, args), text: renderGc(plan, args).join('\n'), ...(plan.integration || !plan.unmeasured ? {} : { partial_result: `Partial result: ${plan.unmeasured} sizes are not measured yet (counted as 0); repeat for updated estimates.` }), preview: true, execution: ctx.config.mcp.allow.includes('gc') ? 'gc with request_id (when available), then confirm' : 'requires gc in mcp.allow or CLI --apply' }));
+  return ok(JSON.stringify({ ...gcView(plan, args), text: renderGc(plan, args).join('\n'), ...(plan.integration || !(plan.unmeasured || plan.unmeasuredSkipped) ? {} : { partial_result: `Partial result: ${(plan.unmeasured ?? 0) + (plan.unmeasuredSkipped ?? 0)} sizes are not measured yet (counted as 0); repeat for updated estimates.` }), preview: true, execution: ctx.config.mcp.allow.includes('gc') ? 'gc with request_id (when available), then confirm' : 'requires gc in mcp.allow or CLI --apply' }));
 }
 
 function readGcPreview(ctx: Context, id: string): { plan: GcPlan; at: number; args: GcPreviewArgs } | ToolResult {

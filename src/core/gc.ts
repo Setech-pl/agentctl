@@ -84,6 +84,8 @@ export interface GcPlan {
   cachedSizes?: boolean;
   /** GCPLAN0342: items to remove whose size was neither cached nor measured (counted as 0 in freeBytes). */
   unmeasured?: number;
+  /** Skipped entries whose size is not cached yet (counted as 0 in the skipped bytes). */
+  unmeasuredSkipped?: number;
   deleteMode?: 'delete' | 'trash';
   autoCacheFreedBytes?: number;
   items: GcItem[];
@@ -208,7 +210,13 @@ export async function planGc(ctx: Context, opts: GcOptions = {}): Promise<GcPlan
   if (opts.cachedSizes) restoreDiskMeasurements(ctx);
   else configureMeasurements(config.disk);
   const measurement = lastMeasurement;
-  const size = (target: string) => opts.cachedSizes ? Promise.resolve(measurement(target)?.bytes ?? 0) : sizeOf(target);
+  let unmeasuredSkipped = 0;
+  const size = (target: string) => {
+    if (!opts.cachedSizes) return sizeOf(target);
+    const known = measurement(target)?.bytes;
+    if (known === undefined) unmeasuredSkipped++;
+    return Promise.resolve(known ?? 0);
+  };
   // GCPLAN0342: an item to remove never reads as 0 B silently: it is measured (watcher preview) or counted as not measured.
   let unmeasured = 0;
   const itemSize = async (target: string): Promise<number> => {
@@ -434,7 +442,7 @@ export async function planGc(ctx: Context, opts: GcOptions = {}): Promise<GcPlan
   items.splice(0, items.length, ...protectInstances(items, skipped, await protectedInstancePaths(ctx)));
   const freeBytes = items.reduce((n, i) => n + i.bytes, 0);
   const foreignWorktrees = skipped.filter(s => s.kind === 'worktree-foreign').length;
-  return { ...(unmeasured ? { unmeasured } : {}), deleteMode: config.gc.deleteMode, keep: opts.keep ?? [], includeCache: opts.includeCache === true, keepCache: opts.keepCache ?? [], forceDirty: mine.filter(r => permitsDirty(opts.forceDirty, r.task)).map(r => r.task), ...(opts.committed ? { committed: true } : {}), ...(opts.cachedSizes ? { cachedSizes: true } : {}), autoCacheFreedBytes: all.filter(r => cohort === undefined || (r.cohort && cohortKey(r.cohort) === cohortKey(cohort))).reduce((sum, r) => sum + worktreeCacheFreed(ctx, r), 0), ...(opts.forceLinks ? { forceLinks: true } : {}), items, skipped: cohort === undefined ? skipped : skipped.filter(s => s.kind !== 'worktree-foreign'), freeBytes, olderThanMs, unknownCacheDirs, ...(cohort !== undefined ? { foreignWorktrees } : {}) };
+  return { ...(unmeasured ? { unmeasured } : {}), ...(unmeasuredSkipped ? { unmeasuredSkipped } : {}), deleteMode: config.gc.deleteMode, keep: opts.keep ?? [], includeCache: opts.includeCache === true, keepCache: opts.keepCache ?? [], forceDirty: mine.filter(r => permitsDirty(opts.forceDirty, r.task)).map(r => r.task), ...(opts.committed ? { committed: true } : {}), ...(opts.cachedSizes ? { cachedSizes: true } : {}), autoCacheFreedBytes: all.filter(r => cohort === undefined || (r.cohort && cohortKey(r.cohort) === cohortKey(cohort))).reduce((sum, r) => sum + worktreeCacheFreed(ctx, r), 0), ...(opts.forceLinks ? { forceLinks: true } : {}), items, skipped: cohort === undefined ? skipped : skipped.filter(s => s.kind !== 'worktree-foreign'), freeBytes, olderThanMs, unknownCacheDirs, ...(cohort !== undefined ? { foreignWorktrees } : {}) };
 }
 
 async function inspectAutomaticTree(target: string, device: string, run: AutoGcRun): Promise<{ bytes: number; newest: number }> {
