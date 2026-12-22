@@ -3013,6 +3013,19 @@
       "REMOTEENV0279: Mac provider homes are never forwarded to a host; hosts.<h>.env homes are; doctor warns on a Mac path in a host env"
     ]
   },
+  "REMOTEGONE0341": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "REMOTEGONE0341: one sample without a new task's window never marks it gone; the absence is confirmed first",
+      "REMOTEGONE0341: a sample taken before the window was opened says nothing about the window",
+      "REMOTEGONE0341: a window the server lists under the task's name but cannot attribute is unknown, never gone",
+      "REMOTEGONE0341: one sample without a new task's window never marks it gone; the absence is confirmed first",
+      "REMOTEGONE0341: a sample taken before the window was opened says nothing about the window"
+    ]
+  },
   "REMOTEIO0337": {
     "rev": "v0.27.19",
     "outcome": "FAILS",

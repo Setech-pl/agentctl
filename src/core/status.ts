@@ -395,7 +395,10 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
     }
     const remoteWatch = record.host && opts.remoteCachedOnly && !archived && !record.closed && !record.cancelled;
     const hostSample = remoteWatch ? sampledTasks.get(record.window) : undefined;
-    const awaitingSample = remoteWatch && !hostSample;
+    // REMOTEGONE0341: a sample without the window says nothing about it while the absence is unconfirmed, or when it was taken before
+    // the window was opened (launch_at is written right after tmux opened it).
+    const unseen = hostSample && !hostSample.window && (hostSample.absentSince !== undefined || (record.launchAt !== undefined && Date.parse(record.launchAt) >= hostSample.at));
+    const awaitingSample = remoteWatch && (!hostSample || !!unseen);
     let unreachable = !!record.host && !record.closed && !record.cancelled && !archived && ctx.hosts.connection(record.host).unreachable;
     // Lack of a listing for this attempt is not evidence that its window vanished.
     let alive = live.has(record.window) && !awaitingSample || unreachable || !!(awaitingSample && record.started);
