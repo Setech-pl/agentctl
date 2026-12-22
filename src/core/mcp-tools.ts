@@ -66,7 +66,7 @@ import { probeHosts } from './host-health.ts';
 import { readHostsCache, writeHostsCache } from './hosts.ts';
 import { sendPhoneTest } from './phone.ts';
 import { recordJournal, readJournal } from './journal.ts';
-import type { GcPlan } from './gc.ts';
+import type { GcItem, GcPlan } from './gc.ts';
 import { recheckIntegrationGc } from './integration-gc.ts';
 import { applyGc } from './gc.ts';
 import { ageCapacityReadings, collectCapacity as collectCapacityFull, capacitySnapshot, snapshotLines } from './capacity.ts';
@@ -570,12 +570,36 @@ function scopeMcpGc(ctx: Context, args: GcPreviewArgs, plan: GcPlan, client?: st
   return { ...plan, items, freeBytes: items.reduce((sum, item) => sum + item.bytes, 0) };
 }
 
+/** GCPLAN0342: gc_preview takes minutes on a loaded host; its plan and the gc confirm token live at least an hour (scope is checked again at apply). */
+export const GC_PLAN_MIN_TTL_S = 3600;
+export const gcPlanTtlS = (config: { preview: { ttlS: number } }): number => Math.max(GC_PLAN_MIN_TTL_S, config.preview.ttlS);
+/** Previewed GC items that left the scope before apply, by the plan that applies the rest. */
+const gcDropped = new WeakMap<GcPlan, string[]>();
+
+/**
+ * GCPLAN0342: apply only what was confirmed and is still eligible exactly as previewed (same kind, target, head, dirty files, …); an item that
+ * changed or is no longer eligible is named and left alone, and a fresh item the preview did not show is never added. Undefined: nothing is left.
+ */
+export function narrowGcScope(expected: string, fresh: GcPlan): { plan: GcPlan; dropped: string[] } | undefined {
+  let before: unknown;
+  try { before = JSON.parse(expected); } catch { return undefined; }
+  if (!Array.isArray(before)) return undefined;
+  const identity = (item: GcItem) => JSON.stringify(canonical((confirmationTargets('gc', { ...fresh, items: [item] }) as unknown[])[0]));
+  const confirmed = new Set(before.map(item => JSON.stringify(canonical(item))));
+  const items = fresh.items.filter(item => confirmed.has(identity(item)));
+  if (!items.length) return undefined;
+  const kept = new Set(items.map(identity));
+  const dropped = before.filter(item => !kept.has(JSON.stringify(canonical(item)))).map((item: { kind?: string; task?: string; target?: string; host?: string }) =>
+    `${item.kind} ${item.task}${item.host ? ` [${item.host}]` : ''} ${item.target}`);
+  return { plan: { ...fresh, items, freeBytes: items.reduce((sum, item) => sum + item.bytes, 0) }, dropped };
+}
+
 function verifyMcpGcScope(ctx: Context, args: GcPreviewArgs, plan: GcPlan, client?: string): void {
   const current = scopeMcpGc(ctx, args, plan, client);
   if (current.items.length !== plan.items.length) throw new AgentctlError('GC authorization changed since preview; nothing was done');
 }
 
-async function planMcpGc(ctx: Context, args: GcPreviewArgs, refreshHosts = false): Promise<GcPlan> {
+async function planMcpGc(ctx: Context, args: GcPreviewArgs, refreshHosts = false, measureUnknown = false): Promise<GcPlan> {
   if (args.request_id) {
     const saved = readGcPreview(ctx, args.request_id);
     if (!('plan' in saved) || !saved.plan.integration) throw new AgentctlError('Integration GC preview unavailable; preview again.');
@@ -584,11 +608,11 @@ async function planMcpGc(ctx: Context, args: GcPreviewArgs, refreshHosts = false
   const options = { purgeTrash: args.purge_trash, olderThan: args.older_than, branches: args.branches, cohort: args.cohort,
     forceDirty: args.force_dirty, committed: args.committed, includeCache: args.include_cache, keepCache: args.keep_cache, keep: args.keep };
   if (refreshHosts && !args.purge_trash) await planRemoteGc(ctx, options, parseAge(args.older_than ?? '7d'));
-  return planGc(ctx, { ...options, cachedSizes: true });
+  return planGc(ctx, { ...options, cachedSizes: true, measureUnknown });
 }
 
 function gcPreviewResult(ctx: Context, plan: GcPlan, args: GcPreviewArgs): ToolResult {
-  return ok(JSON.stringify({ ...gcView(plan, args), text: renderGc(plan, args).join('\n'), ...(plan.integration ? {} : { partial_result: 'Partial result: sizes are cached or measuring (unknown sizes count as 0); repeat for updated estimates.' }), preview: true, execution: ctx.config.mcp.allow.includes('gc') ? 'gc with request_id (when available), then confirm' : 'requires gc in mcp.allow or CLI --apply' }));
+  return ok(JSON.stringify({ ...gcView(plan, args), text: renderGc(plan, args).join('\n'), ...(plan.integration || !plan.unmeasured ? {} : { partial_result: `Partial result: ${plan.unmeasured} sizes are not measured yet (counted as 0); repeat for updated estimates.` }), preview: true, execution: ctx.config.mcp.allow.includes('gc') ? 'gc with request_id (when available), then confirm' : 'requires gc in mcp.allow or CLI --apply' }));
 }
 
 function readGcPreview(ctx: Context, id: string): { plan: GcPlan; at: number; args: GcPreviewArgs } | ToolResult {
@@ -2132,7 +2156,7 @@ export async function applyMcpRequest(deps: McpDeps, request: McpRequest): Promi
   if (request.tool !== 'gc_preview' && !ctx.config.mcp.allow.includes(permission)) throw new AgentctlError(`"${permission}" is no longer in mcp.allow; nothing was done`);
   if (request.tool === 'gc_preview') {
     const { merged, ...args } = request.args as GcPreviewArgs & { merged?: boolean };
-    const plan = await planMcpGc(ctx, { ...args, branches: args.branches ?? merged }, true);
+    const plan = await planMcpGc(ctx, { ...args, branches: args.branches ?? merged }, true, true);
     atomicWriteFile(gcPreviewPlanFile(ctx.config, request.id), JSON.stringify({ at: ctx.runner.now(), plan }));
     return { text: `GC preview ready: ${plan.items.length} items; call gc or gc_preview with request_id: ${request.id}` };
   }
@@ -2140,7 +2164,9 @@ export async function applyMcpRequest(deps: McpDeps, request: McpRequest): Promi
   if (request.tool === 'gc' && request.scope === null) throw new AgentctlError('GC request has no confirmed preview');
   if (request.scope !== null) {
     scope = request.tool === 'gc' ? scopeMcpGc(ctx, request.args, await planMcpGc(ctx, request.args, true)) : await confirmationScope(ctx, request.tool, request.args, {apply: true});
-    if (!sameConfirmationScope(request.scope, JSON.stringify(canonical(confirmationTargets(request.tool, scope))))) {
+    const narrowed = request.tool === 'gc' && !sameConfirmationScope(request.scope, JSON.stringify(canonical(confirmationTargets(request.tool, scope)))) ? narrowGcScope(request.scope, scope as GcPlan) : undefined;
+    if (narrowed) { scope = narrowed.plan; gcDropped.set(narrowed.plan, narrowed.dropped); }
+    else if (!sameConfirmationScope(request.scope, JSON.stringify(canonical(confirmationTargets(request.tool, scope))))) {
       throw new AgentctlError(`changed preview: the ${request.tool} target scope changed since the preview; nothing was done`, 'Call the tool again without confirm, show the new scope to the user and confirm that.');
     }
   }
@@ -2151,7 +2177,7 @@ export async function applyMcpRequest(deps: McpDeps, request: McpRequest): Promi
       const result = await applyGc(fresh, plan);
       await refreshDiskAfterGc(fresh, result.freedBytes);
       if (request.args.purge_trash !== true) {
-        const summary = gcResultLine(result, typeof request.args.cohort === 'string' ? request.args.cohort : undefined);
+        const summary = gcResultLine(result, typeof request.args.cohort === 'string' ? request.args.cohort : undefined, gcDropped.get(plan));
         return {text: summary, executed: true, announce: summary};
       }
       // Trash results carry measured per-volume data before the bounded item lists.
@@ -2415,7 +2441,7 @@ for (const tool of MCP_TOOLS) {
       }
       const saved = readGcPreview(ctx, request_id);
       if (!('plan' in saved)) return saved;
-      if (ctx.runner.now() - saved.at >= ctx.config.preview.ttlS * 1000) return fail('GC preview plan expired; request a fresh plan.');
+      if (ctx.runner.now() - saved.at >= gcPlanTtlS(ctx.config) * 1000) return fail(`GC preview plan expired (${Math.round(gcPlanTtlS(ctx.config) / 60)} min since it was ready); request a fresh plan.`);
       input = { ...saved.args, ...(as !== undefined ? { as } : {}), ...(detail !== undefined ? { detail } : {}), ...(offset !== undefined ? { offset } : {}), ...(limit !== undefined ? { limit } : {}) };
       prepared = saved.plan;
     }
@@ -2524,16 +2550,22 @@ for (const tool of MCP_TOOLS) {
       if (!result.isError) {
         const token = crypto.randomUUID();
         if (pending.size >= 100) { const evicted = pending.keys().next().value!; pending.delete(evicted); issuedPreviewTokens.set(evicted, { session, state: 'preview capacity eviction' }); }
-        pending.set(token, { key, arguments: arguments_, raw: input, scope: scopeIdentity, ...(DEFERRED_TOOLS.has(tool.name) ? {resources: deferredResources(tool.name, input, scope as DeferredTargets | undefined)} : {}), at: ctx.runner.now(), ttlS: ctx.config.preview.ttlS, ...(tool.name === 'new' || tool.name === 'queue' ? { planned: (scope as { specs: ResolvedSpec[] }).specs.map(plannedOrder) } : {}) });
+        pending.set(token, { key, arguments: arguments_, raw: input, scope: scopeIdentity, ...(DEFERRED_TOOLS.has(tool.name) ? {resources: deferredResources(tool.name, input, scope as DeferredTargets | undefined)} : {}), at: ctx.runner.now(), ttlS: tool.name === 'gc' ? gcPlanTtlS(ctx.config) : ctx.config.preview.ttlS, ...(tool.name === 'new' || tool.name === 'queue' ? { planned: (scope as { specs: ResolvedSpec[] }).specs.map(plannedOrder) } : {}) });
         issuedPreviewTokens.set(token, { session, state: 'pending' });
         if (issuedPreviewTokens.size > 10000) issuedPreviewTokens.delete(issuedPreviewTokens.keys().next().value!);
         const tokenFirst = ['send', 'gc', 'close', 'cancel'].includes(tool.name);
         if (tokenFirst) result = { ...result, text: `preview_token: ${token}\n${result.text}`, data: { preview_token: token } };
-        result.text += `\npreview_ttl_s: ${ctx.config.preview.ttlS}; expires_at: ${new Date(ctx.runner.now() + ctx.config.preview.ttlS * 1000).toISOString()}; expires_at_local: ${formatLocalTime(new Date(ctx.runner.now() + ctx.config.preview.ttlS * 1000).toISOString())}${tokenFirst ? '' : `\npreview_token: ${token}`}`;
+        const ttlS = tool.name === 'gc' ? gcPlanTtlS(ctx.config) : ctx.config.preview.ttlS;
+        result.text += `\npreview_ttl_s: ${ttlS}; expires_at: ${new Date(ctx.runner.now() + ttlS * 1000).toISOString()}; expires_at_local: ${formatLocalTime(new Date(ctx.runner.now() + ttlS * 1000).toISOString())}${tokenFirst ? '' : `\npreview_token: ${token}`}`;
       }
       return result;
     }
-    if (!sameConfirmationScope(preview!.scope, scopeIdentity)) return deny(`changed preview: invalidated by ${lastPreviewMutation.get(deps) ?? 'external operation'} (${tool.name} target scope changed)`);
+    if (tool.name === 'gc' && !sameConfirmationScope(preview!.scope, scopeIdentity)) {
+      const narrowed = narrowGcScope(preview!.scope, scope as GcPlan);
+      if (!narrowed) return deny(`changed preview: invalidated by ${lastPreviewMutation.get(deps) ?? 'external operation'} (none of the previewed GC items is still eligible)`);
+      scope = narrowed.plan;
+      gcDropped.set(scope as GcPlan, narrowed.dropped);
+    } else if (!sameConfirmationScope(preview!.scope, scopeIdentity)) return deny(`changed preview: invalidated by ${lastPreviewMutation.get(deps) ?? 'external operation'} (${tool.name} target scope changed)`);
     // Another confirm may have completed while this one checked the scope.
     if (token && receipts.has(token)) return (await replay())!;
     const taskIds = typeof effective.spec === 'string' && tool.name !== 'consult' ? splitSpecs(effective.spec, 'confirmation').map(s => String(s.header.task)) : [String(effective.task ?? tool.name)];
@@ -2560,7 +2592,8 @@ for (const tool of MCP_TOOLS) {
         verifyMcpGcScope(fresh, effective, plan, deps.clientId);
         const result = await applyGc(fresh, plan);
         const freed = await refreshDiskAfterGc(fresh, result.freedBytes);
-        return { text: JSON.stringify({ ...result, ...(freed ? { note: freed } : {}) }, null, 2), executed: true, announce: gcResultLine(result, typeof effective.cohort === 'string' ? effective.cohort : undefined) };
+        const dropped = gcDropped.get(plan);
+        return { text: JSON.stringify({ ...result, ...(dropped?.length ? { droppedSincePreview: dropped } : {}), ...(freed ? { note: freed } : {}) }, null, 2), executed: true, announce: gcResultLine(result, typeof effective.cohort === 'string' ? effective.cohort : undefined, dropped) };
       });
       return original(deps, { ...(tokenOnly ? { ...effective, confirm: true } : args), ...(registration ? { _confirmation: registration } : {}) });
     };

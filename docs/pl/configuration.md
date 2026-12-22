@@ -73,7 +73,7 @@ Typy/domysły sprawdzono z [config.ts](../../src/core/config.ts), [spec.ts](../.
 | `equivalents` | list · `[]` · g | Własne mapowania model/effort przed tabelą wbudowaną. |
 | `mirror_dir` | path · none (off) · g | Kopie raportów/status.json przez status/pull. |
 | `preview` | mapping · `{ttl_s: 600}` · g | Ustawienia podglądu. |
-| `preview.ttl_s` | positive seconds · `600` · g | Żywotność tokenu w sekundach; scope/sesja nadal sprawdzane. |
+| `preview.ttl_s` | positive seconds · `600` · g | Żywotność tokenu w sekundach; scope/sesja nadal sprawdzane. Plan GC z `gc_preview` i jego token `gc` żyją co najmniej 3600 s (GCPLAN0342); zakres jest sprawdzany ponownie przy wykonaniu. |
 | `delivery_confirm_s` | seconds · `60` · g | Deadline potwierdzenia niepewnego dostarczenia. |
 | `AGENTCTL_HOME` | — | Katalog instancji zamiast ~/.agentctl. |
 | `CODEX_HOME` | — | Katalog danych Codex. |

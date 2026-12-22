@@ -82,6 +82,8 @@ export interface GcPlan {
   automatic?: { device: string; run?: AutoGcRun };
   /** An MCP plan may estimate sizes; safety checks are always fresh. */
   cachedSizes?: boolean;
+  /** GCPLAN0342: items to remove whose size was neither cached nor measured (counted as 0 in freeBytes). */
+  unmeasured?: number;
   deleteMode?: 'delete' | 'trash';
   autoCacheFreedBytes?: number;
   items: GcItem[];
@@ -105,6 +107,8 @@ export interface GcOptions {
   purgeTrash?: boolean;
   /** MCP estimates never wait for recursive size walks. */
   cachedSizes?: boolean;
+  /** GCPLAN0342: with cachedSizes, still measure the items to remove whose size is not cached (the watcher's gc_preview, off the MCP budget). */
+  measureUnknown?: boolean;
   /** Age of the files next to the reports before they go; default 7 days. */
   olderThan?: string | undefined;
   branches?: boolean | undefined;
@@ -205,6 +209,16 @@ export async function planGc(ctx: Context, opts: GcOptions = {}): Promise<GcPlan
   else configureMeasurements(config.disk);
   const measurement = lastMeasurement;
   const size = (target: string) => opts.cachedSizes ? Promise.resolve(measurement(target)?.bytes ?? 0) : sizeOf(target);
+  // GCPLAN0342: an item to remove never reads as 0 B silently: it is measured (watcher preview) or counted as not measured.
+  let unmeasured = 0;
+  const itemSize = async (target: string): Promise<number> => {
+    if (!opts.cachedSizes) return sizeOf(target);
+    const known = measurement(target)?.bytes;
+    if (known !== undefined) return known;
+    if (opts.measureUnknown) return sizeOf(target);
+    unmeasured++;
+    return 0;
+  };
   const olderThanMs = parseAge(opts.olderThan ?? DEFAULT_OLDER_THAN);
   const inventory = await snapshotRecords(config, true);
   const cohort = opts.cohort === undefined ? undefined : findCohort(config, opts.cohort, inventory.all).name;
@@ -277,7 +291,7 @@ export async function planGc(ctx: Context, opts: GcOptions = {}): Promise<GcPlan
       const committedOnly = !risk.dirtyFiles && risk.unpushedCommits > 0 && !permitsDirty(opts.forceDirty, record.task);
       const onBranch = committedOnly && opts.committed ? await committedBranch(ctx, wt) : undefined;
       if (onBranch) {
-        items.push({ kind: 'worktree', task: record.task, target: wt, bytes: await size(wt), ...risk, head: onBranch.head, keepBranch: onBranch.branch,
+        items.push({ kind: 'worktree', task: record.task, target: wt, bytes: await itemSize(wt), ...risk, head: onBranch.head, keepBranch: onBranch.branch,
           detail: `${record.cancelled ? 'cancelled task' : 'closed task'}, ${detail}; branch ${onBranch.branch} kept with its commits (only the worktree goes)`, repo: repo.path, ...(repo.base ? { base: repo.base } : {}) });
         removing.add(key);
         continue;
@@ -287,7 +301,7 @@ export async function planGc(ctx: Context, opts: GcOptions = {}): Promise<GcPlan
         skipped.push({ task: record.task, kind: 'worktree', target: wt, repo: repo.path, ...risk, bytes: await size(wt), reason: `uncommitted changes / unpushed work (${detail}); requires force_dirty: [${record.task}] / --force-dirty ${record.task}${bulk}` });
         continue;
       }
-      const bytes = await size(wt);
+      const bytes = await itemSize(wt);
       items.push({ kind: 'worktree', task: record.task, target: wt, bytes, ...risk, detail: `${deadTask ? 'dead without commits' : record.cancelled ? 'cancelled task' : 'closed task'}, ${detail}`, repo: repo.path, ...(repo.base ? { base: repo.base } : {}), ...(deadTask ? {dead: true} : {}) });
       removing.add(key);
     }
@@ -405,10 +419,11 @@ export async function planGc(ctx: Context, opts: GcOptions = {}): Promise<GcPlan
     }
   }
 
+  const removable = new Set<GcItem | GcSkip>(items);
   for (const item of [...items, ...skipped]) {
     const record = all.find(r => r.task === item.task);
     if (record?.cohort) item.cohort = record.cohort;
-    if (item.bytes === undefined) item.bytes = item.kind === 'branch' || item.kind === 'worktree-foreign' ? 0 : await size(item.target);
+    if (item.bytes === undefined) item.bytes = item.kind === 'branch' || item.kind === 'worktree-foreign' ? 0 : await (removable.has(item) ? itemSize : size)(item.target);
   }
   if (!opts.localKinds) {
     const remote = await planRemoteGc(ctx, opts, olderThanMs, inventory);
@@ -419,7 +434,7 @@ export async function planGc(ctx: Context, opts: GcOptions = {}): Promise<GcPlan
   items.splice(0, items.length, ...protectInstances(items, skipped, await protectedInstancePaths(ctx)));
   const freeBytes = items.reduce((n, i) => n + i.bytes, 0);
   const foreignWorktrees = skipped.filter(s => s.kind === 'worktree-foreign').length;
-  return { deleteMode: config.gc.deleteMode, keep: opts.keep ?? [], includeCache: opts.includeCache === true, keepCache: opts.keepCache ?? [], forceDirty: mine.filter(r => permitsDirty(opts.forceDirty, r.task)).map(r => r.task), ...(opts.committed ? { committed: true } : {}), ...(opts.cachedSizes ? { cachedSizes: true } : {}), autoCacheFreedBytes: all.filter(r => cohort === undefined || (r.cohort && cohortKey(r.cohort) === cohortKey(cohort))).reduce((sum, r) => sum + worktreeCacheFreed(ctx, r), 0), ...(opts.forceLinks ? { forceLinks: true } : {}), items, skipped: cohort === undefined ? skipped : skipped.filter(s => s.kind !== 'worktree-foreign'), freeBytes, olderThanMs, unknownCacheDirs, ...(cohort !== undefined ? { foreignWorktrees } : {}) };
+  return { ...(unmeasured ? { unmeasured } : {}), deleteMode: config.gc.deleteMode, keep: opts.keep ?? [], includeCache: opts.includeCache === true, keepCache: opts.keepCache ?? [], forceDirty: mine.filter(r => permitsDirty(opts.forceDirty, r.task)).map(r => r.task), ...(opts.committed ? { committed: true } : {}), ...(opts.cachedSizes ? { cachedSizes: true } : {}), autoCacheFreedBytes: all.filter(r => cohort === undefined || (r.cohort && cohortKey(r.cohort) === cohortKey(cohort))).reduce((sum, r) => sum + worktreeCacheFreed(ctx, r), 0), ...(opts.forceLinks ? { forceLinks: true } : {}), items, skipped: cohort === undefined ? skipped : skipped.filter(s => s.kind !== 'worktree-foreign'), freeBytes, olderThanMs, unknownCacheDirs, ...(cohort !== undefined ? { foreignWorktrees } : {}) };
 }
 
 async function inspectAutomaticTree(target: string, device: string, run: AutoGcRun): Promise<{ bytes: number; newest: number }> {
@@ -549,10 +564,17 @@ export interface GcResult {
   freedByVolume?: GcVolumeFreed[];
 }
 
-export function gcResultLine(result: GcResult, cohort?: string): string {
+/** One failed GC item by name: what, which task (and host), where, and why. */
+export const gcFailedText = (f: { item: GcItem; reason: string }): string =>
+  `${KIND_WORD[f.item.kind]} ${f.item.task}${f.item.host ? ` [${f.item.host}]` : ''} ${f.item.target}: ${f.reason.split('\n')[0]}`;
+
+/** GCPLAN0342: the result names each failed item and each previewed item that left the scope before apply, not only their number. */
+export function gcResultLine(result: GcResult, cohort?: string, dropped: string[] = []): string {
   const trees = result.done.filter(item => item.kind === 'worktree').length;
   const archived = result.done.filter(item => item.kind === 'archive').length;
-  return `gc${cohort ? ` cohort ${cohort}` : ''}: ${trees} worktree usunięto, ${archived} zarchiwizowano, ${(result.freedBytes / 1024 ** 3).toFixed(2)} GiB${result.failed.length ? `, ${result.failed.length} niepowodzeń` : ''}`;
+  const failed = result.failed.length ? `, ${result.failed.length} niepowodzeń: ${result.failed.map(gcFailedText).join('; ')}` : '';
+  const left = dropped.length ? `; pominięto ${dropped.length} pozycji z podglądu, które nie kwalifikują się już do usunięcia: ${dropped.join('; ')}` : '';
+  return `gc${cohort ? ` cohort ${cohort}` : ''}: ${trees} worktree usunięto, ${archived} zarchiwizowano, ${(result.freedBytes / 1024 ** 3).toFixed(2)} GiB${failed}${left}`;
 }
 
 /** Do the plan: worktrees (`git worktree remove`), cache entries, archive moves, then branches (`git branch -d`, never -D). */
@@ -722,7 +744,7 @@ export function gcView(plan: GcPlan, opts: GcViewOptions = {}) {
   const remove = plan.items.filter(item => !item.trash?.legacyMarker);
   const sections = { remove: { name: 'Would remove', count: remove.length, bytes: remove.reduce((n, item) => n + item.bytes, 0), ...page(remove) },
     ...(legacy.length ? { legacyTrash: { name: 'Legacy Trash with ownership markers', count: legacy.length, bytes: legacy.reduce((n, item) => n + item.bytes, 0), ...page(legacy) } } : {}), uncommitted: skippedGroup('Skipped (uncommitted changes)', dirty), pinned: skippedGroup('Skipped (pinned)', pinned), other: skippedGroup('Skipped (other)', s => !dirty(s) && !pinned(s)) };
-  return { hosts, sections, autoCacheFreedBytes: plan.autoCacheFreedBytes ?? 0, freeBytes: plan.freeBytes, summary: `można zwolnić ${(plan.freeBytes / 1e9).toFixed(3)} GB (${plan.freeBytes} bytes)`, categories,
+  return { hosts, sections, autoCacheFreedBytes: plan.autoCacheFreedBytes ?? 0, freeBytes: plan.freeBytes, ...(plan.unmeasured ? { unmeasured: plan.unmeasured } : {}), summary: `można zwolnić ${plan.unmeasured ? 'co najmniej ' : ''}${(plan.freeBytes / 1e9).toFixed(3)} GB (${plan.freeBytes} bytes)${plan.unmeasured ? `; ${plan.unmeasured} pozycji jeszcze niezmierzonych` : ''}`, categories,
     cache: page([...plan.items, ...plan.skipped].filter(i => i.kind === 'cache').map(i => ({ ...i, action: 'reason' in i ? 'keep' : 'delete' }))),
     worktrees: page([...plan.items, ...plan.skipped].filter(i => i.kind === 'worktree').map(i => ({ task: i.task, repo: i.repo, target: i.target, dirtyFiles: i.dirtyFiles ?? null, unpushedCommits: i.unpushedCommits ?? null, detail: 'reason' in i ? i.reason : i.detail }))),
     skipped: { count: plan.skipped.length, bytes: plan.skipped.reduce((n, s) => n + (s.bytes ?? 0), 0), reasons: page([...reasons.values()]) },
@@ -735,7 +757,8 @@ const DONE_WORD: Record<GcKind, string> = { worktree: 'removed worktrees', cache
 
 export function renderGc(plan: GcPlan, opts: GcViewOptions & { applied?: GcResult | undefined } = {}): string[] {
   const view = gcView(plan, opts);
-  const lines = opts.applied ? ['History and reports (*.md) stay.'] : [`Could free ${formatBytes(plan.freeBytes)}; ${view.summary}. History and reports (*.md) stay.`, ...view.categories.map(c => `${c.category}: ${c.count}, ${c.bytes} bytes`), `Skipped: ${view.skipped.count}, ${view.skipped.bytes} bytes`];
+  const estimate = plan.unmeasured ? `at least ${formatBytes(plan.freeBytes)} (${plan.unmeasured} item${plan.unmeasured === 1 ? '' : 's'} not measured yet, counted as 0; the plan from gc_preview measures them)` : formatBytes(plan.freeBytes);
+  const lines = opts.applied ? ['History and reports (*.md) stay.'] : [`Could free ${estimate}; ${view.summary}. History and reports (*.md) stay.`, ...view.categories.map(c => `${c.category}: ${c.count}, ${c.bytes} bytes`), `Skipped: ${view.skipped.count}, ${view.skipped.bytes} bytes`];
   for (const h of view.hosts) lines.push(`host ${h.host}: ${h.count} candidates, ${h.bytes} bytes; skipped ${h.skipped}`);
   lines.push(`Automatic .cache cleanup: ${plan.autoCacheFreedBytes ?? 0} bytes freed previously.`);
   if (!opts.applied) {
@@ -765,7 +788,7 @@ export function renderGc(plan: GcPlan, opts: GcViewOptions & { applied?: GcResul
     const done = applied.done.filter(i => i.kind === kind);
     if (done.length) lines.push(`  ${DONE_WORD[kind]}: ${done.length}, ${done.reduce((n, i) => n + i.bytes, 0)} bytes`);
   }
-  for (const f of applied.failed) lines.push(`  failed: ${f.item.target}: ${f.reason}`);
+  for (const f of applied.failed) lines.push(`  failed: ${gcFailedText(f)}`);
   lines.push(`Freed ${formatBytes(applied.freedBytes)} (removed ${applied.done.length}, failed ${applied.failed.length}; skipped entries were left in place).`);
   for (const volume of applied.freedByVolume ?? []) lines.push(`  ${volume.path}: ${volume.freedBytes === null ? 'unavailable' : formatBytes(volume.freedBytes)}`);
   if (plan.skipped.length) {

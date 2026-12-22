@@ -1140,6 +1140,18 @@
       "tests/field0279-gc.test.ts"
     ]
   },
+  "GCPLAN0342": {
+    "rev": "cbb9be154841996914ef2dbe7124dd6615fd22dd",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "GCPLAN0342: a gc_preview plan lives an hour, shows measured sizes, applies what is still eligible and names every failure",
+      "GCPLAN0342: a plan from cached sizes only never shows unmeasured items as a plain 0 B",
+      "GCPLAN0342: a gc_preview plan lives an hour, shows measured sizes, applies what is still eligible and names every failure",
+      "GCPLAN0342: a plan from cached sizes only never shows unmeasured items as a plain 0 B"
+    ]
+  },
   "GIOTRASH0331": {
     "rev": "v0.27.17",
     "outcome": "FAILS",
