@@ -790,9 +790,11 @@ top, and then your `model_matrix:` cells.
 Claude, Kimi and GLM keep the class table. The default equivalents table used by `move` and `--agent` stays the shipped class table.
 
 A provider with `providers_config.<p>.enforce_matrix: true` (default for codex only) runs the matrix cell when the spec's model/effort is
-outside it; `model_pin: true` keeps the order. A spec without `class:` gets one from its task name: `review_of` or `-REVIEW`/`-REV` → review,
-`-FIX`/`-HOTFIX` (`-FIX-2`) → bugfix, `MERGE-TRAIN`, `INTEGRATION` or `-MERGE` → merge, `PERF` or `-GATE` → gate, `-REPORT` → report,
-`-SMOKE` → smoke, `-SIM` → sim, `-DESIGN` → design, otherwise feature. The preview shows `class: feature (inferred from the task name)` and
+outside it; `model_pin: true` keeps the order. A spec without `class:` is judged as class feature (review with `review_of`). The task name
+never picks the class (CLASSNAME0342, 0.27.21: `CITY-SCREENS-SMOKE-1` ran `gpt-6-luna` as class smoke): when it suggests one
+(`-REVIEW`/`-REV` → review, `-FIX`/`-HOTFIX` → bugfix, `MERGE-TRAIN`, `INTEGRATION` or `-MERGE` → merge, `PERF` or `-GATE` → gate, `-REPORT` → report,
+`-SMOKE` → smoke, `-SIM` → sim, `-DESIGN` → design, `ARCH`/`AUDIT`/`MIGRATION` → escalate), the preview only warns
+`the task name suggests class smoke; not applied … Set class: smoke to run its matrix cell`. The preview shows `class: feature (no class: in the spec)` and
 `rewritten: codex gpt-6.1-sol/high → gpt-6.2-sol/medium (matrix)`. TASK.md keeps the order as written (`requested`) and records `model_class`
 and `matrix_rewritten`; `log` shows both orders and `stats` counts `matrix_rewritten` per agent/model/effort group.
 

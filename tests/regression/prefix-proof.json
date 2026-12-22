@@ -301,6 +301,16 @@
       "CAPSTALE0329: a stored stale capacity label ages with the snapshot and never says \"no active session\" while tasks of the provider run"
     ]
   },
+  "CLASSNAME0342": {
+    "rev": "cbb9be154841996914ef2dbe7124dd6615fd22dd",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 1,
+    "failing": [
+      "CLASSNAME0342: a task named …-SMOKE-1 without class: keeps its order; the preview only warns about the suggested class",
+      "CLASSNAME0342: a task named …-SMOKE-1 without class: keeps its order; the preview only warns about the suggested class"
+    ]
+  },
   "CLAUDEHOOK0266": {
     "rev": "v0.26.3",
     "outcome": "FAILS",
