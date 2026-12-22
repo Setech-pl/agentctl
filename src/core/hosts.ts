@@ -274,6 +274,8 @@ export interface HostRepo {
 export interface HostHealth {
   name: string;
   state: HostState;
+  /** HOSTPATH0343: the host's `$HOME` (absolute paths of an order inside another home do not exist here). */
+  home?: string;
   /** Wall time of the probe round trip (ssh connection establishment or reuse), when a connection happened. */
   latencyMs?: number;
   /** First stderr line when the state is not reachable. */

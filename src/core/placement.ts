@@ -6,6 +6,7 @@ import type { AgentName, GlobalConfig } from './config.ts';
 import { diskStartHold, taskDiskStartHold } from './disk.ts';
 import type { StartVolumeSamples } from './disk.ts';
 import { hostAvailability } from './host-availability.ts';
+import { foreignHostPaths, foreignPathText } from './host-paths.ts';
 import { checkHostLimit } from './host-limits.ts';
 import type { HostSlot } from './host-limits.ts';
 import { hostCapabilitiesFresh, readHostsCache } from './hosts.ts';
@@ -72,6 +73,9 @@ export function choosePlacement(config: GlobalConfig, order: PlacementOrder, liv
     if (available) { reasons.push(available); continue; }
     const policy = host ? config.hosts[host] : config.localHost;
     if (host && !policy) { reasons.push(`[${host}] brak konfiguracji`); continue; }
+    // HOSTPATH0343: an automatic order is never placed on a host where the absolute paths it names (another host's home) do not exist.
+    const foreign = auto ? foreignHostPaths(config, raw, name, health, source.report) : [];
+    if (foreign.length) { reasons.push(`[${name}] ${foreignPathText(foreign)}`); continue; }
     // ROUTE0329: an automatic order goes to a host only when that host can get every base (origin, its own fetched-back ref or mac_ssh).
     const baseProblem = host && auto && !hardAffinity ? remoteBaseProblems(config, host, source.repos) : undefined;
     if (baseProblem) { reasons.push(`[${name}] ${baseProblem.reason}`); continue; }

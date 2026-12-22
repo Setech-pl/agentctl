@@ -46,6 +46,8 @@ export function healthScript(host: HostConfig, config: Pick<GlobalConfig, 'provi
     'gpu=$(command -v nvidia-smi.exe || command -v nvidia-smi); if [ -n "$gpu" ]; then "$gpu" --query-gpu=name,memory.total,memory.used,utilization.gpu --format=csv,noheader | head -1; else echo none; fi',
     'echo ==tmux==',
     'command -v tmux >/dev/null 2>&1 && tmux -V || echo none',
+    'echo ==home==',
+    'printf \'%s\\n\' "$HOME"',
   ];
   if (host.availability?.processes.length) {
     lines.push('echo ==processes==');
@@ -113,6 +115,9 @@ export function parseHealthOutput(name: string, stdout: string, latencyMs: numbe
     } else if (tag === '==processes==') {
       const row = (lines[i++] ?? '').trim();
       if (row !== 'unavailable') health.processes = row.split(/\s+/).filter(Boolean);
+    } else if (tag === '==home==') {
+      const home = (lines[i] ?? '').trim();
+      if (home.startsWith('/')) { health.home = home; i++; }
     } else if (tag === '==doctor==') {
       (health.diagnostics ??= {})[rest[0]!] = (lines[i++] ?? '').trim();
     } else if (tag === '==gpu==') {
@@ -254,7 +259,7 @@ export async function probeLocalHost(runner: Runner, config: GlobalConfig): Prom
   const availability = config.localHost?.availability;
   const previous = readHostsCache(process.env, runner.now())?.hosts.find(h => h.name === 'local');
   const sample: HostHealth = {
-    name: 'local', state: 'reachable', probedAt: new Date(runner.now()).toISOString(), load: machine.loadAverage[0],
+    name: 'local', state: 'reachable', home: os.homedir(), probedAt: new Date(runner.now()).toISOString(), load: machine.loadAverage[0],
     cpus: machine.cpuCount, memoryFreeKb: os.freemem() / 1024,
   };
   if (previous?.capabilitiesAt && !previous.capabilitiesStale && hostCapabilitiesFresh(previous, runner.now())) return { ...previous, ...sample };

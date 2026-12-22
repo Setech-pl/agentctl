@@ -1348,6 +1348,18 @@
       "HOSTGCRECOVER0319: GC follows the current probe even with an older offline task connection"
     ]
   },
+  "HOSTPATH0343": {
+    "rev": "cbb9be154841996914ef2dbe7124dd6615fd22dd",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "HOSTPATH0343: automatic placement never sends an order naming /Users/… paths of the Mac to the PC; the preview names the paths",
+      "HOSTPATH0343-PERF: automatic placement keeps off a host inside a perf reservation window, as `new` does, also while the perf start itself is held",
+      "HOSTPATH0343: automatic placement never sends an order naming /Users/… paths of the Mac to the PC; the preview names the paths",
+      "HOSTPATH0343-PERF: automatic placement keeps off a host inside a perf reservation window, as `new` does, also while the perf start itself is held"
+    ]
+  },
   "HOSTSTARVE0334": {
     "rev": "v0.27.18",
     "outcome": "FAILS",
