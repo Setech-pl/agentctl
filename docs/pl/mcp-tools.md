@@ -118,6 +118,8 @@ Argumenty z ? są opcjonalne. Pola dostawców obejmują opcjonalnych; uruchomion
 | `wall_reply` | zapis | `as?`, `reply_to?`, `body?`, `subject?`, `kind?`, `refs?`, `to?`, `confirm?`, `preview_token?` | Odpowiedz w kanale rodzica; answer oznacza otwarte pytanie jako answered. |
 | `wall_set_status` | zapis | `as?`, `id?`, `status?`, `note?`, `owner_confirmed?`, `confirm?`, `preview_token?` | Dopisz status; decyzje/kontrakty wymagają właściciela lub owner_confirmed po jego decyzji. |
 | `response_page` | odczyt | `as?`, `response_id`, `response_offset` | Kontynuuj zapisaną odpowiedź, bez ponownego zapisu/odczytu zdarzeń. |
+| `room_list` | odczyt | `as?` | Pokoje ROOM (rozmowy właściciela z Claude i ChatGPT): stan, liczba wiadomości, ostatnia aktywność, modele; tylko odczyt. |
+| `room_read` | odczyt | `as?`, `name`, `after?`, `last?` | Transkrypt jednego pokoju ROOM (właściciel, Claude, ChatGPT; PASS, błędy, zatrzymania), od najstarszego; after i last zawężają; tylko odczyt. |
 
 ### Grupy uprawnień
 

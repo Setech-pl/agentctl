@@ -77,6 +77,8 @@ const pl: Record<string, string> = {
  manager_stop: 'Zatrzymaj sesję manager.',
  notify_test: 'Test powiadomienia lokalnego; phone jawnie wysyła do ntfy.',
  gc: 'Zastosuj chroniony plan sprzątania po podglądzie; opcjonalne scalone lokalne gałęzie.',
+ room_list: 'Pokoje ROOM (rozmowy właściciela z Claude i ChatGPT): stan, liczba wiadomości, ostatnia aktywność, modele; tylko odczyt.',
+ room_read: 'Transkrypt jednego pokoju ROOM (właściciel, Claude, ChatGPT; PASS, błędy, zatrzymania), od najstarszego; after i last zawężają; tylko odczyt.',
  wall_read: 'Kanały, nagłówki z filtrami albo wiadomość z treścią, refs, historią i wątkiem.',
  wall_post: 'Opublikuj dozwoloną wiadomość po kontroli autora, refs, rozmiaru i sekretów.',
  wall_reply: 'Odpowiedz w kanale rodzica; answer oznacza otwarte pytanie jako answered.',

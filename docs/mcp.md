@@ -282,6 +282,13 @@ Both are always readable without mcp.allow. MCP new/queue responses omit capacit
 | `peek` | `peek` |  |
 | `gate` | — | Agent-side helper for the release gate of its own task cache; a chat has no gate to wait for. |
 | `gate wait` | — | Blocks the calling agent for up to 10 minutes on the gate in its own $AGENTCTL_LIVE_CACHE; not a chat tool. |
+| `room` | `room_list` |  |
+| `room list` | `room_list` |  |
+| `room new` | — | ROOM-1: the owner creates rooms from the terminal; MCP is read-only for rooms. |
+| `room say` | — | ROOM-1: the owner speaks in a room from the terminal or the local page; no MCP writes yet (ROOM-2). |
+| `room show` | `room_read` |  |
+| `room stop` | — | ROOM-1: the owner stops a turn from the terminal or the local page. |
+| `room serve` | — | Long-running local web page on the loopback interface, started by the owner. |
 | `mcp` | — | MCP server transport itself; cannot start a nested server over a tool call. |
 | `mcp serve` | — | MCP server transport itself. |
 | `mcp check` | `mcp_check` |  |
@@ -368,6 +375,8 @@ CLI arguments and options are generated in [commands.md](commands.md). MCP argum
 | `wall_reply` | write | `as?`, `reply_to?`, `body?`, `subject?`, `kind?`, `refs?`, `to?`, `confirm?`, `preview_token?` |
 | `wall_set_status` | write | `as?`, `id?`, `status?`, `note?`, `owner_confirmed?`, `confirm?`, `preview_token?` |
 | `response_page` | read | `as?`, `response_id`, `response_offset` |
+| `room_list` | read | `as?` |
+| `room_read` | read | `as?`, `name`, `after?`, `last?` |
 
 - `guide`: `--project &lt;repo&gt;`, `--lang &lt;lang&gt;`, `--clip`, `--json`
 - `equivalents`: `--json`
@@ -430,6 +439,10 @@ CLI arguments and options are generated in [commands.md](commands.md). MCP argum
 - `move`: `--agent &lt;agent&gt;`, `--host &lt;host&gt;`, `-y, --yes`
 - `peek`: `-n, --lines &lt;n&gt;`
 - `gate wait`: `--timeout &lt;s&gt;`, `--cache &lt;dir&gt;`
+- `room list`: `--json`
+- `room new`: `--claude-model &lt;model&gt;`, `--codex-model &lt;model&gt;`, `--codex-effort &lt;effort&gt;`, `--rounds &lt;n&gt;`, `--timeout &lt;s&gt;`
+- `room show`: `--last &lt;n&gt;`, `--json`
+- `room serve`: `--port &lt;port&gt;`, `--host &lt;host&gt;`
 - `mcp install`: `--desktop`, `--claude-code`, `--config &lt;file&gt;`, `--dry-run`, `-y, --yes`
 - `mcp uninstall`: `--desktop`, `--claude-code`, `--config &lt;file&gt;`, `--dry-run`, `-y, --yes`
 - `doctor`: `--timings`, `--verbose`, `--required-only`

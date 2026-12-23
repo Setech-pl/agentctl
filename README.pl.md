@@ -6,7 +6,7 @@ Lokalny dispatcher zadań dla Claude Code, OpenAI Codex CLI, Kimi Code CLI, Z.ai
 
 ![Prawdziwy board, syntetyczne zadania, bez inference](docs/img/board-main.png)
 
-Zależności i werdykty, sloty/hold, bezpieczne follow-upy, raporty, kohorty, WALL i CONSULT: [wszystkie funkcje](docs/pl/features.md). [Galeria widoków TUI](docs/pl/screenshots.md) obejmuje pomoc, capacity, filtry i wątki WALL.
+Zależności i werdykty, sloty/hold, bezpieczne follow-upy, raporty, kohorty, WALL, CONSULT, [ROOM](docs/room.pl.md): [wszystkie funkcje](docs/pl/features.md). [TUI](docs/pl/screenshots.md): pomoc, capacity, filtry/wątki WALL.
 
 | Początek | Referencja |
 |---|---|

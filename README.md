@@ -6,7 +6,7 @@ Local task dispatch for Claude Code, OpenAI Codex CLI, Kimi Code CLI, Z.ai GLM a
 
 ![Real board, synthetic tasks, no inference](docs/img/board-main.png)
 
-Dependencies/verdict gates, provider slots/plan holds, safe follow-ups, reports, cohorts, WALL and CONSULT: [all features](docs/en/features.md). [Every TUI view](docs/en/screenshots.md) includes help, capacity, WALL filters and threads.
+Dependencies/verdict gates, provider slots/plan holds, safe follow-ups, reports, cohorts, WALL, CONSULT, [ROOM](docs/room.md): [all features](docs/en/features.md). [TUI views](docs/en/screenshots.md): help, capacity, WALL filters/threads.
 
 | Start here | Reference |
 |---|---|
