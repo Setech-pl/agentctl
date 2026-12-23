@@ -28,10 +28,11 @@ describe('MATRIX0277-V19: the Codex column of MODEL-MATRIX v1.9', () => {
     for (const [cls, cell] of Object.entries(V19)) assert.equal(order(resolveWith({ task: `C-${cls.toUpperCase()}`, agent: 'codex', class: cls })), cell, `class ${cls}`);
   });
 
-  it('MATRIX0277-V19: a fix, a merge train and a report named by the task run their v1.9 cells', () => {
-    assert.equal(order(resolveWith({ task: 'NC-4-FIX-2', agent: 'codex' })), 'gpt-6.2-sol/medium');
-    assert.equal(order(resolveWith({ task: 'NC-9-MERGE-TRAIN', agent: 'codex' })), 'gpt-6.2-sol/medium');
-    assert.equal(order(resolveWith({ task: 'ACTL-1-REPORT', agent: 'codex' })), 'gpt-6-luna/low');
+  it('MATRIX0277-V19: a fix, a merge train and a report run their v1.9 cells by class: (CLASSNAME0342: the task name alone runs feature)', () => {
+    assert.equal(order(resolveWith({ task: 'NC-4-FIX-2', agent: 'codex', class: 'bugfix' })), 'gpt-6.2-sol/medium');
+    assert.equal(order(resolveWith({ task: 'NC-9-MERGE-TRAIN', agent: 'codex', class: 'merge' })), 'gpt-6.2-sol/medium');
+    assert.equal(order(resolveWith({ task: 'ACTL-1-REPORT', agent: 'codex', class: 'report' })), 'gpt-6-luna/low');
+    assert.equal(order(resolveWith({ task: 'ACTL-1-REPORT', agent: 'codex' })), 'gpt-6.2-sol/medium');
   });
 
   it('MATRIX0277-V19: the gpt-6.2 line is not banned by default; a configured ban still works', () => {

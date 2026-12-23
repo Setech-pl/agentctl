@@ -9,6 +9,14 @@ export function startLogPath(config: Pick<GlobalConfig, 'path'>, name: 'board' |
   return path.join(path.dirname(config.path), `${name}.log`);
 }
 
+/**
+ * BOARDHANG0334: timing lines (slow refresh, slow key action, resize) go to the same log without blocking the board: one O_APPEND write
+ * off the event loop, never the read-and-rewrite of appendStartLog, and never an error.
+ */
+export function appendTimingLog(file: string, text: string, now: number = Date.now()): void {
+  void fs.promises.appendFile(file, `${new Date(now).toISOString()}  ${text}\n`, { mode: 0o600 }).catch(() => undefined);
+}
+
 /** One line with a time stamp; a log that cannot be written never stops the program. */
 export function appendStartLog(file: string, text: string, now: number = Date.now()): void {
   try {

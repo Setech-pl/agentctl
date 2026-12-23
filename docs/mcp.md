@@ -416,7 +416,7 @@ CLI arguments and options are generated in [commands.md](commands.md). MCP argum
 - `upgrade-health`: `--expect &lt;version&gt;`, `--since &lt;ms&gt;`
 - `canary`: `--from &lt;home&gt;`, `--minutes &lt;minutes&gt;`
 - `watch`: `--tmux`, `--restart`, `--no-status-line`, `--health`, `--json`, `--supervise`
-- `board`: `--restart`, `--tmux`
+- `board`: `--restart`, `--tmux`, `--no-attach`
 - `report`: `--from &lt;path&gt;`, `--force`, `--json`, `--dry-run`
 - `away status`: `--json`
 - `manager`: `--name &lt;name&gt;`, `--project &lt;dir&gt;`, `--model &lt;model&gt;`, `--effort &lt;level&gt;`, `--url`, `--dry-run`

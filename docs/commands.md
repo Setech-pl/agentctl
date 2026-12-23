@@ -1680,7 +1680,8 @@ agentctl board [options]
 | Option | Meaning | Notes |
 |---|---|---|
 | `--restart` | with --tmux: restart the window identified by its stable role |  |
-| `--tmux` | open it in window "board" of the agentctl session (created if missing) instead of here |  |
+| `--tmux` | open it in window "board" of the agentctl session (created if missing) instead of here; outside tmux, in a terminal, this terminal is attached to that window |  |
+| `--no-attach` | with --tmux: do not attach this terminal; print the command (the behaviour before 0.27.19) |  |
 
 Examples:
 

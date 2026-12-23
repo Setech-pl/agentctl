@@ -158,7 +158,10 @@ await scenario('cx-steer', 'codex', codexSpec({ transcript: TX(5000) }), async (
 });
 
 await scenario('cx-question', 'codex', codexSpec({ transcript: TX(1500), screens: { ...codexSpec().screens, question: fx('screen-codex-question-collapsed.txt').replace(/^• Working \(27s • esc to interrupt\)\n/m, '• Waiting for your answer\n') } }), async ({ h, log, record, run, sendFile, state }) => {
-  state({ state: 'question' }); await pause(500);
+  state({ state: 'question' });
+  // LIVETIMING0334: wait for the question to be on the pane (the fake redraws on its own poll; under load 500 ms was not enough), not a fixed pause.
+  const onScreen = await until(() => /Which colour: red or blue\?/.test(h.tmux(['capture-pane', '-p', '-t', `=${h.session}:t1`]).stdout), 60000);
+  check('P16 Codex question: the fake agent shows its question before send', onScreen);
   const pastesBefore = log().filter(e => e.paste).length;
   const sent = run('send', sendFile(CODEX_LONG), '-y');
   check('P16 Codex question: send names the open question and says nothing was pasted', /Codex ma otwarte pytanie „Which colour: red or blue\?” \(zwinięte, 1\)/.test(sent.stdout) && /nie jest wklejana w pole pytania/.test(sent.stdout));

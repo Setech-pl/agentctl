@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { AgentName, GlobalConfig } from './config.ts';
 import { diskStartHold, taskDiskStartHold } from './disk.ts';
+import type { StartVolumeSamples } from './disk.ts';
 import { hostAvailability } from './host-availability.ts';
 import { checkHostLimit } from './host-limits.ts';
 import type { HostSlot } from './host-limits.ts';
@@ -27,7 +28,8 @@ export interface PlacementOrder {
 
 export type Placement = { host?: string; reason: string; hold?: never } | { hold: string; host?: never; reason?: never };
 
-export function choosePlacement(config: GlobalConfig, order: PlacementOrder, live: readonly HostSlot[], now: number): Placement {
+/** `volumes`: the free-space samples of this view or watch tick (PLACESTATFS0336); without them each call reads its devices itself. */
+export function choosePlacement(config: GlobalConfig, order: PlacementOrder, live: readonly HostSlot[], now: number, volumes?: StartVolumeSamples): Placement {
   const raw = splitSpecs(order.spec)[0]!;
   const requested = specHost(raw, config, order.owner);
   const auto = requested === 'auto';
@@ -37,7 +39,7 @@ export function choosePlacement(config: GlobalConfig, order: PlacementOrder, liv
     // High load only alerts unless the owner opts in to holding starts on it (queue.hold_on_load).
     const machine = !config.queue.holdOnLoad || config.capacity.loadThreshold === undefined ? undefined : collectMachine(config);
     if (available || machine?.overloaded) return { hold: available ?? `obciążenie (load1 ${machine!.loadAverage[0]!.toFixed(1)} > ${machine!.threshold}) [local]` };
-    const disk = diskStartHold(config, resolveSpecForPlacement(raw, { config, owner: order.owner }).repos);
+    const disk = diskStartHold(config, resolveSpecForPlacement(raw, { config, owner: order.owner }).repos, volumes);
     return disk ? { hold: disk } : { reason: '[local] host domyślny' };
   }
   const cache = readHostsCache(process.env, now);
@@ -110,7 +112,7 @@ export function choosePlacement(config: GlobalConfig, order: PlacementOrder, liv
     }
     if (!host && auto && source.repos.some(repo => !fs.existsSync(repo.path))) { reasons.push('[local] brak klonu repozytorium'); continue; }
     if (host && config.disk.minFreeStartGb > 0 && sample?.capabilitiesStale && !freshCapabilities) { reasons.push(`[${name}] brak świeżego odczytu work_dir`); continue; }
-    const disk = host ? taskDiskStartHold(config, host, [], now) : diskStartHold(config, source.repos);
+    const disk = host ? taskDiskStartHold(config, host, [], now, volumes) : diskStartHold(config, source.repos, volumes);
     const limit = checkHostLimit(config, { host, agent: order.agent, perf: order.perf }, live) ?? (auto ? chatQuotaWait(config, { ...order, host }, live) : undefined);
     if (disk || limit) { reasons.push(`[${name}] ${disk ?? limit}`); continue; }
     eligible.push({ name, running: live.filter(w => w.agent && (w.host ?? 'local') === name && !w.reportReady).length });

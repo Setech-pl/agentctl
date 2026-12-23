@@ -21,7 +21,7 @@ Queue order is high priority before normal, FIFO within each class. `weight: hea
 | `limited` | Provider reports exhausted usage/credits |
 | `report-ready` | Eligible current-attempt report complete, agent idle or gone |
 | `superseded` | Original task after an explicit provider move |
-| `dead` | Window gone, no eligible report |
+| `dead` | Window gone, no eligible report. A start whose window tmux has not opened yet (its starter still runs) is not `dead`: it has no row until the window is up (0.27.20) |
 | `closed` | Owner closed it; visible with all/hidden views |
 | `cancelled` | Work abandoned; worktree and branch retained |
 | `orphan` | tmux task window without task metadata |

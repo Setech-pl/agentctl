@@ -87,7 +87,7 @@ Measure Windows.`)[0]!, {config});
   spec.remoteCwd = await stagePerfArtifacts(ctx, spec);
   const record = { ...recordFromSpec(spec, config, runner.now()), remoteCwd: spec.remoteCwd };
   await mirrorPerfResults(ctx, record);
-  const transfers = runner.transportCalls.filter(args => args[0] === 'rsync');
+  const transfers = runner.transportCalls.filter(args => args[0] === 'rsync' && args[1] !== '--version');
   assert.equal(transfers.length, 2);
   assert.ok(transfers.every(args => args.includes('--checksum') && args.includes('--max-size')));
   assert.equal(transfers[0]!.at(-2), `${build}/`);

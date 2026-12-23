@@ -21,7 +21,7 @@ Kolejka uruchamia high przed normal, FIFO w każdej klasie. `weight: heavy` wsp�
 | `limited` | Dostawca zgłasza wyczerpany limit/kredyty |
 | `report-ready` | Raport bieżącej próby jest kompletny, agent bezczynny lub nieobecny |
 | `superseded` | Pierwotne zadanie po jawnym move |
-| `dead` | Brak okna i odpowiedniego raportu |
+| `dead` | Brak okna i odpowiedniego raportu. Start, którego okna tmux jeszcze nie otworzył (proces startu nadal działa), nie jest `dead`: nie ma wiersza, dopóki okno nie powstanie (0.27.20) |
 | `closed` | Właściciel zamknął zadanie; dostępne w widoku wszystkich |
 | `cancelled` | Praca porzucona; worktree i gałąź zostają |
 | `orphan` | Okno zadania bez metadanych |

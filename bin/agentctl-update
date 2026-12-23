@@ -447,7 +447,7 @@ main() {
         [ "$DRY_RUN" -eq 1 ] && watch_result='yes (dry run: would be)'
       fi
       if [ -n "$board_target" ] && [ -z "$failed" ]; then
-        run "$stable/dist/bin/agentctl.js" board --tmux --restart || failed='board restart'
+        run "$stable/dist/bin/agentctl.js" board --tmux --restart </dev/null || failed='board restart'
         board_result='yes'
         [ "$DRY_RUN" -eq 1 ] && board_result='yes (dry run: would be)'
       fi
@@ -470,7 +470,7 @@ main() {
         run "$stable/dist/bin/agentctl.js" watch --tmux --restart || recovery='watch rollback restart failed'
       fi
       if [ "$watch" -eq 1 ] && [ -n "$board_target" ]; then
-        run "$stable/dist/bin/agentctl.js" board --tmux --restart || recovery='board rollback restart failed'
+        run "$stable/dist/bin/agentctl.js" board --tmux --restart </dev/null || recovery='board rollback restart failed'
       fi
       echo "agentctl-update: $recovery; backup: $backup" >&2
       run env -u AGENTCTL_TASK "$stable/dist/bin/agentctl.js" wall post agentctl --kind info --to owner         --subject 'Wycofanie aktualizacji agentctl' --body "Aktualizacja $ref: $failed. Wynik przywracania: $recovery." || true

@@ -245,6 +245,18 @@
       "BOARDHANG0325-CWD: from a deleted cwd the bin moves to $HOME with one notice line, and Ink's stack-utils still loads"
     ]
   },
+  "BOARDHANG0334": {
+    "rev": "v0.27.18",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "BOARDHANG0334: a board refresh that never settles is reported, then abandoned, and the board refreshes on",
+      "BOARDHANG0334: at most two stuck refreshes are left behind; then the board keeps saying it waits instead of piling up",
+      "BOARDHANG0334: a board refresh that never settles is reported, then abandoned, and the board refreshes on",
+      "BOARDHANG0334: at most two stuck refreshes are left behind; then the board keeps saying it waits instead of piling up"
+    ]
+  },
   "BOARDIDLE0318": {
     "rev": "v0.27.13",
     "outcome": "FAILS",
@@ -253,6 +265,18 @@
     "failing": [
       "BOARDIDLE0318: an idle board with a stale but publishing watch does near-zero work per second",
       "BOARDIDLE0318: an idle board with a stale but publishing watch does near-zero work per second"
+    ]
+  },
+  "BOARDLATE0336": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "BOARDLATE0336: a board refresh abandoned while it hung and settling after a newer one does not repaint its older rows",
+      "BOARDLATE0336: a board collection that settles after a newer one does not replace the newer collection in the cache",
+      "BOARDLATE0336: a board refresh abandoned while it hung and settling after a newer one does not repaint its older rows",
+      "BOARDLATE0336: a board collection that settles after a newer one does not replace the newer collection in the cache"
     ]
   },
   "BOARDSNAP0297": {
@@ -277,6 +301,16 @@
       "CAPSTALE0329: a stored stale capacity label ages with the snapshot and never says \"no active session\" while tasks of the provider run"
     ]
   },
+  "CLASSNAME0342": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 1,
+    "failing": [
+      "CLASSNAME0342: a task named …-SMOKE-1 without class: keeps its order; the preview only warns about the suggested class",
+      "CLASSNAME0342: a task named …-SMOKE-1 without class: keeps its order; the preview only warns about the suggested class"
+    ]
+  },
   "CLAUDEHOOK0266": {
     "rev": "v0.26.3",
     "outcome": "FAILS",
@@ -298,6 +332,19 @@
     "failing": [
       "CLISCOPE0331: pull_ready of a chat also takes reports of tasks without a chat owner (CLI-created), never another chat's",
       "CLISCOPE0331: pull_ready of a chat also takes reports of tasks without a chat owner (CLI-created), never another chat's"
+    ]
+  },
+  "CODEXFLUSH0342": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "CODEXFLUSH0342: a message waiting for turn end goes out once the turn ended, past the released unconfirmed delivery",
+      "CODEXFLUSH0342: a follow-up the Codex turn is visibly working on is not \"not confirmed\" nor \"in the input field\"",
+      "CODEXFLUSH0342: close names a queued message as not sent and an entered one as possibly taken, never both as \"undelivered\"",
+      "CODEXFLUSH0342: a message waiting for turn end goes out once the turn ended, past the released unconfirmed delivery",
+      "CODEXFLUSH0342: a follow-up the Codex turn is visibly working on is not \"not confirmed\" nor \"in the input field\""
     ]
   },
   "CODEXSESSION0328": {
@@ -501,6 +548,31 @@
       "DISKHEALTH0331: the health check waits for the first real disk reading instead of failing on the placeholder",
       "agentctl-update: release safety",
       "DISKHEALTH0331: the health check waits for the first real disk reading instead of failing on the placeholder"
+    ]
+  },
+  "DISPATCH0339": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 4,
+    "passed": 2,
+    "failing": [
+      "DISPATCH0339: a dispatch stage cut by its budget, or still running from the previous tick, is never in the skip list and runs again",
+      "DISPATCH0339: a tick whose status collection ran out of budget still delivers a pending prompt from the last complete rows",
+      "DISPATCH0339: a delivery pass cut by its budget resumes at the next task, so a slow first task cannot starve the others",
+      "DISPATCH0339: a background queue run still going when the next tick comes gets a follow-up run, not a skip",
+      "DISPATCH0339: a dispatch stage cut by its budget, or still running from the previous tick, is never in the skip list and runs again"
+    ]
+  },
+  "DISPATCH0341": {
+    "rev": "cbb9be154841996914ef2dbe7124dd6615fd22dd",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "DISPATCH0341: a dispatch stage still running from the previous tick gets one follow-up run; the tick does not wait for it",
+      "DISPATCH0341: a sequential watch tick is not held by a queue run still going from the previous tick",
+      "DISPATCH0341: a dispatch stage still running from the previous tick gets one follow-up run; the tick does not wait for it",
+      "DISPATCH0341: a sequential watch tick is not held by a queue run still going from the previous tick"
     ]
   },
   "DOCTOR0278-COLLAPSE": {
@@ -1090,6 +1162,18 @@
       "tests/field0279-gc.test.ts"
     ]
   },
+  "GCPLAN0342": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "GCPLAN0342: a gc_preview plan lives an hour, shows measured sizes, applies what is still eligible and names every failure",
+      "GCPLAN0342: a plan from cached sizes only never shows unmeasured items as a plain 0 B",
+      "GCPLAN0342: a gc_preview plan lives an hour, shows measured sizes, applies what is still eligible and names every failure",
+      "GCPLAN0342: a plan from cached sizes only never shows unmeasured items as a plain 0 B"
+    ]
+  },
   "GIOTRASH0331": {
     "rev": "v0.27.17",
     "outcome": "FAILS",
@@ -1311,6 +1395,16 @@
       "HOSTGCRECOVER0319: GC follows the current probe even with an older offline task connection"
     ]
   },
+  "HOSTSTARVE0334": {
+    "rev": "v0.27.18",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "HOSTSTARVE0334: a PC start held by an old host sample takes its own bounded sample instead of waiting for the shed watch stages",
+      "HOSTSTARVE0334: a PC start held by an old host sample takes its own bounded sample instead of waiting for the shed watch stages"
+    ]
+  },
   "HOTFIX0263-DISK": {
     "rev": "v0.26.0",
     "outcome": "FAILS",
@@ -1458,6 +1552,16 @@
     "failing": [
       "tests/gate.test.ts",
       "tests/gate.test.ts"
+    ]
+  },
+  "LAUNCHGAP0339": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "LAUNCHGAP0339: a start whose window is not open yet is never classified as a vanished window",
+      "LAUNCHGAP0339: a start whose window is not open yet is never classified as a vanished window"
     ]
   },
   "LIMITS0255-OWNER": {
@@ -2090,6 +2194,18 @@
       "PERF0279: the perf holder is shown with its state, said once after holder_wait_max, freed by its report; exclusive: false shares the host"
     ]
   },
+  "PERFREAD0336": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "PERFREAD0336: a warm board refresh reopens no task header for the perf banner",
+      "PERFREAD0336: status banners parse a task header again only when its file changed",
+      "PERFREAD0336: a warm board refresh reopens no task header for the perf banner",
+      "PERFREAD0336: status banners parse a task header again only when its file changed"
+    ]
+  },
   "PERFSLOT0332": {
     "rev": "74c79cfd3b6d36ca8c359880118b7aee30270f43",
     "outcome": "FAILS",
@@ -2108,6 +2224,19 @@
     "failing": [
       "PIDLOCK0323: a recycled holder PID can now belong to the lock contender",
       "PIDLOCK0323: a recycled holder PID can now belong to the lock contender"
+    ]
+  },
+  "PLACESTATFS0336": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "PLACESTATFS0336: a queue view reads the free space of a volume once, not once per queued entry",
+      "PLACESTATFS0336: the watch/MCP queue path samples free space asynchronously, once per device, and still holds on a low disk",
+      "PLACESTATFS0336: a watch queue tick with a full window limit does no synchronous statfs for its queued entries",
+      "PLACESTATFS0336: a queue view reads the free space of a volume once, not once per queued entry",
+      "PLACESTATFS0336: the watch/MCP queue path samples free space asynchronously, once per device, and still holds on a low disk"
     ]
   },
   "PLANWAIT0279": {
@@ -2154,6 +2283,16 @@
       "PRODSHAPE0303: without a native recursive watch the task index never asks for a recursive watch and still sees TASK.md written by another process"
     ]
   },
+  "PROTECT0334": {
+    "rev": "v0.27.18",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "PROTECT0334: a resume whose admission used up its command budget still protects its event and launch scripts and starts",
+      "PROTECT0334: a resume whose admission used up its command budget still protects its event and launch scripts and starts"
+    ]
+  },
   "PULLSCOPE0329": {
     "rev": "v0.27.16",
     "outcome": "FAILS",
@@ -2174,6 +2313,18 @@
       "QUEUEHOLD0279: queue retry (CLI and MCP) accepts a held queued task and clears its hold",
       "QUEUEHOLD0279: a perf hold clears by itself when the host becomes free; the entry starts within one tick",
       "QUEUEHOLD0279: queue retry (CLI and MCP) accepts a held queued task and clears its hold"
+    ]
+  },
+  "QUEUESTARVE0337": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "QUEUESTARVE0337: an overloaded watch with slow ticks still dispatches and starts queued tasks every tick",
+      "QUEUESTARVE0337: a tick over its dispatch budget stops considering entries, keeps its heartbeat, and the next tick dispatches",
+      "QUEUESTARVE0337: an overloaded watch with slow ticks still dispatches and starts queued tasks every tick",
+      "QUEUESTARVE0337: a tick over its dispatch budget stops considering entries, keeps its heartbeat, and the next tick dispatches"
     ]
   },
   "QUEUEVOLUME0326": {
@@ -2897,6 +3048,32 @@
       "REMOTEENV0279: Mac provider homes are never forwarded to a host; hosts.<h>.env homes are; doctor warns on a Mac path in a host env"
     ]
   },
+  "REMOTEGONE0341": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "REMOTEGONE0341: one sample without a new task's window never marks it gone; the absence is confirmed first",
+      "REMOTEGONE0341: a sample taken before the window was opened says nothing about the window",
+      "REMOTEGONE0341: a window the server lists under the task's name but cannot attribute is unknown, never gone",
+      "REMOTEGONE0341: one sample without a new task's window never marks it gone; the absence is confirmed first",
+      "REMOTEGONE0341: a sample taken before the window was opened says nothing about the window"
+    ]
+  },
+  "REMOTEIO0337": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 1,
+    "failing": [
+      "REMOTEIO0337: a remote call that answered during a stalled watch tick is not killed as \"ETIMEDOUT\" by its late timer",
+      "REMOTEIO0337: a remote call that answered during a stalled watch tick is not killed as \"ETIMEDOUT\" by its late timer",
+      "REMOTEIO0337: the remote tmux and CLI checks are asked once per host and reused by later starts until the TTL",
+      "REMOTEIO0337: a remote version check has tool_check_timeout_s and follows the start signal; a cancelled check marks no host down",
+      "REMOTEIO0337: the remote tmux and CLI checks are asked once per host and reused by later starts until the TTL"
+    ]
+  },
   "REMOTEPEEK0279": {
     "rev": "v0.27.8",
     "outcome": "FAILS",
@@ -2947,6 +3124,18 @@
     "failing": [
       "tests/retain0291.test.ts",
       "tests/retain0291.test.ts"
+    ]
+  },
+  "RETRYADOPT0334": {
+    "rev": "v0.27.18",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "RETRYADOPT0334: a retry adopts the window of its own earlier start instead of refusing \"task window already exists\"",
+      "RETRYADOPT0334: a window whose ownership is not proven is refused with the exact commands to inspect and replace it",
+      "RETRYADOPT0334: a retry adopts the window of its own earlier start instead of refusing \"task window already exists\"",
+      "RETRYADOPT0334: a window whose ownership is not proven is refused with the exact commands to inspect and replace it"
     ]
   },
   "REVIEW0256-DOWNGRADE": {
@@ -3095,6 +3284,19 @@
       "RRSLOT0331: an unpulled complete report counts until the grace passes, then stops counting; the window stays"
     ]
   },
+  "RSYNCARGS0337": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "RSYNCARGS0337: perf artifacts and results go over openrsync without --protect-args, with the remote path escaped for the remote shell",
+      "RSYNCARGS0337: perf artifacts and results go over rsync 2.6.9 without --protect-args, with the remote path escaped for the remote shell",
+      "RSYNCARGS0337: GNU rsync 3.x keeps --protect-args and the remote path as it is; the local rsync is asked once",
+      "RSYNCARGS0337: perf artifacts and results go over openrsync without --protect-args, with the remote path escaped for the remote shell",
+      "RSYNCARGS0337: perf artifacts and results go over rsync 2.6.9 without --protect-args, with the remote path escaped for the remote shell"
+    ]
+  },
   "SENDCLEAR0321": {
     "rev": "v0.27.10",
     "outcome": "FAILS",
@@ -3144,6 +3346,19 @@
       "SESSIONMARK0330: the refusal pattern stays on one line",
       "SESSIONMARK0330: a long-running agent whose ended window shows the refusal text keeps its session",
       "SESSIONMARK0330: the refusal pattern stays on one line"
+    ]
+  },
+  "SETUPLEAK0337": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "SETUPLEAK0337: a setup slot held by this live watch with no start running is reclaimed within one tick, with one event",
+      "SETUPLEAK0337: a stale holder whose recovery cannot finish (its window stays) is announced once, and its slot stays free",
+      "SETUPLEAK0337: a holder whose PID was reused by another process is stale; a live holder keeps its slot",
+      "SETUPLEAK0337: a setup slot held by this live watch with no start running is reclaimed within one tick, with one event",
+      "SETUPLEAK0337: a stale holder whose recovery cannot finish (its window stays) is announced once, and its slot stays free"
     ]
   },
   "SLASHPROOF0326": {
@@ -3205,6 +3420,18 @@
       "SPEED0278-FOOTER: preamble, agent text and codex/… branch names on screen give no speed reading"
     ]
   },
+  "SSHLOCALE0334": {
+    "rev": "v0.27.18",
+    "outcome": "FAILS",
+    "failed": 2,
+    "passed": 0,
+    "failing": [
+      "SSHLOCALE0334: remote calls never send the Mac's LANG/LC_* (the WSL bash warned on every call and the start was refused as unreachable)",
+      "SSHLOCALE0334: only ssh's own failure",
+      "SSHLOCALE0334: remote calls never send the Mac's LANG/LC_* (the WSL bash warned on every call and the start was refused as unreachable)",
+      "SSHLOCALE0334: only ssh's own failure"
+    ]
+  },
   "SSHPROBE0299": {
     "rev": "v0.27.10",
     "outcome": "FAILS",
@@ -3216,6 +3443,16 @@
       "SSHPROBE0299: local auth timeout leaves login unknown without a cached sample",
       "SSHPROBE0299: slow remote auth marks cached capabilities stale while the host stays reachable",
       "SSHPROBE0299: dead mux rotates once, outages take two pings and recovery takes one"
+    ]
+  },
+  "STARTLOSS0334": {
+    "rev": "v0.27.18",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "STARTLOSS0334: no TASK.md state written during a normal claude start reads as a tmux loss before its window exists",
+      "STARTLOSS0334: no TASK.md state written during a normal claude start reads as a tmux loss before its window exists"
     ]
   },
   "STARTRESIDUE0328": {
@@ -3250,6 +3487,19 @@
     "failing": [
       "tests/watch-snapshot.test.ts",
       "tests/watch-snapshot.test.ts"
+    ]
+  },
+  "STATUSSCALE0341": {
+    "rev": "v0.27.19",
+    "outcome": "FAILS",
+    "failed": 3,
+    "passed": 0,
+    "failing": [
+      "STATUSSCALE0341: a status sweep lists the folder of an open task only when the folder changed",
+      "STATUSSCALE0341: the watch status child keeps the settled rows of closed tasks between passes",
+      "STATUSSCALE0341: a pass cut by its budget publishes every row: live windows read, the rest carried, and the next pass resumes at its cursor",
+      "STATUSSCALE0341: a status sweep lists the folder of an open task only when the folder changed",
+      "STATUSSCALE0341: the watch status child keeps the settled rows of closed tasks between passes"
     ]
   },
   "STATUSTASKS0333": {
@@ -3321,6 +3571,16 @@
       "through the CLI",
       "TMUXSNAP0294: status --tmux-line uses snapshot rows without querying tmux or migrating state",
       "TMUXSNAP0294: status --tmux-line marks old and missing snapshots without collecting status"
+    ]
+  },
+  "TRASHMAC0334": {
+    "rev": "v0.27.18",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "TRASHMAC0334: on macOS the residue of a failed start goes to ~/.Trash under a unique name even when osascript ends without a word",
+      "TRASHMAC0334: on macOS the residue of a failed start goes to ~/.Trash under a unique name even when osascript ends without a word"
     ]
   },
   "UPDATE0278-LINKS": {
@@ -3705,6 +3965,26 @@
       "WALLNOISE0279: a stage that stalls, recovers and stalls again is an event each time but one WALL note a day",
       "WALLNOISE0279: an auto-GC plan is posted to WALL only when it changes materially; byte drift is an event only",
       "WALLNOISE0279: an auto-GC plan is posted to WALL only when it changes materially; byte drift is an event only"
+    ]
+  },
+  "WALLNOISE0334": {
+    "rev": "v0.27.18",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WALLNOISE0334: a watch flapping around its limits posts one degraded notice to the WALL and one end notice with the duration",
+      "WALLNOISE0334: a watch flapping around its limits posts one degraded notice to the WALL and one end notice with the duration"
+    ]
+  },
+  "WATCHBLOCK0334": {
+    "rev": "v0.27.18",
+    "outcome": "FAILS",
+    "failed": 1,
+    "passed": 0,
+    "failing": [
+      "WATCHBLOCK0334: the parent that stops a stalled worker names the stages the worker reported last, in the log, journal and WALL",
+      "WATCHBLOCK0334: the parent that stops a stalled worker names the stages the worker reported last, in the log, journal and WALL"
     ]
   },
   "WATCHCWD0279": {

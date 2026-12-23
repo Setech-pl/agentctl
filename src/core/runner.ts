@@ -50,6 +50,11 @@ export interface Runner {
   copyFile(src: string, dest: string): Promise<void>;
   /** Move a file or directory (same file system). */
   rename(from: string, to: string): Promise<void>;
+  /**
+   * PROTECT0334: set a file's mode. Locally a system call, never a child process: a `chmod` command shared the start's command budget, and
+   * once a slow start lock had used it up the command failed before launch ("Cannot protect event script", MERGE-TRAIN-NC-3).
+   */
+  chmod(file: string, mode: number): Promise<void>;
   /** Delete a file or a directory with its contents (`agentctl gc` only; never a path it did not list). */
   remove(target: string): Promise<void>;
   /** Create `linkPath` pointing at `target`, replacing an existing symlink. */
@@ -65,6 +70,9 @@ export interface Runner {
  * The environment for a tmux command. tmux prints control characters (the tab in `-F '#{window_id}\t#{window_name}'`) and
  * non-ASCII window names as "_" unless a locale variable says UTF-8, and a notification click or a hook runs without any.
  */
+/** `0700` for 0o700: the spelling of the chmod command. */
+export const octalMode = (mode: number): string => mode.toString(8).padStart(4, '0');
+
 export function tmuxEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const locale = env.LC_ALL || env.LC_CTYPE || env.LANG || '';
   return /utf-?8/i.test(locale) ? env : { ...env, LC_ALL: 'en_US.UTF-8' };
@@ -78,6 +86,11 @@ export function tmuxEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
 export function gitEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   return env.LANGUAGE === 'en' ? env : { ...env, LANGUAGE: 'en' };
 }
+
+/** REMOTEIO0337: a command timer this late means the event loop was stalled, not that the command overran its budget. */
+export const TIMER_STALL_SLACK_MS = 1000;
+/** REMOTEIO0337: how long a late timer gives the pending I/O of the command before it stops the command. */
+export const TIMER_STALL_GRACE_MS = 1000;
 
 export class RealRunner implements Runner {
   readonly dryRun = false;
@@ -142,7 +155,20 @@ export class RealRunner implements Runner {
         }, opts.killGraceMs ?? 1000);
       };
       const abort = () => stop('interrupted');
-      const timeout = setTimeout(() => stop(`ETIMEDOUT after ${timeoutMs}ms`), timeoutMs);
+      // REMOTEIO0337 (prod 16.12: "host pc: sh failed: ETIMEDOUT after 20000ms" while the Mac watch tick was slow): after a stalled event
+      // loop the timers run before the I/O of a child that already ended, so a finished command was killed as timed out. A timer that
+      // fires more than TIMER_STALL_SLACK_MS late waits one short grace (at most 3 times) for the pending I/O before it stops the child.
+      let due = performance.now() + timeoutMs, rearms = 0;
+      const expire = (): void => {
+        if (performance.now() - due > TIMER_STALL_SLACK_MS && rearms < 3) {
+          rearms++;
+          due = performance.now() + TIMER_STALL_GRACE_MS;
+          timeout = setTimeout(expire, TIMER_STALL_GRACE_MS);
+          return;
+        }
+        stop(`ETIMEDOUT after ${timeoutMs}ms`);
+      };
+      let timeout = setTimeout(expire, timeoutMs);
       signal?.addEventListener('abort', abort, { once: true });
       const collect = (into: Buffer[], chunk: Buffer): void => {
         size += chunk.length;
@@ -193,6 +219,10 @@ export class RealRunner implements Runner {
   async rename(from: string, to: string): Promise<void> {
     fs.mkdirSync(path.dirname(to), { recursive: true });
     fs.renameSync(from, to);
+  }
+
+  async chmod(file: string, mode: number): Promise<void> {
+    await fs.promises.chmod(file, mode);
   }
 
   async remove(target: string): Promise<void> {
@@ -318,6 +348,10 @@ export class RecordingRunner implements Runner {
 
   async rename(from: string, to: string): Promise<void> {
     this.record(`mv ${shellLine(from, [])} ${shellLine(to, [])}`);
+  }
+
+  async chmod(file: string, mode: number): Promise<void> {
+    this.record(shellLine('chmod', [octalMode(mode), file]));
   }
 
   async remove(target: string): Promise<void> {

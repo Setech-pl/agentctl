@@ -31,10 +31,12 @@ describe('MATRIXUX02710: escalate is reachable by alias and task name, a rewrite
     for (const task of ['NC-ARCH-1', 'VS65-ARCHITECTURE', 'HEMS-AUDIT-2', 'DB-MIGRATION', 'DB-MIGRATE-3', 'X-ESCALATE']) assert.equal(inferClass(task), 'escalate', task);
     assert.equal(inferClass('NC-ARCHIVE-1'), 'feature', 'only whole words count');
     assert.equal(inferClass('NC-AUDIT-REVIEW'), 'review', 'review keeps its precedence');
+    // CLASSNAME0342: the class the name suggests never picks the order; class: escalate does.
     const inferred = resolveWith({ task: 'VS65-ARCH-1', agent: 'codex', model: 'gpt-6.3-astra', effort: 'high' });
-    assert.equal(order(inferred), 'gpt-6.3-astra/high', 'an astra order on an ARCH task is not rewritten');
-    const fromName = resolveWith({ task: 'VS65-AUDIT-1', agent: 'codex' });
-    assert.equal(order(fromName), 'gpt-6.3-astra/high', 'the inferred explicit class may run its restricted cell');
+    assert.equal(order(inferred), 'gpt-6.2-sol/medium', 'an ARCH task without class: is judged as feature');
+    assert.match(summarizeSpecs([inferred]).join('\n'), /the task name suggests class escalate; not applied.*Set class: escalate/);
+    const fromName = resolveWith({ task: 'VS65-AUDIT-1', agent: 'codex', class: 'escalate' });
+    assert.equal(order(fromName), 'gpt-6.3-astra/high', 'class: escalate runs its restricted cell');
   });
 
   it('MATRIXUX02710: a rewritten order that is the cell of another class names that class in the preview', () => {

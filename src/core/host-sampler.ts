@@ -19,6 +19,15 @@ export const HOST_SAMPLE_STALE_MS = 60_000;
  * sleep), or a listing in which every task window of the previous sample is missing at once.
  */
 export const HOST_ABSENCE_CONFIRM_MS = 60_000;
+/*
+ * REMOTEGONE0341 (WALL agentctl-931/932 on host pc: "okno zniknęło bez raportu" right after REVIEW-CLUTTER-PUSH-1, HEMS-2-PC-WSL-FIX-1,
+ * PC-WSL-CLEAN-1 and RC2-GATE-PC-1 started; each agent kept working and reported 30–60 min later): VANISH0331 confirmed an absence only
+ * for a window an earlier sample had seen. A new task's window had never been seen, so one sample without it recorded it gone at once:
+ * a sample taken while the start was still opening the window (the pc tmux server exits with its last window, so the first start of a
+ * batch also starts the server and the listing says "no server running"), or a listing with a dead window of an earlier attempt under
+ * the same name (remain-on-exit) before the new window ID was recorded. Now every absence is confirmed over HOST_ABSENCE_CONFIRM_MS,
+ * a window the server lists but cannot attribute is unknown, not absent, and a sample older than the window's launch says nothing.
+ */
 
 const inFlight = new Map<string, Promise<void>>();
 
@@ -28,7 +37,9 @@ export const hostSampleIdentity = (record: TaskRecord): string =>
 async function sampleHost(ctx: Context, host: string, records: readonly TaskRecord[]): Promise<void> {
   const { config, hosts, runner } = ctx;
   const at = runner.now();
-  const windows = await hosts.windows(false, records, host, true);
+  // AMBIGUOUS0333: every name the server listed, also windows it could not attribute to a task.
+  const listed = new Set<string>();
+  const windows = await hosts.windows(false, records, host, true, listed);
   const connection = hosts.connection(host);
   if (connection.unreachable || runner.now() < connection.retryAt || ctx.config !== config) return;
 
@@ -36,8 +47,6 @@ async function sampleHost(ctx: Context, host: string, records: readonly TaskReco
   const byWindow = new Map(windows.map(info => [info.plain, info]));
   const updates = new Map<string, HostTaskSample>();
   const previous = hosts.sampledTasks(host) ?? {};
-  const seenBefore = records.filter(record => previous[record.window]?.window && previous[record.window]!.identity === hostSampleIdentity(record));
-  const conclusive = connection.listing?.answered === true && connection.listing.at >= at && (seenBefore.length === 0 || seenBefore.some(record => byWindow.has(record.window)));
   let next = 0;
   // Limit concurrent transfers and keep successful observations independent of a failed read on the same host.
   await Promise.all(Array.from({ length: Math.min(4, records.length) }, async () => {
@@ -46,10 +55,15 @@ async function sampleHost(ctx: Context, host: string, records: readonly TaskReco
         if (!await syncRemoteOnce(ctx, record)) continue;
         const info = byWindow.get(record.window);
         const before = previous[record.window];
-        if (!info && !conclusive && before?.window && before.identity === hostSampleIdentity(record)) {
-          const since = before.absentSince ?? at;
-          // Unknown, not vanished: keep the last window and screen (with their age) until the absence is confirmed.
-          if (at - since < HOST_ABSENCE_CONFIRM_MS) { updates.set(record.window, { ...before, absentSince: since }); continue; }
+        if (!info) {
+          const identity = hostSampleIdentity(record);
+          const same = before?.identity === identity ? before : undefined;
+          const since = same?.absentSince ?? at;
+          // Unknown, not vanished: keep the last window and screen (with their age), or no window yet, until the absence is confirmed.
+          if (listed.has(record.window) || at - since < HOST_ABSENCE_CONFIRM_MS) {
+            updates.set(record.window, { ...(same?.window ? same : { at, identity }), absentSince: since });
+            continue;
+          }
         }
         let screen: Capture | undefined;
         if (info && info.exitCode === undefined) {

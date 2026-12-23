@@ -362,16 +362,18 @@ describe('board: running effects', () => {
   }
   const plain = (r: RecordingRunner): string[] => r.commands.map((c) => c.replaceAll("'", ''));
 
-  it('switch inside tmux selects the window and switches the client; outside it explains', async () => {
+  it('switch inside tmux selects the window and switches the client; outside it copies the attach command (BOARDATTACH0334)', async () => {
     const { runner, config } = setup('ef1');
     const ok = await runBoardEffect(runner, config, { type: 'switch', task: 'NC-1', window: 'nc-1' }, { insideTmux: true });
     assert.equal(ok.level, 'info');
     assert.deepEqual(plain(runner), ['tmux select-window -t @1', 'tmux switch-client -t =agentctl']);
     const outside = setup('ef1b');
     const no = await runBoardEffect(outside.runner, outside.config, { type: 'switch', task: 'NC-1', window: 'nc-1' }, { insideTmux: false });
-    assert.equal(no.level, 'error');
-    assert.match(no.text, /agentctl attach NC-1/);
-    assert.deepEqual(outside.runner.commands, []);
+    // A runner that finds every tool: the first clipboard tool of this platform takes the command; nothing goes to tmux.
+    assert.equal(no.level, 'info');
+    assert.match(no.text, /Not inside tmux: copied "agentctl attach NC-1"/);
+    assert.equal(outside.runner.commands.length, 1);
+    assert.equal(outside.runner.calls[0]?.input, 'agentctl attach NC-1');
   });
 
   it('send pastes into the window (found by ID despite the icon) and logs it in TASK.md', async () => {

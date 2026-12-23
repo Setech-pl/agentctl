@@ -63,7 +63,7 @@ import { inspectReport } from './report-state.ts';
 import { secretRedactor } from './secret-redaction.ts';
 import { randomUUID } from 'node:crypto';
 import { readVerdict } from './verdict.ts';
-import { collectStatus } from './status.ts';
+import { collectStatus, statusCollectStats } from './status.ts';
 import type { StatusCollectStats, StatusRow } from './status.ts';
 import type { TaskState } from './state.ts';
 import { decorateName } from './icons.ts';
@@ -100,12 +100,24 @@ export interface WatchEvent {
   duplicate?: boolean;
 }
 
+/**
+ * STATUSSCALE0341: the budget of one status pass that has the last rows to fall back on: half the interval, at most half a stage budget, so
+ * snapshot preparation still fits into the publication cycle (interval * 750 ms).
+ */
+export function statusPassBudget(intervalS: number): number {
+  return Math.max(1000, Math.min(WATCH_STEP_TIMEOUT_MS / 2, intervalS * 500));
+}
+
 /** What the watcher remembers between ticks. */
+/** DISPATCH0339: the parts of the "task delivery and reports" pass, in order. */
+const DELIVERY_PHASES = ['delivery', 'prompt queues', 'report outputs'] as const;
+type DeliveryPhase = (typeof DELIVERY_PHASES)[number];
+
 export class WatchMemory {
   readonly tasks = new Map<string, Seen>();
   started = false;
   readonly steps: WatchSteps;
-  /** WATCHOVERLOAD0328: stage timeouts and memory pressure; sheds optional stages and holds local starts while overloaded. */
+  /** WATCHOVERLOAD0328: stage timeouts and memory pressure; sheds optional stages while overloaded (never dispatch: QUEUESTARVE0337). */
   readonly load = new WatchLoad();
   constructor(observe?: WatchStepObserver) {
     this.steps = new WatchSteps(observe);
@@ -114,6 +126,8 @@ export class WatchMemory {
   statusSweep?: { config: GlobalConfig; rows: StatusRow[] } | undefined;
   statusSample?: Promise<StatusRow[]> | undefined;
   statusStats?: StatusCollectStats | undefined;
+  /** STATUSSCALE0341: the task the next status pass starts at, after a pass its budget cut. */
+  statusCursor?: string | undefined;
   diskSample?: Promise<DiskReport> | undefined;
   diskReading?: {config: GlobalConfig; report: DiskReport};
   snapshot?: Record<string, unknown>;
@@ -128,6 +142,10 @@ export class WatchMemory {
   /** Queued tasks this watcher is in the middle of starting. */
   readonly queue = new QueueMemory();
   admission?: Promise<void>;
+  /** DISPATCH0339: a second queue run asked for while one is still running; it follows that run (one at a time, never dropped). */
+  admissionFollowUp = false;
+  /** DISPATCH0339: where the last budget cut stopped the pass of "task delivery and reports"; the next tick resumes there. */
+  deliveryCursor?: { phase: DeliveryPhase; key: string };
   readonly maintenance = new Set<Promise<void>>();
   readonly stopHostSamples = new AbortController();
   readonly launchHealth = new LaunchHealthMemory();
@@ -405,8 +423,8 @@ async function noteLoad(ctx: Context, memory: WatchMemory): Promise<void> {
     ctx.out(text);
     if (!ctx.runner.dryRun) await ctx.runner.appendFile(watchLogPath(ctx), `${new Date(now).toISOString()}  ${text}\n`).catch(() => undefined);
   };
-  if (change === 'entered') await log(`watch: przeciążenie (${memory.load.reason}); etapy dodatkowe (${[...SHED_LIST].join(', ')}) rzadziej, nowe lokalne starty wstrzymane`);
-  if (change === 'left') await log('watch: przeciążenie minęło; wszystkie etapy w każdym cyklu, starty wznowione');
+  if (change === 'entered') await log(`watch: przeciążenie (${memory.load.reason}); etapy dodatkowe (${[...SHED_LIST].join(', ')}) rzadziej; kolejka i starty działają dalej`);
+  if (change === 'left') await log('watch: przeciążenie minęło; wszystkie etapy w każdym cyklu');
   if (!ctx.runner.dryRun && (change || memory.load.since !== undefined)) await saveWatchLoad(ctx.config, memory.load.summary(now)).catch(error => ctx.out(`watch load: ${errorMessage(error)}`));
 }
 
@@ -432,17 +450,33 @@ async function watchTickStages(ctx: Context, memory: WatchMemory, notifier: Noti
   const allRows = () => processed ?? observed;
   const activeRows = () => allRows()?.filter(r => !r.closed && !r.cancelled);
   const inventory = () => memory.inventory(ctx);
+  // STATUSSCALE0341 (release gate 0.27.20: status collection 17.9 s at load1 41; prod 22.12: "dane sprzed 101 min – pominięty etap: status
+  // collection"): once there are published rows, a status pass has a budget of its own, well inside the stage's and the publication's.
+  // What it does not reach keeps its last row and the next pass resumes there, so the stage publishes fresh rows in every tick instead of
+  // being skipped while one sweep of every task runs past the budget.
+  const passBudget = statusPassBudget(ctx.config.watch.interval);
   const collect = async () => {
+    const previous = memory.rows;
     if (isolated) {
-      return memory.statusSample ??= watchMaintenance(ctx, {kind: 'status'}, 90_000, options.signal)
-        .then(sample => { memory.statusStats = sample.stats; return sample.rows; })
+      const partial = previous ? {budgetMs: passBudget, previous, cursor: memory.statusCursor} : undefined;
+      return memory.statusSample ??= watchMaintenance(ctx, {kind: 'status', ...(partial ? {partial} : {})}, 90_000, options.signal)
+        .then(sample => { memory.statusStats = sample.stats; memory.statusCursor = sample.stats?.cursor; return sample.rows; })
         .finally(() => { memory.statusSample = undefined; });
     }
     if (memory.closedConfig !== ctx.config) {
       memory.closedConfig = ctx.config;
       memory.closedRows = new WeakMap();
     }
-    return collectStatus(ctx, {progress: false, archived: false, verifyWatchLoss: true, remoteCachedOnly: true, records: {current: (await statusInventory()).current, archived: []}, watchClosedRows: memory.closedRows});
+    // Wall time, like the child's budget: the stage's step clock stays the stage's own (a pass never carries before STATUS_CHUNK reads).
+    const budget = new AbortController();
+    const timer = previous ? setTimeout(() => budget.abort(), passBudget) : undefined;
+    timer?.unref?.();
+    try {
+      const rows = await collectStatus(ctx, {progress: false, archived: false, verifyWatchLoss: true, remoteCachedOnly: true, records: {current: (await statusInventory()).current, archived: []}, watchClosedRows: memory.closedRows,
+        ...(previous ? {partial: {signal: budget.signal, previous, cursor: memory.statusCursor}} : {})});
+      if (previous) memory.statusCursor = statusCollectStats()?.cursor;
+      return rows;
+    } finally { clearTimeout(timer); }
   };
   // Start both stores together. The recovery stage joins the same in-flight current-store scan.
   const inventoryReady = isolated ? undefined : inventory();
@@ -478,7 +512,8 @@ async function watchTickStages(ctx: Context, memory: WatchMemory, notifier: Noti
   stage('launch health', signal => checkLaunchHealth(ctx, memory.launchHealth, notifier, options.self, signal));
   // Admission observes slots and named dependencies. Full status and report processing are optional for it.
   stage('host yield', () => reconcileHostYield(ctx));
-  stage('queue', () => queueTick(ctx, memory.queue, notifier, { self: options.self, signal: options.signal, log: startLog, acceptedWrites: false }),
+  // QUEUESTARVE0337: dispatch runs every tick, also while overloaded, within the stage budget (its signal); only notices are shed.
+  stage('queue', signal => queueTick(ctx, memory.queue, notifier, { self: options.self, signal: options.signal, budget: signal, degraded: memory.load.since !== undefined, log: startLog, acceptedWrites: false }),
     ...options.writeLoop ? [] : ['accepted MCP writes']);
   stage('WALL maintenance', () => maintainWall(ctx));
   // RETAIN0291: closed tasks older than watch.archive_after_h leave the state folder once an hour, so every tick reads only live work.
@@ -531,15 +566,30 @@ async function watchTickStages(ctx: Context, memory: WatchMemory, notifier: Noti
     if (signal.aborted) memory.statusSweep = { config, rows };
     else memory.rows = observed = rows;
   });
+  // DISPATCH0339: prompt delivery, prompt queues and report outputs run in every tick. Without this tick's status rows (status collection
+  // cut or still running) they work from the last complete rows; a budget that runs out stops the pass at its next item, and the next
+  // tick resumes the pass there (memory.deliveryCursor) instead of starting again at the first task.
   stage('task delivery and reports', async signal => {
-    if (!observed && !isolated) return;
-    let allRows = observed ?? [];
-    if (observed && await autoClosePulled(ctx, allRows)) allRows = await collect();
+    const fresh = observed;
+    const base = fresh ?? memory.rows;
+    if (!base && !isolated) return;
+    let allRows = base ?? [];
+    if (fresh && await autoClosePulled(ctx, allRows)) allRows = await collect();
     const inventory = await memory.launchHealth.records.current(ctx.config, ctx.runner.now());
     const records = new Map(inventory.map(record => [record.window, record]));
+    const resume = memory.deliveryCursor;
+    memory.deliveryCursor = undefined;
+    // The items of `phase` this tick: all of them, or (resuming) those from the item the last cut stopped at.
+    const pass = <T>(phase: DeliveryPhase, items: T[], key: (item: T) => string): T[] => {
+      if (!resume || resume.phase !== phase) return items;
+      const at = items.findIndex(item => key(item) === resume.key);
+      return at < 0 ? items : items.slice(at);
+    };
+    const runs = (phase: DeliveryPhase) => !resume || DELIVERY_PHASES.indexOf(phase) >= DELIVERY_PHASES.indexOf(resume.phase);
+    const cut = (phase: DeliveryPhase, key: string) => { memory.deliveryCursor = { phase, key }; };
     let changed = false;
-    for (const row of allRows) {
-      if (signal.aborted) break;
+    if (runs('delivery')) for (const row of pass('delivery', allRows, row => row.windowName)) {
+      if (signal.aborted) return cut('delivery', row.windowName);
       const record = !row.closed && !row.cancelled && !row.archived ? records.get(row.windowName) : undefined;
       if (row.tmuxLost || row.launchExit || row.state === 'host-unreachable') continue;
       let delivery = record?.promptDelivery;
@@ -559,12 +609,13 @@ async function watchTickStages(ctx: Context, memory: WatchMemory, notifier: Noti
         if (result !== 'pending') changed = true;
       }
     }
-    if (signal.aborted) return;
-    if (changed) allRows = await collect();
+    if (signal.aborted) return cut('prompt queues', '');
+    // A fresh sweep after a delivery only when this tick has its own rows: the fallback rows are the last complete ones, kept as they are.
+    if (changed && fresh) allRows = await collect();
     const byWindow = new Map(allRows.map(row => [row.windowName, row.state]));
     const current = changed ? await memory.launchHealth.records.current(ctx.config, ctx.runner.now()) : inventory;
-    for (const record of current) {
-      if (signal.aborted) break;
+    if (runs('prompt queues')) for (const record of pass('prompt queues', current, record => record.window)) {
+      if (signal.aborted) return cut('prompt queues', record.window);
       if (record.closed || record.cancelled || record.host && ctx.hosts.connection(record.host).unreachable) continue;
       // Avoid opening the shared start lock for inactive FIFOs. Drain revalidates under the lock.
       const pending = record.pendingPrompt && record.promptDelivery !== 'sent';
@@ -572,20 +623,21 @@ async function watchTickStages(ctx: Context, memory: WatchMemory, notifier: Noti
         await drainPromptQueue(ctx, record.window, byWindow.get(record.window));
       }
     }
-    if (!observed) return;
+    if (signal.aborted) return cut('report outputs', '');
+    if (!base) return;
     // A waiting agent may have written its report somewhere else than the spec says: record a candidate without changing the execution state.
-    if (!isolated && !signal.aborted && await syncWaitingReports(ctx, allRows, records, signal)) allRows = await collect();
+    if (fresh && !isolated && !signal.aborted && await syncWaitingReports(ctx, allRows, records, signal)) allRows = await collect();
     const ready = new Set(allRows.filter(row => row.state === 'report-ready').map(row => row.task));
     const byTask = new Map(allRows.map(row => [row.task, row]));
-    for (const record of current) {
-      if (signal.aborted) break;
+    for (const record of pass('report outputs', current, record => record.window)) {
+      if (signal.aborted) return cut('report outputs', record.window);
       const row = byTask.get(record.task);
       const signature = row?.reportSignature;
       if (!signature || row.report !== 'yes' || !(ready.has(record.task) || record.closed || record.cancelled) || memory.journaledReports.get(record) === signature) continue;
       await journalOutputs(ctx, record);
       if (row.outputs_pending !== true && !signal.aborted) memory.journaledReports.set(record, signature);
     }
-    if (!signal.aborted) {
+    if (!signal.aborted && fresh) {
       await memory.transitionJournal.capture(ctx, allRows);
       memory.rows = processed = allRows;
     }
@@ -754,8 +806,20 @@ async function watchTickStages(ctx: Context, memory: WatchMemory, notifier: Noti
   const priority = memory.steps.priority(stages);
   if (options.backgroundStarts) {
     const nextTurn = new Promise<void>(resolve => setImmediate(resolve));
-    if (!memory.admission) memory.admission = nextTurn.then(() => execute('queue')).catch(error => ctx.out(errorMessage(error))).finally(() => { memory.admission = undefined; });
-    else for (const name of ['accepted MCP writes', 'queue']) memory.steps.busy(name);
+    // DISPATCH0339: a queue run still going (a slow tick) gets one follow-up run of this tick's dispatch, not a skip.
+    const admit = (): Promise<void> => execute('queue').catch(error => ctx.out(errorMessage(error)));
+    const track = (work: Promise<void>): void => {
+      const tracked: Promise<void> = work.finally(() => { if (memory.admission === tracked) memory.admission = undefined; });
+      memory.admission = tracked;
+    };
+    if (!memory.admission) track(nextTurn.then(admit));
+    else {
+      memory.steps.busy('accepted MCP writes');
+      if (!memory.admissionFollowUp) {
+        memory.admissionFollowUp = true;
+        track(memory.admission.then(() => { memory.admissionFollowUp = false; return admit(); }));
+      }
+    }
     if (!options.safeMode && !isolated) void disk().catch(() => undefined);
     const foreground = new Set(['status collection', 'snapshot preparation', 'degraded snapshot', 'state write recovery event']);
     // STATUSJSON0288: the short interval-based publication budget only protects readers that already have a complete snapshot to retain

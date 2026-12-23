@@ -89,7 +89,7 @@ A=(env AGENTCTL_HOME="$DEV_HOME" node "$DEV/dist/bin/agentctl.js")
 
 if [ "$RESTART" = 1 ]; then
   "${A[@]}" watch --tmux --restart
-  "${A[@]}" board --tmux --restart
+  "${A[@]}" board --tmux --restart </dev/null
 fi
 
 # podpowiedź: narzędzia zapisu MCP, których brakuje w mcp.allow dev

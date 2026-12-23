@@ -132,10 +132,12 @@ export interface ResolvedSpec {
   switchedBy?: 'flag' | 'limit';
   /** The task class (data/model-matrix.yaml) the model/effort came from. */
   class?: string;
-  /** The class the model matrix judged the order by: `class:` or, without it, the class inferred from the task name. */
+  /** The class the model matrix judged the order by: `class:`, without it `review` for a spec with `review_of`, else `feature`. */
   modelClass?: string;
-  /** `modelClass` came from the task name (shown in the preview). */
+  /** `modelClass` did not come from `class:` (review_of or the default feature; shown in the preview of an enforcing provider). */
   classInferred?: boolean;
+  /** CLASSNAME0342: the class the task name suggests, when it is not the class that runs: a preview warning only, never the model or effort. */
+  nameClass?: string;
   /** The order was outside the matrix of an enforcing provider, or named a banned model, and was rewritten: "model/effort" before and after; `banned`: the glob that banned it. */
   matrixRewrite?: { from: string; to: string; banned?: string; classHint?: string };
   /** `model_pin: true` kept an order that is outside the matrix. */
@@ -513,7 +515,10 @@ function resolveSpecIn(raw: RawSpec, ctx: ResolveContext, placementOnly: boolean
   const orderedModel = specModel ?? classCell?.model ?? project?.defaults.model ?? config.defaults.model ?? 'default';
   const orderedEffort = specEffort ?? classCell?.effort ?? project?.defaults.effort ?? config.defaults.effort ?? 'high';
   // MODEL-MATRIX v1.9: an enforcing provider (codex by default) runs the class cell; `model_pin: true` keeps an order outside it.
-  const modelClass = specClass === 'perf' ? undefined : specClass ?? (reviewOf ? 'review' : task ? inferClass(task) : undefined);
+  // CLASSNAME0342 (prod 21–22.12: CITY-SCREENS-SMOKE-1 ran gpt-6-luna as class smoke): a class read from the task name never picks the
+  // model or effort. Without `class:` the matrix judges the order as feature (review with review_of); the name's class is only a warning.
+  const nameClass = specClass === undefined && !reviewOf && task ? inferClass(task) : undefined;
+  const modelClass = specClass === 'perf' ? undefined : specClass ?? (reviewOf ? 'review' : task ? 'feature' : undefined);
   const enforced = agent ? config.providersConfig?.[agent]?.enforceMatrix ?? ENFORCE_MATRIX_DEFAULT[agent] : false;
   const decision = agent && modelClass ? enforceOrder({ agent, model: orderedModel, effort: orderedEffort, class: modelClass, inferred: !specClass, enforce: enforced, pin: h.model_pin === true, matrix: dispatch }) : undefined;
   // Banned models (providers_config.<p>.banned_models; codex: gpt-6-astra, gpt-6.1-astra, gpt-6.2-astra) are always replaced by the
@@ -533,9 +538,8 @@ function resolveSpecIn(raw: RawSpec, ctx: ResolveContext, placementOnly: boolean
   if (effortMapping.warning) classWarnings.push(effortMapping.warning);
   // Restricted models (k3.1-pro*, gpt-6*-astra): an explicit `model:` or an explicit-only class, never a default.
   if (agent && (specModel === undefined || decision?.rewrittenFrom || banned) && explicitOnlyModel(agent, model)) {
-    // MATRIXUX02710: an explicit-only class inferred from the task name (ARCH, AUDIT, MIGRATION…) is as deliberate as `class: escalate`.
-    const inferredExplicit = decision !== undefined && !banned && decision.model === model && matrixClass(decision.class, dispatch)?.explicit === true;
-    const fromExplicitClass = (matrixEntry?.explicit === true && classCell?.model === model) || inferredExplicit;
+    // CLASSNAME0342: only `class:` makes an explicit-only cell deliberate; a class the task name suggests (ARCH, AUDIT…) no longer does.
+    const fromExplicitClass = (matrixEntry?.explicit === true && classCell?.model === model) || (decision !== undefined && !banned && decision.model === model && specClass !== undefined && matrixClass(decision.class, dispatch)?.explicit === true);
     if (!fromExplicitClass) p.add(`${agent} ${model} runs only with an explicit model: in the spec, or from an explicit-only class (${classNames().filter((n) => matrixClass(n)?.explicit).join(', ')}); it came from ${matrixEntry ? `class ${matrixEntry.name}` : 'the configured defaults'}`);
   }
 
@@ -708,6 +712,7 @@ function resolveSpecIn(raw: RawSpec, ctx: ResolveContext, placementOnly: boolean
   if (modelClass) spec.modelClass = modelClass;
   // The inferred class decides something (and is shown) only where the provider enforces the matrix; it is recorded either way.
   if (modelClass && !specClass && enforced) spec.classInferred = true;
+  if (nameClass && modelClass && nameClass !== modelClass) spec.nameClass = nameClass;
   if (banned) spec.matrixRewrite = { from: `${orderedModel}/${orderedEffort}`, to: `${banned.model}/${banned.effort}`, banned: banned.glob };
   else if (decision?.rewrittenFrom) {
     // MATRIXUX02710: an ordered model that is the cell of another class (gpt-6.3-astra: escalate) names that class in the preview.

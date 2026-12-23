@@ -7,9 +7,10 @@ import { PATTERN_FLAGS } from './config.ts';
 import { tmuxLoss, WINDOW_GONE } from './tmux-loss.ts';
 import { expectedStartClosure, inLaunchGrace, launchExitText, legacyLaunch, readLaunchExit, saveLaunchTail } from './start-failure.ts';
 import type { LaunchExit } from './start-failure.ts';
+import { pendingStarts } from './start-lock.ts';
 import { readQueue } from './queue.ts';
 import { provider, matchesProviderCommand, isProviderLauncher } from './providers/registry.ts';
-import { atomicWriteFile, stateWriteFailure } from './atomic-file.ts';
+import { atomicWriteFileAsync, stateWriteFailure } from './atomic-file.ts';
 import { pollCacheGet, pollCacheSet } from './poll-cache.ts';
 import { fileVersion } from './file-version.ts';
 import { cachedRequest } from './response-budget.ts';
@@ -23,6 +24,7 @@ import { sessionQuestion } from './codex-question.ts';
 import { menuOptionLines } from './answer.ts';
 import { findCandidates, shortPath } from './report-detect.ts';
 import fs from 'node:fs';
+import { createHash } from 'node:crypto';
 import type { Context } from './context.ts';
 import { formatModelEffort } from './equivalents.ts';
 import { syncMirror } from './mirror.ts';
@@ -179,7 +181,7 @@ export interface CollectOptions {
   /** Use one local tmux activity sample to reuse settled screens. */
   watchPanes?: boolean;
   /** Watch retains settled closed rows until their header or report changes. */
-  watchClosedRows?: WeakMap<TaskRecord, { version: string; row: StatusRow }>;
+  watchClosedRows?: ClosedRowCache;
   /** Board refresh uses remote samples published by watch. */
   remoteCachedOnly?: boolean;
   /** WATCHHOST0279: how long one collection waits for the remote mirrors (report, receipts) before it goes on with the last copies. */
@@ -205,6 +207,33 @@ export interface CollectOptions {
   shallowClosed?: boolean;
   /** false: no rows for windows without a state file. A caller that passes a subset of `records` wants those records only: every other task's window would look like an orphan and be captured (P93b). */
   orphans?: boolean;
+  /**
+   * STATUSSCALE0341: a bounded pass. Live windows are read first, then the other tasks from `cursor` (where the last cut pass stopped)
+   * round the list. Once `signal` has aborted, a task whose window is not live keeps its row from `previous` (the rows published last)
+   * instead of being read again; tasks without a previous row and at least STATUS_CHUNK other tasks are still read, so a pass always
+   * moves on and every row is read again within a few passes. statusCollectStats() says how many rows were carried and where to resume.
+   */
+  partial?: { signal: AbortSignal; previous: readonly StatusRow[]; cursor?: string | undefined };
+}
+
+/** The settled rows of closed tasks, by record (watch memory: a WeakMap) and report version. */
+export interface ClosedRowCache {
+  get(record: TaskRecord): { version: string; row: StatusRow } | undefined;
+  set(record: TaskRecord, value: { version: string; row: StatusRow }): void;
+}
+
+/**
+ * STATUSSCALE0341: the closed-row cache of the watch's status child, which lives for one pass. A WeakMap of its own records was empty in
+ * every pass, so every closed task was read again in every tick. The row is kept in the poll cache (persisted between passes) under the
+ * content of the record, so a changed header still reads the task again.
+ */
+export function persistentClosedRows(stateDir: string): ClosedRowCache {
+  const key = (record: TaskRecord) => `closed-row:${stateDir}:${record.window}`;
+  const version = (record: TaskRecord) => createHash('sha1').update(JSON.stringify(record)).digest('base64url');
+  return {
+    get: record => pollCacheGet<{ version: string; row: StatusRow }>(key(record), version(record)),
+    set: (record, value) => pollCacheSet(key(record), version(record), value),
+  };
 }
 
 const idleObservations = new Map<string, { working: boolean; idle: number; attempt: string; observedWork: boolean; workStopAt?: string }>();
@@ -219,7 +248,11 @@ const nativeScreens = new Map<string, { identity: string; key: string; at: numbe
 export const NATIVE_SCREEN_MAX_AGE_MS = 60_000;
 
 /** The cost of the last collection: wall time, captures made and captures the session files made unnecessary. */
-export interface StatusCollectStats { at: number; pollMs: number; windows: number; captures: number; reused: number; registry: number }
+export interface StatusCollectStats {
+  at: number; pollMs: number; windows: number; captures: number; reused: number; registry: number;
+  /** STATUSSCALE0341: rows of a cut pass kept from the previous rows, and the task the next pass starts at. */
+  carried?: number; cursor?: string;
+}
 let lastStats: StatusCollectStats | undefined;
 export const statusCollectStats = (): StatusCollectStats | undefined => lastStats;
 
@@ -262,6 +295,7 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
   let verifiedWindows: ReturnType<typeof ctx.localTmux.windows> | undefined;
   const live = new Set(infos.filter(w => w.exitCode === undefined).map(w => w.plain));
   let queuedStarts: Set<string> | undefined;
+  let startingTasks: Set<string> | undefined;
   const rows: StatusRow[] = [];
   const refBatch = statusRefBatch(runner, opts.watchPanes);
   const openReports: { record: TaskRecord; row: StatusRow }[] = [];
@@ -323,16 +357,48 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
   const captures = new Map(markers && records.filter(({record}) => !record.host && live.has(record.window))
     .map(({record}) => [record, captureLocal(record)] as const));
   let sinceYield = 0;
-  for (const { source, record, archived } of records) {
+  // STATUSSCALE0341: the order of a bounded pass (live windows, then the rest from the cursor round the list); rows keep the record order.
+  const partial = opts.partial;
+  const previousRows = partial ? new Map(partial.previous.map(row => [row.windowName, row])) : undefined;
+  let order = records.map((_, index) => index);
+  if (partial) {
+    const first = order.filter(index => !records[index]!.archived && live.has(records[index]!.record.window));
+    const rest = order.filter(index => records[index]!.archived || !live.has(records[index]!.record.window));
+    const cursor = partial.cursor;
+    const start = cursor === undefined ? 0 : Math.max(0, rest.findIndex(index => records[index]!.record.window >= cursor));
+    order = [...first, ...rest.slice(start), ...rest.slice(0, start)];
+  }
+  const firstLive = new Set(partial ? order.filter(index => !records[index]!.archived && live.has(records[index]!.record.window)) : []);
+  const rank = new Map<StatusRow, number>();
+  let rankedTo = 0, rankIndex = -1, readOthers = 0, carried = 0, resumeAt: string | undefined;
+  const rankRows = () => { for (; rankedTo < rows.length; rankedTo++) rank.set(rows[rankedTo]!, rankIndex); };
+  const observationWrites: Promise<void>[] = [];
+  for (const index of order) {
+    rankRows();
+    rankIndex = index;
+    const { source, record, archived } = records[index]!;
     // The synchronous sections of this loop are long with hundreds of archived tasks; yield so keys interleave.
     if (++sinceYield >= STATUS_CHUNK) {
       sinceYield = 0;
       await new Promise((resolve) => setImmediate(resolve));
     }
     if (!archived) knownWindows.add(record.window);
+    if (partial && !firstLive.has(index)) {
+      const kept = previousRows!.get(record.window);
+      if (kept && partial.signal.aborted && readOthers >= STATUS_CHUNK) {
+        resumeAt ??= record.window;
+        carried++;
+        rows.push({ ...kept });
+        continue;
+      }
+      readOthers++;
+    }
     const remoteWatch = record.host && opts.remoteCachedOnly && !archived && !record.closed && !record.cancelled;
     const hostSample = remoteWatch ? sampledTasks.get(record.window) : undefined;
-    const awaitingSample = remoteWatch && !hostSample;
+    // REMOTEGONE0341: a sample without the window says nothing about it while the absence is unconfirmed, or when it was taken before
+    // the window was opened (launch_at is written right after tmux opened it).
+    const unseen = hostSample && !hostSample.window && (hostSample.absentSince !== undefined || (record.launchAt !== undefined && Date.parse(record.launchAt) >= hostSample.at));
+    const awaitingSample = remoteWatch && (!hostSample || !!unseen);
     let unreachable = !!record.host && !record.closed && !record.cancelled && !archived && ctx.hosts.connection(record.host).unreachable;
     // Lack of a listing for this attempt is not evidence that its window vanished.
     let alive = live.has(record.window) && !awaitingSample || unreachable || !!(awaitingSample && record.started);
@@ -351,6 +417,14 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
       if (!record.launchAt && !record.repos.some(repo => fs.existsSync(repo.worktree))) continue;
       queuedStarts ??= new Set(readQueue(config).filter(e => e.status !== 'failed').map(e => e.task));
       if (queuedStarts.has(record.task)) continue;
+    }
+    // LAUNCHGAP0339 (release 0.27.20, live-phone LP-4): TASK.md says `launching` (STARTLOSS0334) before tmux opens the window. Until the
+    // start writes launch_at, a missing window of a start whose live process still holds its reservation is a start in progress, not a
+    // window that vanished: without this the row fell through to "dead", the watch said "okno zniknęło bez raportu" and the phone got it
+    // ahead of the report. The starter owns the display meanwhile (as the queue does for a queued start).
+    if (!alive && record.started && record.promptDelivery === 'launching' && !record.launchAt && !record.cancelled && !record.closed && !archived) {
+      startingTasks ??= new Set(pendingStarts(config).map(start => start.task));
+      if (startingTasks.has(record.task)) continue;
     }
     // Closed, cancelled or archived and not live: the board only counts them (unless a section is expanded), so the
     // prompt queue, the outputs and the tokens are not collected for them. Everything that decides the state stays.
@@ -504,7 +578,12 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
     if (!historical && !opts.cachedOnly && !reportState.exists && (state === 'waiting' || !alive)) reportCandidate = candidates()[0]?.file;
     if (!historical) idleObservations.set(observationKey, observation);
     // STATUS0275-FSYNC: an unchanged observation is not written (and fsynced) again on every collection of every live window.
-    if (release) { try { const text = JSON.stringify(observation); if (text !== storedObservation) atomicWriteFile(observationFile, text); } catch { /* observation persistence is best effort */ } finally { release(); } }
+    // STATUSSCALE0341: the write (and its fsync) runs on the threadpool, in parallel with the other windows; the lock is held until it ends.
+    if (release) {
+      const unlock = release, text = JSON.stringify(observation);
+      if (text === storedObservation) unlock();
+      else observationWrites.push(atomicWriteFileAsync(observationFile, text).catch(() => { /* observation persistence is best effort */ }).finally(unlock));
+    }
     // SPEED0277-GUARD: a task outside providers_config.<p>.allowed_speeds (codex: [standard]) needs attention and holds that provider's starts on its host.
     const allowedSpeed = alive && !unreachable && !historical && screenRead ? allowedSpeeds(config, record.agent) : undefined;
     const speed = allowedSpeed ? (opts.cachedOnly ? (record.agent === 'codex' ? speedFromScreen(screenText) : undefined) : observeSpeed(config, record, screenText, runner.now())) : undefined;
@@ -615,11 +694,13 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
       historical.set(source, {version: reportVersion, row: rows.at(-1)!});
     }
   }
+  rankRows();
+  if (partial) rows.sort((a, b) => rank.get(a)! - rank.get(b)!);
   const openOutputs = Promise.all(openReports.map(async ({ record, row }) => {
     const data = await readOutputs(ctx, record, { checkRef: refBatch.check });
     Object.assign(row, data, { decisionsCount: data.outputs?.decisions.length ?? 0, actionsCount: data.outputs?.actions.length ?? 0 });
   }));
-  await Promise.all([openOutputs, refBatch.run()]);
+  await Promise.all([openOutputs, refBatch.run(), ...observationWrites]);
   // Windows of the session that agentctl has no state file for: never skipped silently.
   for (const window of opts.orphans === false ? [] : [...live].sort()) {
     if (window === WATCH_WINDOW || window === BOARD_WINDOW || window === MANAGER_WINDOW || knownWindows.has(window)) continue;
@@ -682,7 +763,8 @@ export async function collectStatus(ctx: Context, opts: CollectOptions = {}): Pr
     for (const row of rows) row.tokens = tokens.get(row.task) ?? null;
   }
   attachCollisions(rows, config.collisions.ignore, config.collisions.enabled);
-  lastStats = { at: runner.now(), pollMs: Date.now() - collectStarted, windows: stats.windows, captures: stats.captures, reused: stats.reused, registry: [...registries.values()].reduce((n, r) => n + r.size, 0) };
+  lastStats = { at: runner.now(), pollMs: Date.now() - collectStarted, windows: stats.windows, captures: stats.captures, reused: stats.reused, registry: [...registries.values()].reduce((n, r) => n + r.size, 0),
+    ...(partial ? { carried, ...(resumeAt !== undefined ? { cursor: resumeAt } : {}) } : {}) };
   return rows;
 }
 

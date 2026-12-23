@@ -264,9 +264,11 @@ export function capEffort(input: { agent: ProviderId; effort: Effort; label?: st
 }
 
 /** Preview lines: the class (and where it came from) and the rewrite to the matrix. */
-export function matrixPreviewLines(spec: { agent: string; model: string; effort: string; class?: string | undefined; classInferred?: boolean | undefined; matrixRewrite?: { from: string; to: string; banned?: string; classHint?: string } | undefined; matrixPinned?: boolean | undefined; pinReason?: string | undefined; effortCap?: { from: string; to: string } | undefined; effortPin?: string | undefined }): string[] {
+export function matrixPreviewLines(spec: { agent: string; model: string; effort: string; class?: string | undefined; classInferred?: boolean | undefined; nameClass?: string | undefined; matrixRewrite?: { from: string; to: string; banned?: string; classHint?: string } | undefined; matrixPinned?: boolean | undefined; pinReason?: string | undefined; effortCap?: { from: string; to: string } | undefined; effortPin?: string | undefined }): string[] {
   const lines: string[] = [];
-  if (spec.class && spec.classInferred) lines.push(`  class:    ${spec.class} (inferred from the task name)`);
+  if (spec.class && spec.classInferred) lines.push(`  class:    ${spec.class} (${spec.class === 'review' ? 'review_of' : 'no class: in the spec'})`);
+  // CLASSNAME0342: the task name only suggests a class; it never changes the model or effort.
+  if (spec.nameClass) lines.push(`  warning:  the task name suggests class ${spec.nameClass}; not applied (the order is judged as class ${spec.class ?? 'feature'}). Set class: ${spec.nameClass} to run its matrix cell`);
   if (spec.matrixRewrite) lines.push(`  rewritten: ${spec.agent} ${spec.matrixRewrite.from} → ${spec.matrixRewrite.to} (${spec.matrixRewrite.banned ? 'banned' : 'matrix'})${spec.matrixRewrite.classHint ? `; ${spec.matrixRewrite.from} is the cell of class ${spec.matrixRewrite.classHint}: use class: ${spec.matrixRewrite.classHint.split(', ')[0]} or model_pin: true` : ''}`);
   if (spec.matrixPinned) lines.push(`  model_pin: ${spec.agent} ${spec.model}/${spec.effort} kept outside the matrix (class ${spec.class})${spec.pinReason ? `: ${spec.pinReason}` : ''}`);
   else if (spec.pinReason) lines.push(`  model_pin: ${spec.agent} ${spec.model}/${spec.effort} pinned: ${spec.pinReason}`);

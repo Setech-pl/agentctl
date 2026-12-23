@@ -160,7 +160,8 @@ describe('board: loadBoard and the Ink front with the manager', () => {
   it('outside tmux Enter says how to get there, without a task command that would not find the window', async () => {
     const w = world('out');
     const notice = await runBoardEffect(w.ctx.runner, w.config, { type: 'switch', task: 'manager', window: 'manager' }, { insideTmux: false });
-    assert.equal(notice.level, 'error');
-    assert.match(notice.text, /tmux attach -t '=agentctl' \\; select-window -t manager/);
+    // BOARDATTACH0334: the command is copied to the clipboard (the fake runner's copy succeeds) and shown.
+    assert.equal(notice.level, 'info');
+    assert.match(notice.text, /^Not inside tmux: copied "tmux attach -t '=agentctl' \\; select-window -t manager"/);
   });
 });

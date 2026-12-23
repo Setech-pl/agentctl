@@ -1715,13 +1715,16 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
     .command('board')
     .description(`Full-screen overview of the tasks: state, progress, a live preview of the selected window, and keys to switch to it, message, interrupt, pull and close.`)
     .option('--restart', 'with --tmux: restart the window identified by its stable role')
-    .option('--tmux', `open it in window "${BOARD_WINDOW}" of the agentctl session (created if missing) instead of here`)
+    .option('--tmux', `open it in window "${BOARD_WINDOW}" of the agentctl session (created if missing) instead of here; outside tmux, in a terminal, this terminal is attached to that window`)
+    .option('--no-attach', 'with --tmux: do not attach this terminal; print the command (the behaviour before 0.27.19)')
     .action(
-      guarded(async (opts: { tmux?: boolean; restart?: boolean }) => {
+      guarded(async (opts: { tmux?: boolean; restart?: boolean; attach?: boolean }) => {
         const ctx = contextFor(false);
         if (opts.tmux) {
           if (opts.restart) await ctx.tmux.killRole('board');
           await startBoardWindow(ctx);
+          // BOARDATTACH0334: outside tmux, in a terminal, go to the board at once (as `up` does); scripts and --no-attach get the command.
+          if (opts.attach !== false && deps.stdinIsTTY && !deps.insideTmux) return showWindow(ctx, BOARD_WINDOW, false);
           line(`Open it: ${attachHint(ctx.config)} \\; select-window -t ${BOARD_WINDOW}   (inside tmux: ${tmuxCommand(ctx.config, ['select-window', '-t', `=${ctx.config.session}:${BOARD_WINDOW}`])})`);
           return;
         }

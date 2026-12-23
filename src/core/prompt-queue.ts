@@ -137,10 +137,13 @@ export async function drainPromptQueue(ctx: Context, window: string, turnState?:
         if (screenState !== 'idle' && !background) { await resetIdle(); return; }
         if (item.waitForTurnEnd || background) {
           const state = background ? 'background' : turnState ?? (await collectStatus(ctx, { progress: false, cachedOnly: true, records: { current: [record], archived: [] }, orphans: false }))[0]?.state;
-          if (state !== 'waiting' && state !== 'report-ready' && !background) { await resetIdle(); return; }
-          // Report-ready and the background badge bypass status's idle counter. Confirm their empty idle frames here.
+          // CODEXFLUSH0342: an unconfirmed delivery keeps the row at needs-attention after the turn ended. The FIFO already decided to move
+          // past it (release, checked above against an idle pane with an empty input): needs-attention must not hold the next message forever.
+          const releasing = release !== undefined && state === 'needs-attention';
+          if (state !== 'waiting' && state !== 'report-ready' && !background && !releasing) { await resetIdle(); return; }
+          // Report-ready, the background badge and a released delivery bypass status's idle counter. Confirm their empty idle frames here.
           const ended = Date.parse(record.turnEndedAt ?? '') > Date.parse(item.queuedAt);
-          if (background || (state === 'report-ready' && !ended)) {
+          if (background || releasing || (state === 'report-ready' && !ended)) {
             const idleTicks = (Number.isSafeInteger(item.idleTicks) ? Math.max(0, item.idleTicks!) : 0) + 1;
             if (idleTicks < ctx.config.watch.idleConfirmTicks) {
               queue[0] = { ...item, idleTicks };

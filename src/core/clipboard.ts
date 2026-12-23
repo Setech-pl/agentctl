@@ -8,7 +8,8 @@ const COMMANDS: Record<string, Record<Direction, string[][]>> = {
   darwin: { read: [['pbpaste']], write: [['pbcopy']] },
   linux: {
     read: [['wl-paste', '--no-newline'], ['xclip', '-selection', 'clipboard', '-o']],
-    write: [['wl-copy'], ['xclip', '-selection', 'clipboard']],
+    // BOARDATTACH0334: clip.exe is the Windows clipboard seen from WSL.
+    write: [['wl-copy'], ['xclip', '-selection', 'clipboard'], ['clip.exe']],
   },
 };
 
@@ -35,7 +36,7 @@ export async function readClipboard(runner: Runner, platform?: string): Promise<
 /** Copy text to the clipboard; false when there is no clipboard tool or it failed (the reason goes to `ctx.out`-style callers via the return value). */
 export async function writeClipboard(runner: Runner, text: string, platform?: string): Promise<{ ok: boolean; tool?: string; error?: string }> {
   const tool = await findClipboardTool(runner, 'write', platform);
-  if (!tool) return { ok: false, error: 'no clipboard tool found (pbcopy, wl-copy or xclip)' };
+  if (!tool) return { ok: false, error: 'no clipboard tool found (pbcopy, wl-copy, xclip or clip.exe)' };
   const [cmd, ...args] = tool as [string, ...string[]];
   const r = await runner.exec(cmd, args, { input: text });
   if (r.code !== 0) return { ok: false, tool: cmd, error: `${cmd} failed: ${r.stderr.trim() || `exit ${r.code}`}` };

@@ -1,3 +1,4 @@
+import { writeClipboard } from './clipboard.ts';
 import { slotStateLabel } from './report-slot.ts';
 import { hostManuallyPaused, setHostPause } from './host-availability.ts';
 import { hostPlacementStats } from './host-commands.ts';
@@ -40,7 +41,7 @@ import { hostsViewLines } from './host-health.ts';
 import { readHostsCache, summarizeHosts } from './hosts.ts';
 import type { HostsBoardSummary } from './hosts.ts';
 import { findResumable, planResume, resumedOk, resumeOutcomeText, resumeTasks } from './resume.ts';
-import { describeQueue, moveToFront, readQueue, removeFromQueue, setPaused, isPaused } from './queue.ts';
+import { describeQueue, moveToFront, queueStartVolumes, readQueue, removeFromQueue, setPaused, isPaused } from './queue.ts';
 import type { QueueView } from './queue.ts';
 import { peekWindow } from './peek.ts';
 import { pullReady, pullTask } from './pull.ts';
@@ -921,7 +922,7 @@ export async function loadBoard(ctx: Context, selected: string | null, cache: Pr
   }
   attachCollisions(rows, config.collisions.ignore, config.collisions.enabled);
   const entries = readQueue(config);
-  const queue = entries.length > 0 ? describeQueue(config, entries, await liveWindows(ctx, statusRows), statusRows) : [];
+  const queue = entries.length > 0 ? describeQueue(config, entries, await liveWindows(ctx, statusRows), statusRows, Date.now(), await queueStartVolumes(ctx, entries)) : [];
   const queuePaused = isPaused(config) || !config.queue.enabled;
   const resumable = (await findResumable(ctx, { rows: statusRows })).map((c) => c.task);
   const manager = await managerView(ctx);
@@ -1022,7 +1023,14 @@ export async function runBoardEffect(runner: Runner, config: GlobalConfig, effec
       case 'switch':
         const remote = readTaskRecord(config, effect.window);
         if (remote?.host) return { level: 'info', text: remoteAttachHint(config, remote)! };
-        if (!env.insideTmux) return { level: 'error', text: effect.window === MANAGER_WINDOW ? `Not inside tmux: ${attachHint(config)} \\; select-window -t ${MANAGER_WINDOW}` : `Not inside tmux: run "agentctl attach ${effect.task}".` };
+        if (!env.insideTmux) {
+          // BOARDATTACH0334: Enter cannot switch windows outside tmux; the command that does is put on the clipboard.
+          const command = effect.window === MANAGER_WINDOW ? `${attachHint(config)} \\; select-window -t ${MANAGER_WINDOW}` : `agentctl attach ${effect.task}`;
+          const copied = await writeClipboard(runner, command);
+          return copied.ok
+            ? { level: 'info', text: `Not inside tmux: copied "${command}" (${copied.tool}); paste it in a terminal.` }
+            : { level: 'error', text: `Not inside tmux: run "${command}" (not copied: ${copied.error}).` };
+        }
         await showWindow(ctx, effect.window, true);
         return { level: 'info', text: `Switched to ${effect.task}. Back to the board: ${config.board.returnKey ?? 'Ctrl-b l'}` };
       case 'send':

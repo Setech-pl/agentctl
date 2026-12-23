@@ -374,29 +374,137 @@ export async function refreshHostHealth(ctx: Context, forceSample = false, budge
     void planRemoteGc(ctx, {}, 7 * 86400_000, undefined, due).catch(() => undefined).finally(() => remoteGcPlanning.delete(key));
   }
 }
+/** HOSTSTARVE0334: a start samples its own host at most this often, and waits for that sample at most HOST_START_SAMPLE_BUDGET_MS. */
+export const HOST_START_SAMPLE_EVERY_MS = 30_000;
+export const HOST_START_SAMPLE_BUDGET_MS = 12_000;
+const startSampled = new Map<string, number>();
+const startSampling = new Map<string, Promise<boolean>>();
+
+/**
+ * HOSTSTARVE0334: in degraded mode the watch sheds its host stages ("remote host samples", "host sampling"), and the queue's own refresh
+ * samples the local machine and every host together, only for some entries and at most every 30 s; on 15.12 PC starts waited for hours
+ * on "[pc] brak świeżej próbki hosta". A start held for exactly that takes its own sample of only the hosts it waits for: bounded
+ * (HOST_START_SAMPLE_BUDGET_MS, then the start just waits for the next tick), at most every HOST_START_SAMPLE_EVERY_MS per host, never
+ * in the start lock, merged into the hosts cache without touching other hosts' samples. Returns true when a fresh sample was written.
+ */
+export async function sampleHostsForStart(ctx: Context, hold: string): Promise<boolean> {
+  if (ctx.runner.dryRun) return false;
+  const names = [...hold.matchAll(/\[([^\]]+)\] brak świeżej próbki (?:możliwości )?hosta/g)].map(m => m[1]!).filter(name => name !== 'local' && ctx.config.hosts[name]);
+  const results = await Promise.all([...new Set(names)].map(name => {
+    const key = `${ctx.config.path}\0${name}`;
+    const running = startSampling.get(key);
+    if (running) return running;
+    if (ctx.runner.now() - (startSampled.get(key) ?? -Infinity) < HOST_START_SAMPLE_EVERY_MS) return Promise.resolve(false);
+    startSampled.set(key, ctx.runner.now());
+    const sample = (async () => {
+      const [health] = await probeHosts(ctx.runner, { [name]: ctx.config.hosts[name]! }, ctx.config, { timeoutMs: 5000 });
+      if (!health) return false;
+      const others = (readHostsCache(process.env, ctx.runner.now())?.hosts ?? []).filter(host => host.name !== name);
+      await writeHostsCache(ctx.runner, [...others, health]);
+      return true;
+    })().catch(() => false);
+    let timer: NodeJS.Timeout | undefined;
+    const bounded = Promise.race([sample, new Promise<boolean>(resolve => { timer = setTimeout(() => resolve(false), HOST_START_SAMPLE_BUDGET_MS); timer.unref?.(); })])
+      .finally(() => { clearTimeout(timer); startSampling.delete(key); });
+    startSampling.set(key, bounded);
+    return bounded;
+  }));
+  return results.some(Boolean);
+}
+
 interface StartVolume { target: string; floor: number; label: string }
 
 function stateVolumes(config: Context['config']): StartVolume[] {
   return [...new Set([config.stateDir, config.cache])].map(target => ({target, floor: config.disk.minFreeStateGb, label: `state volume ${target}`}));
 }
 
-function startVolumeHold(volumes: StartVolume[], statfs = fs.statfsSync): string | undefined {
+/** PLACESTATFS0336: devices a start check has read, with a path on each, so later views sample them asynchronously up front (bounded). */
+const knownStartDevices = new Map<number, string>();
+const KNOWN_START_DEVICES = 64;
+const rememberStartDevice = (dev: number, ancestor: string) => {
+  knownStartDevices.delete(dev);
+  knownStartDevices.set(dev, ancestor);
+  if (knownStartDevices.size > KNOWN_START_DEVICES) knownStartDevices.delete(knownStartDevices.keys().next().value!);
+};
+
+/**
+ * PLACESTATFS0336 (review ACTL-0335): a queue view ran the start-floor check of every queued entry, and each check asked statfsSync again:
+ * 1,000 queued items cost 1,000 synchronous statfs calls on one device, on the watch's event loop. A view or a watch tick now resolves each
+ * volume's device once per path and reads its free space once per device: `sampleStartVolumes` reads the state volumes and every device a
+ * start check met before asynchronously ahead of the view (watch, MCP and board paths); only a device met for the first time is read
+ * synchronously, once for the whole view, never once per entry.
+ */
+export class StartVolumeSamples {
+  private readonly devices = new Map<string, number | null>();
+  private readonly free = new Map<number, number | null>();
+  private readonly statfs: typeof fs.statfsSync;
+  constructor(statfs: typeof fs.statfsSync = fs.statfsSync) { this.statfs = statfs; }
+  /** The device of the volume holding `target` (null: unreadable). */
+  device(target: string): {ancestor: string; dev: number | null} {
+    const ancestor = existingAncestor(target);
+    let dev = this.devices.get(ancestor);
+    if (dev === undefined) {
+      try { dev = fs.statSync(ancestor).dev; } catch { dev = null; }
+      this.devices.set(ancestor, dev);
+    }
+    return {ancestor, dev};
+  }
+  /** Free GB of a device (null: unreadable); synchronous only for a device that was not sampled, once per device. */
+  freeGb(ancestor: string, dev: number): number | null {
+    if (!this.free.has(dev)) {
+      let gb: number | null;
+      try {
+        const stat = this.statfs(ancestor);
+        gb = Number(stat.bavail) * Number(stat.bsize) / 1024 ** 3;
+        if (!Number.isFinite(gb)) gb = null;
+      } catch { gb = null; }
+      this.free.set(dev, gb);
+      if (gb !== null) rememberStartDevice(dev, ancestor);
+    }
+    return this.free.get(dev)!;
+  }
+  /** Reads the free space of the given devices asynchronously (bounded, df fallback), one read per device; a failed read is left to the check. */
+  async sample(ctx: Context, targets: Iterable<[number, string]>): Promise<void> {
+    await Promise.all([...new Map(targets)].filter(([dev]) => !this.free.has(dev)).map(async ([dev, ancestor]) => {
+      const bytes = (await freeSpace(ctx, ancestor, fs.promises.statfs, START_DISK_BUDGET_MS)).availableBytes;
+      if (bytes == null || !Number.isFinite(bytes)) { knownStartDevices.delete(dev); return; }
+      if (!this.free.has(dev)) this.free.set(dev, bytes / 1024 ** 3);
+      rememberStartDevice(dev, ancestor);
+    }));
+  }
+}
+
+/** PLACESTATFS0336: samples for one view or watch tick: the state volumes and the devices earlier start checks met, read asynchronously. */
+export async function sampleStartVolumes(ctx: Context, samples = new StartVolumeSamples()): Promise<StartVolumeSamples> {
+  const targets: [number, string][] = [];
+  for (const {target, floor} of stateVolumes(ctx.config)) {
+    if (!floor) continue;
+    const {ancestor, dev} = samples.device(target);
+    if (dev !== null) targets.push([dev, ancestor]);
+  }
+  if (ctx.config.disk.minFreeStartGb > 0) {
+    if (ctx.config.worktreeRoot) {
+      const {ancestor, dev} = samples.device(resolvePath(ctx.config.worktreeRoot));
+      if (dev !== null) targets.push([dev, ancestor]);
+    }
+    targets.push(...knownStartDevices);
+  }
+  await samples.sample(ctx, targets);
+  return samples;
+}
+
+function startVolumeHold(volumes: StartVolume[], source: typeof fs.statfsSync | StartVolumeSamples = fs.statfsSync): string | undefined {
+  const samples = source instanceof StartVolumeSamples ? source : new StartVolumeSamples(source);
   const checked = new Set<number>();
   // If paths share a device, the strictest floor is sufficient.
   for (const {target, floor, label} of volumes.sort((a, b) => b.floor - a.floor)) {
     if (!floor) continue;
-    try {
-      const ancestor = existingAncestor(target);
-      const device = fs.statSync(ancestor).dev;
-      if (checked.has(device)) continue;
-      checked.add(device);
-      const stat = statfs(ancestor);
-      const gb = Number(stat.bavail) * Number(stat.bsize) / 1024 ** 3;
-      if (!Number.isFinite(gb)) throw Error('invalid free-space sample');
-      if (gb < floor) return `wstrzymane: dysk ${Math.floor(gb)} GB < ${floor} GB (${label})`;
-    } catch {
-      return `wstrzymane: dysk – nie można odczytać wolnego miejsca (${label})`;
-    }
+    const {ancestor, dev} = samples.device(target);
+    if (dev !== null && checked.has(dev)) continue;
+    const gb = dev === null ? null : samples.freeGb(ancestor, dev);
+    if (gb === null) return `wstrzymane: dysk – nie można odczytać wolnego miejsca (${label})`;
+    checked.add(dev!);
+    if (gb < floor) return `wstrzymane: dysk ${Math.floor(gb)} GB < ${floor} GB (${label})`;
   }
   return undefined;
 }
@@ -419,7 +527,7 @@ function localStartVolumes(config: Context['config'], worktrees: (string | DiskW
   return {volumes: [...volumes, ...stateVolumes(config)]};
 }
 
-export function diskStartHold(config: Context['config'], worktrees: (string | DiskWorktree)[] = [], statfs = fs.statfsSync): string | undefined {
+export function diskStartHold(config: Context['config'], worktrees: (string | DiskWorktree)[] = [], statfs: typeof fs.statfsSync | StartVolumeSamples = fs.statfsSync): string | undefined {
   const plan = localStartVolumes(config, worktrees);
   return plan.missing ? `volume missing: ${plan.missing}` : startVolumeHold(plan.volumes, statfs);
 }
@@ -479,9 +587,9 @@ export async function refreshDiskFreeSpace(ctx: Context, previous: DiskReport): 
 }
 
 /** Cached host admission for synchronous queue previews; never stat a remote path locally. */
-export function taskDiskStartHold(config: Context['config'], host: string | undefined, worktrees: (string | DiskWorktree)[], now = Date.now()): string | undefined {
-  if (!host) return diskStartHold(config, worktrees);
-  const local = startVolumeHold(stateVolumes(config));
+export function taskDiskStartHold(config: Context['config'], host: string | undefined, worktrees: (string | DiskWorktree)[], now = Date.now(), samples?: StartVolumeSamples): string | undefined {
+  if (!host) return diskStartHold(config, worktrees, samples);
+  const local = startVolumeHold(stateVolumes(config), samples);
   if (local || config.disk.minFreeStartGb === 0) return local;
   const health = readHostsCache(process.env, now, 60_000)?.hosts.find(h => h.name === host);
   if (!health || health.state !== 'reachable' || health.disk?.workDir !== config.hosts[host]?.workDir) return `wstrzymane: dysk [${host}] – brak świeżego odczytu work_dir`;

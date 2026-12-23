@@ -121,9 +121,23 @@ await withHarness({ name: 'p19-live', cacheRoot: cache, config: 'capacity: {snap
     check('L4 a repeated new returns the failed state', /FAIL-1: the start failed/.test((await call(second.client, 'new', { spec: badSpec })).text));
     fs.writeFileSync(path.join(bad[1]!, '.agentctl.yaml'), YAML.stringify({ setup: ['echo fixed'] }));
     const retryPreview = await call(second.client, 'queue_retry', { task: 'FAIL-1' });
+    const failuresBefore = journal().filter((j) => j.kind === 'queue-failed' && j.task === 'FAIL-1').length;
     const retry = await call(second.client, 'queue_retry', { task: 'FAIL-1', confirm: true });
-    for (let i = 0; i < 40 && !journal().some((j) => j.kind === 'queue-start' && j.task === 'FAIL-1'); i++) await pause(500);
-    check('L4 queue_retry starts it over the kept worktrees', !retry.error && journal().some((j) => j.kind === 'queue-start' && j.task === 'FAIL-1'), retryPreview.error ? retryPreview.text.slice(0, 120) : retry.text.slice(0, 120));
+    // LIVETIMING0334: wait for the outcome of the retried start (queue-start, or a new queue-failed), not a fixed 20 s: a start that is
+    // slow under I/O keeps its queue entry (queued/starting) until it ends, so the wait lasts exactly as long as the start is in progress.
+    // The ceiling only guards against a hung watch.
+    const outcome = () => journal().some((j) => j.kind === 'queue-start' && j.task === 'FAIL-1') || journal().filter((j) => j.kind === 'queue-failed' && j.task === 'FAIL-1').length > failuresBefore;
+    const pendingEntry = () => fs.readdirSync(path.join(h.agentctlHome, 'queue')).filter((f) => f.endsWith('.json')).some((f) => {
+      try { const e = JSON.parse(fs.readFileSync(path.join(h.agentctlHome, 'queue', f), 'utf8')) as { task?: string; status?: string }; return e.task === 'FAIL-1' && e.status !== 'failed'; } catch { return false; }
+    });
+    const retryCeiling = Date.now() + 600_000, appliedBy = Date.now() + 30_000;
+    let applied = false;
+    while (!outcome() && Date.now() < retryCeiling) {
+      applied ||= pendingEntry();
+      if (!applied && Date.now() > appliedBy) break; // the watch never took the retry up
+      await pause(250);
+    }
+    check('L4 queue_retry starts it over the kept worktrees', !retry.error && journal().some((j) => j.kind === 'queue-start' && j.task === 'FAIL-1'), retryPreview.error ? retryPreview.text.slice(0, 120) : `${retry.text.slice(0, 120)} | ${journal().filter((j) => j.task === 'FAIL-1').map((j) => j.kind).join(',')}`);
 
     // ---- 5. the CLI in a terminal stays synchronous and prints the setup
     const cliRepo = makeRepos('5', () => 'echo cli-setup-ran')[0]!;

@@ -49,7 +49,7 @@ export interface WatchHealth {
   dataNote?: string;
   /** "Watch: pominięty etap – …" for skipped stages. */
   stepWarning?: string;
-  /** WATCHOVERLOAD0328: the watch is overloaded (stage timeouts, memory pressure): alive, sheds optional stages, holds local starts. */
+  /** WATCHOVERLOAD0328: the watch is overloaded (stage timeouts, memory pressure): alive, sheds optional stages; dispatch and starts go on (QUEUESTARVE0337). */
   overload?: string;
 }
 

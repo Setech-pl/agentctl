@@ -16,7 +16,7 @@ import { protectReadOnly } from './read-only.ts';
 import { assertCheckoutNotBorrowed, readonlyReviewEnvironment, readonlyReviewEvidence, readonlyReviewRepos } from './readonly-review.ts';
 import { assertCandidateCheckout, assertReviewBase } from './review-freshness.ts';
 import { attachHint } from './tmux-socket.ts';
-import { writeLaunchScript } from './launch-script.ts';
+import { protectScript, writeLaunchScript } from './launch-script.ts';
 import { launchEnvironment } from './safety.ts';
 import { commitStart, withStartLock, reserveStarts, releaseStarts } from './start-lock.ts';
 import { queuePrompt, deliverPendingPrompt, DELIVERY_WARNING } from './prompt-delivery.ts';
@@ -106,6 +106,33 @@ async function requireTool(ctx: Context, tool: string, args: string[], hint?: st
   const version = r.stdout.trim().split('\n')[0] || 'unknown';
   if (!ctx.runner.dryRun) checks.set(key, { at: now, version });
   return version;
+}
+
+/** REMOTEIO0337: a successful remote tool check is reused for this long per host. */
+export const HOST_TOOL_CHECK_TTL_MS = 6 * 60 * 60_000;
+const hostToolChecks = new WeakMap<object, Map<string, { at: number; version: string }>>();
+
+/**
+ * REMOTEIO0337 (prod 16.12: "COMIC-EP1-ART-2: claude on pc CLI version check failed (exit 1): ETIMEDOUT after 20000ms" while the Mac
+ * watch tick was slow): `tmux -V` and `<agent> --version` on a host ran over ssh on every start, with the generic 20 s ssh budget and
+ * no cancellation. One check now has `tool_check_timeout_s`, follows the start's signal, and is not retried in place: a failure fails
+ * this start only, and the queue reschedules that one task (transientStartError). A successful answer is kept per host for
+ * HOST_TOOL_CHECK_TTL_MS by the runner that got it (the watch keeps one); the key holds the host's ssh target, port, env and the
+ * command, so a changed host or provider command is asked again, and a failed check forgets the answer.
+ */
+async function checkHostTool(ctx: Context, host: string, tool: string, args: string[], signal?: AbortSignal): Promise<{ code: number; stdout: string; stderr: string }> {
+  const target = ctx.config.hosts[host];
+  const key = JSON.stringify([host, target?.ssh, target?.port, target?.env ?? {}, tool, args]), now = ctx.runner.now();
+  let checks = hostToolChecks.get(ctx.runner);
+  if (!checks) hostToolChecks.set(ctx.runner, checks = new Map());
+  const known = checks.get(key);
+  if (known && now - known.at < HOST_TOOL_CHECK_TTL_MS && !ctx.runner.dryRun) return { code: 0, stdout: known.version, stderr: '' };
+  checks.delete(key);
+  const timeoutMs = (ctx.config.toolCheckTimeoutS ?? 20) * 1000;
+  const r = await ctx.hosts.forHost(host).exec(tool, args, { readOnly: true, timeoutMs, signal });
+  if (r.code === 0 && !ctx.runner.dryRun) checks.set(key, { at: now, version: r.stdout.trim().split('\n')[0] || 'unknown' });
+  if (r.code !== 0 && timedOut(r)) return { ...r, stderr: `${r.stderr.trim()} (${timeoutMs / 1000} s; tool_check_timeout_s)` };
+  return r;
 }
 
 function cliCheckFailure(agent: string, result: { code: number; stderr: string; stdout: string }): string {
@@ -269,11 +296,14 @@ async function startTasks(ctx: Context, requested: ResolvedSpec[], opts: NewOpti
     const execution = spec.host ? ctx.hosts.forHost(spec.host) : runner;
     const taskTmux = spec.host ? ctx.hosts.tmux(spec.host) : tmux;
     const hint = spec.host ? remoteAttachHint(config, spec)! : attachHint(config);
-    if (spec.host) {
-      if (!opts.noAgent) await execution.exec('tmux', ['-V'], { readOnly: true }).then(r => { if (r.code !== 0) throw new AgentctlError(`host ${spec.host}: tmux is unavailable`); });
-      const cli = await execution.exec(providerCommand(config, spec.agent), ['--version'], { readOnly: true });
-      if (!opts.noAgent && cli.code !== 0) throw new AgentctlError(cliCheckFailure(`${spec.agent} on ${spec.host}`, cli));
-      versions[`${spec.host}:${spec.agent}`] = cli.stdout.trim().split('\n')[0] ?? 'unknown';
+    if (spec.host && !opts.noAgent) {
+      const [tmuxCheck, cli] = await Promise.all([
+        checkHostTool(ctx, spec.host, 'tmux', ['-V'], opts.signal),
+        checkHostTool(ctx, spec.host, providerCommand(config, spec.agent), ['--version'], opts.signal),
+      ]);
+      if (tmuxCheck.code !== 0) throw new AgentctlError(`host ${spec.host}: tmux is unavailable${timedOut(tmuxCheck) ? ` (${tmuxCheck.stderr.trim()})` : ''}`);
+      if (cli.code !== 0) throw new AgentctlError(cliCheckFailure(`${spec.agent} on ${spec.host}`, cli));
+      versions[`${spec.host}:${spec.agent}`] = cli.stdout.trim().split('\n')[0] || 'unknown';
     }
     // The same check as in the door itself, before the first worktree or file exists.
     assertAgentSpawnAllowed(ctx, { ...guardRequest(spec), origin: opts.origin ?? (spec.autoReview ? 'start' : 'new') });
@@ -365,6 +395,9 @@ async function startTasks(ctx: Context, requested: ResolvedSpec[], opts: NewOpti
     // The reservation spans checkout/setup; its first TASK snapshot commits under the same global admission lock.
     await commitStart(ctx, async () => {
       await runner.mkdir(taskDir(config, spec.window));
+      // STARTLOSS0334: the first TASK.md already says `launching`. Written without it and set a moment later by queuePrompt, a watch reading
+      // in between saw a started record that was not launching and no window, and told "Utracono serwer/sesję tmux" on a normal start.
+      record.promptDelivery = 'launching';
       await runner.writeFile(taskFile(config, spec.window), renderTaskMd(record, spec.prompt));
       if (spec.host) await ctx.hosts.trackHost(spec.host);
       await queuePrompt(ctx, record, promptWithHeader({ ...spec, report: spec.remoteReport ?? spec.report, ...(spec.host ? { prompt: remoteReportPrompt(spec) } : {}), ...promptExtras(config, spec) }, record.attemptId, wallContext), 'launching');
@@ -377,10 +410,7 @@ async function startTasks(ctx: Context, requested: ResolvedSpec[], opts: NewOpti
     const wiring = !spec.host && config.notify.events && opts.self ? planEventWiring({ attempt: record.attemptId, agent: spec.agent, task: spec.task, window: spec.window, config, self: opts.self, env: spec.env, worktree: primary }) : undefined;
     for (const file of wiring?.files ?? []) {
       await runner.writeFile(file.path, file.content);
-      if (file.path.endsWith('.sh')) {
-        const protectedFile = await runner.exec('chmod', ['0700', file.path]);
-        if (protectedFile.code !== 0) throw new Error(`Cannot protect event script: ${file.path}`);
-      }
+      if (file.path.endsWith('.sh')) await protectScript(runner, file.path, 'event script');
     }
 
     let launchEnv = { ...launchEnvironment(config, spec, spec.env), ...wiring?.env };

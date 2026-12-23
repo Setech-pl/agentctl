@@ -2,6 +2,12 @@ import path from 'node:path';
 import type { Runner } from './runner.ts';
 import { shellLine, shellQuote } from './util.ts';
 
+/** PROTECT0334: make a script private (0700); the error says why it could not be done. */
+export async function protectScript(runner: Runner, file: string, what: string): Promise<void> {
+  try { await runner.chmod(file, 0o700); }
+  catch (error) { throw new Error(`Cannot protect ${what}: ${file} (${error instanceof Error ? error.message : String(error)})`); }
+}
+
 /** Keep environment values in a private file, never in tmux argv or dry-run logs. */
 export function launchScript(argv: string[], env: Record<string, string> = {}, lowPriority = false): string {
   const args = [...argv], exports = { ...env };
@@ -25,7 +31,6 @@ export function launchScript(argv: string[], env: Record<string, string> = {}, l
 export async function writeLaunchScript(runner: Runner, dir: string, argv: string[], env: Record<string, string>, inheritPath = true, lowPriority = false): Promise<string> {
   const file = path.join(dir, 'start.sh');
   await runner.writeFile(file, launchScript(argv, { ...(!inheritPath || process.env.PATH === undefined ? {} : { PATH: process.env.PATH }), ...env }, lowPriority));
-  const result = await runner.exec('chmod', ['0700', file]);
-  if (result.code !== 0) throw new Error(`Cannot protect launch script: ${file}`);
+  await protectScript(runner, file, 'launch script');
   return `exec ${shellLine('sh', [file])}`;
 }

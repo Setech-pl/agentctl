@@ -7,7 +7,7 @@ import { collectDisk, refreshDiskMeasurements, restoreDiskMeasurements } from '.
 import { configureMeasurements } from './fs-measure.ts';
 import { watchIntegrationGc } from './integration-gc.ts';
 import { runAutoGc } from './auto-gc.ts';
-import { collectStatus, statusCollectStats } from './status.ts';
+import { collectStatus, persistentClosedRows, statusCollectStats } from './status.ts';
 import { currentRecords, snapshotRecords } from './taskstore.ts';
 import { buildMcpSnapshot } from './mcp-tools.ts';
 import { syncWatchReport } from './report-detect.ts';
@@ -64,8 +64,16 @@ async function main(): Promise<unknown> {
         return null;
       case 'status': {
         // RETAIN0291: archived tasks are history; reading them every tick starved watch with thousands of records.
-        const rows = await collectStatus(ctx, {progress: false, archived: false, verifyWatchLoss: true, watchPanes: true, remoteCachedOnly: true, records: await currentRecords(config, true), watchClosedRows: new WeakMap()});
-        return {rows, stats: statusCollectStats()};
+        // STATUSSCALE0341: this process lives for one pass. The settled rows of closed tasks and the bounded pass outlive it (poll cache,
+        // previous rows and cursor from the watch), so the cost of a pass does not grow with closed tasks and never exceeds its budget.
+        const budget = new AbortController();
+        const timer = job.partial ? setTimeout(() => budget.abort(), job.partial.budgetMs) : undefined;
+        try {
+          const rows = await collectStatus(ctx, {progress: false, archived: false, verifyWatchLoss: true, watchPanes: true, remoteCachedOnly: true, records: await currentRecords(config, true),
+            watchClosedRows: persistentClosedRows(config.stateDir),
+            ...(job.partial ? {partial: {signal: budget.signal, previous: job.partial.previous, cursor: job.partial.cursor}} : {})});
+          return {rows, stats: statusCollectStats()};
+        } finally { clearTimeout(timer); }
       }
       case 'reports': {
         const active = new Set(job.windows);

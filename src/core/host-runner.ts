@@ -2,7 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import type { HostConfig } from './hosts.ts';
 import { runOnHost, SSH_COMMAND_TIMEOUT_MS } from './host-ssh.ts';
-import type { ExecOptions, ExecResult, Runner } from './runner.ts';
+import { octalMode, type ExecOptions, type ExecResult, type Runner } from './runner.ts';
 import { AgentctlError, shellLine, shellQuote } from './util.ts';
 
 export class HostUnreachable extends AgentctlError {
@@ -27,8 +27,11 @@ export class HostRunner implements Runner {
       if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) throw new AgentctlError(`Invalid host environment key: ${key}`);
       return `export ${key}=${shellQuote(value)};`;
     }).join(' ');
+    // REMOTEIO0337: a cancelled call (the start was interrupted) is no verdict on the host: it never marks the host unreachable.
+    if (opts.signal?.aborted) return { code: 1, stdout: '', stderr: 'interrupted' };
     const command = `${exports}${opts.cwd ? ` cd ${shellQuote(opts.cwd)} &&` : ''} ${shellLine(cmd, args)}`.trim();
-    const result = await runOnHost(this.local, this.name, this.host, command, opts.timeoutMs ?? SSH_COMMAND_TIMEOUT_MS, process.env, { input: opts.input, readOnly: opts.readOnly, dryResult: opts.dryResult });
+    const result = await runOnHost(this.local, this.name, this.host, command, opts.timeoutMs ?? SSH_COMMAND_TIMEOUT_MS, process.env, { input: opts.input, readOnly: opts.readOnly, dryResult: opts.dryResult, signal: opts.signal });
+    if (result.state !== 'reachable' && opts.signal?.aborted) return { code: result.code || 1, stdout: result.stdout, stderr: result.stderr };
     if (result.state !== 'reachable') {
       const detail = `${result.state}: ${result.stderr.trim()}`;
       await this.onConnection?.(false, detail);
@@ -49,6 +52,7 @@ export class HostRunner implements Runner {
   async appendFile(file: string, content: string): Promise<void> { await this.checked('sh', ['-c', `umask 077; cat >> ${shellQuote(file)}`], { input: content }); }
   async copyFile(src: string, dest: string): Promise<void> { await this.writeFile(dest, fs.readFileSync(src, 'utf8')); }
   async rename(from: string, to: string): Promise<void> { await this.checked('mv', ['--', from, to]); }
+  async chmod(file: string, mode: number): Promise<void> { await this.checked('chmod', [octalMode(mode), file]); }
   async remove(): Promise<void> { throw new AgentctlError('Generic remote deletion is disabled; use owner-confirmed gc or explicit git worktree remove'); }
   async symlink(target: string, link: string): Promise<void> { await this.checked('ln', ['-sfn', '--', target, link]); }
   sleep(ms: number, signal?: AbortSignal): Promise<void> { return this.local.sleep(ms, signal); }
