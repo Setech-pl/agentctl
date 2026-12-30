@@ -807,6 +807,59 @@ it('REMOTEGONE0341: a window the server lists under the task\'s name but cannot 
 });
 
 /*
+ * VANISHSPAM0346 (prod 29.12 from 06:48 on 0.27.20, host pc after its tmux server/WSL restarted): DEVELOP-BE-SIMFIX, REVIEW-SIM-FIX-1 and
+ * HEMS-2-PC-BAKE-VOIV7-1 got "OKNO ZNIKNĘŁO … okno zniknęło bez raportu" every 1–2 minutes for hours: the sample after a confirmed absence
+ * started REMOTEGONE0341's confirmation again (row back to unknown), and 60 s later the watch journalled and notified the window gone again.
+ */
+it('VANISHSPAM0346: a gone remote window is journalled and notified once per attempt, through absent samples, host flaps and a watch restart', async () => {
+  const { HOST_ABSENCE_CONFIRM_MS } = await import('../src/core/host-sampler.ts');
+  const w = world(); await startAtTrust(w); await acceptTrust(w);
+  const notices: string[] = [], notify = { notify: async (_t: string, text: string) => { notices.push(text); } };
+  let ctx = w.ctx, memory = new WatchMemory();
+  const tick = async () => { await watchTick(ctx, memory, notify); await w.runner.sleep(13_000); };
+  const gone = () => readJournal(w.config).filter(e => e.kind === 'dead' && e.task === 'R-1').length;
+  const goneNotices = () => notices.filter(n => n.includes('R-1: okno zniknęło')).length;
+  const state = async () => (await collectStatus(ctx, { progress: false, remoteCachedOnly: true }))[0]!.state;
+  await tick();
+  assert.equal(await state(), 'working');
+  // The pc tmux server restarts without the task's window: "no server running", then the server's own list without it.
+  const windows = [...w.tmux.windows];
+  w.tmux.windows.length = 0; w.listing({ code: 1, stdout: '', stderr: 'no server running on /tmp/tmux-1000/default' });
+  await tick();
+  // REMOTEGONE0341 still holds: one sample (and anything shorter than the confirmation) is not a gone window.
+  assert.notEqual(await state(), 'dead');
+  assert.equal(gone(), 0);
+  w.listing(); w.tmux.add('other', '$ ');
+  for (let t = 0; t * 13_000 < HOST_ABSENCE_CONFIRM_MS + 13_000; t++) await tick();
+  assert.equal(await state(), 'dead');
+  assert.equal(gone(), 1);
+  // Hours of absent samples: still the one entry and the one notification.
+  for (let t = 0; t < 40; t++) await tick();
+  assert.equal(await state(), 'dead');
+  // The host flaps (unreachable, then back) and the watch restarts (new memory, new context): nothing is announced again.
+  w.offline(true); await w.ctx.hosts.windowsOf('pc').catch(() => undefined); await w.runner.sleep(5001); await tick(); await tick();
+  assert.equal(await state(), 'host-unreachable');
+  w.offline(false); await w.runner.sleep(300_001);
+  for (let t = 0; t < 10; t++) await tick();
+  ctx = new Context(w.runner, w.config, () => {}); memory = new WatchMemory();
+  for (let t = 0; t < 10; t++) await tick();
+  assert.equal(await state(), 'dead');
+  assert.equal(gone(), 1, JSON.stringify(readJournal(w.config).filter(e => e.task === 'R-1').map(e => `${e.kind}: ${e.text}`)));
+  assert.equal(goneNotices(), 1, JSON.stringify(notices));
+  // A real reappearance (the window is listed again), then a new absence: announced once more, after the confirmation again.
+  w.tmux.windows.length = 0; w.tmux.windows.push(...windows);
+  await tick(); await tick();
+  assert.equal(await state(), 'working');
+  w.tmux.windows.length = 0; w.tmux.add('other', '$ ');
+  await tick();
+  assert.notEqual(await state(), 'dead');
+  for (let t = 0; t < 20; t++) await tick();
+  assert.equal(await state(), 'dead');
+  assert.equal(gone(), 2);
+  assert.equal(goneNotices(), 2, JSON.stringify(notices));
+});
+
+/*
  * REMOTEENV0279 (agentctl-692): a remote Codex task got CODEX_HOME of the Mac (usage.codex_dir, agents.codex.env, env:) in its launch
  * script, so codex on the host looked for its sessions and config in a Mac directory. The host keeps hosts.<h>.env or the CLI default.
  */
