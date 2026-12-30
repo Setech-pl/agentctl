@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
+import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { once } from 'node:events';
@@ -49,7 +50,12 @@ await withHarness({ name: 'hotfix-0173', cacheRoot: defaultCacheRoot('agentctl-0
       }
       if (!current) continue;
       const guide = await full('guide', { project: repo }); check('0173-8: guide overlay from project with MCP cwd=/', guide.includes('NC-PROJECT-OVERLAY'));
-      const doctor = await full('doctor'); check('0173-8: doctor without project reports bez projektu', doctor.includes('bez projektu') && !doctor.includes('no .agentctl.yaml in /'));
+      // REL0347: a failing 0173-8 prints the doctor reply (or the error/timeout), its duration and the load average as evidence.
+      const doctorStart = Date.now(); let doctor = '', doctorError: unknown;
+      try { doctor = await full('doctor'); } catch (e) { doctorError = e; }
+      const doctorOk = doctorError === undefined && doctor.includes('bez projektu') && !doctor.includes('no .agentctl.yaml in /');
+      if (!doctorOk) console.log(`0173-8 doctor ${doctorError === undefined ? 'reply' : 'error'} after ${Date.now() - doctorStart} ms (load ${os.loadavg().map(n => n.toFixed(2)).join(' ')}):\n${doctorError === undefined ? doctor.slice(0, 16_384) : doctorError instanceof Error ? doctorError.stack ?? doctorError.message : String(doctorError)}`);
+      check('0173-8: doctor without project reports bez projektu', doctorOk);
       // P34: every chat start goes through the watcher, so it must run before any `new` confirm.
       const watch = h.spawnAgentctl(['watch'], path.join(h.root, 'watch.log'));
       const beat = path.join(config.stateDir, 'queue-worker.json');
