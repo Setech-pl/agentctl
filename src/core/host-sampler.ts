@@ -27,6 +27,11 @@ export const HOST_ABSENCE_CONFIRM_MS = 60_000;
  * batch also starts the server and the listing says "no server running"), or a listing with a dead window of an earlier attempt under
  * the same name (remain-on-exit) before the new window ID was recorded. Now every absence is confirmed over HOST_ABSENCE_CONFIRM_MS,
  * a window the server lists but cannot attribute is unknown, not absent, and a sample older than the window's launch says nothing.
+ *
+ * VANISHSPAM0346 (prod 29.12 from 06:48, host pc after its tmux server/WSL restarted): the sample after a confirmed absence started the
+ * confirmation again, so the row went back to "unknown" and 60 s later to gone, and the journal said "okno zniknęło bez raportu" for each
+ * task every 1–2 minutes for hours. A confirmed absence of the same attempt stays confirmed until a listing shows the window again; the
+ * watch also journals and notifies a gone window once per attempt (`TransitionJournal`, `detectTransitions`).
  */
 
 const inFlight = new Map<string, Promise<void>>();
@@ -59,8 +64,10 @@ async function sampleHost(ctx: Context, host: string, records: readonly TaskReco
           const identity = hostSampleIdentity(record);
           const same = before?.identity === identity ? before : undefined;
           const since = same?.absentSince ?? at;
+          // VANISHSPAM0346: an absence this attempt already confirmed stays confirmed until a listing shows the window again.
+          const confirmed = !!same && !same.window && same.absentSince === undefined;
           // Unknown, not vanished: keep the last window and screen (with their age), or no window yet, until the absence is confirmed.
-          if (listed.has(record.window) || at - since < HOST_ABSENCE_CONFIRM_MS) {
+          if (listed.has(record.window) || !confirmed && at - since < HOST_ABSENCE_CONFIRM_MS) {
             updates.set(record.window, { ...(same?.window ? same : { at, identity }), absentSince: since });
             continue;
           }

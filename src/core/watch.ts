@@ -115,6 +115,8 @@ type DeliveryPhase = (typeof DELIVERY_PHASES)[number];
 
 export class WatchMemory {
   readonly tasks = new Map<string, Seen>();
+  /** VANISHSPAM0346: task -> the attempt whose gone window was already announced (cleared when the window is seen again). */
+  readonly goneNotified = new Map<string, string>();
   started = false;
   readonly steps: WatchSteps;
   /** WATCHOVERLOAD0328: stage timeouts and memory pressure; sheds optional stages while overloaded (never dispatch: QUEUESTARVE0337). */
@@ -205,6 +207,11 @@ const NOTIFY_ON: Partial<Record<TaskState, (row: StatusRow) => string>> = {
   orphan: (r) => `${r.task}: okno bez pliku stanu (orphan) – agentctl adopt ${r.task} --report <ścieżka>`,
 };
 
+/** VANISHSPAM0346: the attempt a gone window belongs to; a gone window is announced once per attempt. */
+const goneAttempt = (row: StatusRow): string => row.attemptId ?? row.started;
+/** A row that shows the task's real window (its tmux ID): not a remote row kept as it was while an absence is confirmed. */
+const windowSeen = (row: StatusRow): boolean => row.window === 'alive' && !!row.windowId;
+
 /**
  * Compare the current rows with what was seen on the previous tick and return the events.
  * One event per transition: entering report-ready, needs-trust, needs-input, orphan or dead, and staying in `waiting`
@@ -216,9 +223,12 @@ export function detectTransitions(memory: WatchMemory, rows: StatusRow[], nowMs:
   memory.started = true;
   for (const row of rows) {
     const prev = memory.tasks.get(row.task);
+    if (windowSeen(row)) memory.goneNotified.delete(row.task);
     if (!prev || prev.state !== row.state) {
       memory.tasks.set(row.task, { state: row.state, since: nowMs, waitingNotified: false });
-      const text = NOTIFY_ON[row.state]?.(row);
+      const announced = row.state === 'dead' && memory.goneNotified.get(row.task) === goneAttempt(row);
+      if (row.state === 'dead') memory.goneNotified.set(row.task, goneAttempt(row));
+      const text = announced ? undefined : NOTIFY_ON[row.state]?.(row);
       if (baseline) events.push({ task: row.task, from: null, to: row.state, reason: 'baseline' });
       else events.push({ task: row.task, from: prev?.state ?? null, to: row.state, reason: 'transition', ...(text ? { notification: text } : {}) });
       continue;
@@ -243,6 +253,8 @@ type PendingTransition = Omit<JournalEntry, 'at' | 'changeId'> & { changeId: str
 interface TransitionCheckpoint {
   states: Record<string, TaskState>;
   pending: PendingTransition[];
+  /** VANISHSPAM0346: task -> the attempt whose gone window is journalled (or was gone already at the baseline). */
+  gone?: Record<string, string>;
 }
 
 /** Capture observed states before publication. The journal stage can be skipped, fail or restart independently. */
@@ -277,13 +289,22 @@ class TransitionJournal {
     }
     const states = this.states(rows);
     const previous = this.checkpoint;
-    if (previous && JSON.stringify(previous.states) === JSON.stringify(states) && await fs.promises.access(file).then(() => true, () => false)) return;
+    const wasGone = previous?.gone ?? {};
+    const gone: Record<string, string> = {};
+    for (const row of rows) {
+      if (row.closed || row.cancelled) continue;
+      if (row.state === 'dead') gone[row.task] = goneAttempt(row);
+      else if (!windowSeen(row) && wasGone[row.task] !== undefined) gone[row.task] = wasGone[row.task]!;
+    }
+    if (previous && JSON.stringify(previous.states) === JSON.stringify(states) && JSON.stringify(wasGone) === JSON.stringify(gone) && await fs.promises.access(file).then(() => true, () => false)) return;
     const entries: PendingTransition[] = [];
     if (previous) for (const row of rows) {
       if (row.closed || row.cancelled) continue;
       const from = Object.hasOwn(previous.states, row.task) ? previous.states[row.task] : undefined;
       if (from === row.state) continue;
-      const kind = from === 'host-unreachable' ? 'host-recovered' : JOURNALED[row.state];
+      // VANISHSPAM0346: the gone window of this attempt is journalled already; only a window seen again lets a new absence count.
+      const announced = row.state === 'dead' && wasGone[row.task] === goneAttempt(row);
+      const kind = from === 'host-unreachable' ? 'host-recovered' : announced ? undefined : JOURNALED[row.state];
       if (!kind || row.tmuxLost || (kind === 'dead' && row.launchExit)) continue;
       let verdict: string | undefined, reportAttempt: string | undefined;
       if (kind === 'report-ready') {
@@ -297,14 +318,14 @@ class TransitionJournal {
       }
       entries.push({
         changeId: randomUUID(), kind, task: row.task,
-        text: [kind === 'report-ready' ? reportReadyText(row.task, verdict) : NOTIFY_ON[row.state]?.(row) ?? row.state,
+        text: [kind === 'report-ready' ? reportReadyText(row.task, verdict) : announced ? `${row.task}: host ${row.host} osiągalny; okno nadal nie istnieje (zgłoszone wcześniej)` : NOTIFY_ON[row.state]?.(row) ?? row.state,
           kind === 'needs-trust' && row.host ? remoteAttachHint(ctx.config, { host: row.host, window: row.windowName }) : undefined].filter(Boolean).join(' · '),
         ...(row.cohort ? { cohort: row.cohort } : {}), ...(row.owner ? { owner: row.owner } : {}),
         ...(verdict ? { verdict } : {}), ...(reportAttempt ? { reportAttempt } : {}),
       });
     }
     const safe = entries.length ? secretRedactor([ctx.config, process.env, entries], new Set(Object.keys(states)))(entries) : entries;
-    await this.save(ctx, file, { states, pending: [...(previous?.pending ?? []), ...safe] });
+    await this.save(ctx, file, { states, pending: [...(previous?.pending ?? []), ...safe], ...(Object.keys(gone).length ? { gone } : {}) });
   }
 
   flush(ctx: Context): Promise<void> {
