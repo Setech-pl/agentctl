@@ -1396,7 +1396,7 @@
     ]
   },
   "HOSTPATH0343": {
-    "rev": "cbb9be154841996914ef2dbe7124dd6615fd22dd",
+    "rev": "v0.27.20",
     "outcome": "FAILS",
     "failed": 2,
     "passed": 0,
@@ -1418,7 +1418,7 @@
     ]
   },
   "HOSTTOOLS0343": {
-    "rev": "cbb9be154841996914ef2dbe7124dd6615fd22dd",
+    "rev": "v0.27.20",
     "outcome": "FAILS",
     "failed": 1,
     "passed": 0,
