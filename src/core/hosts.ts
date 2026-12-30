@@ -260,6 +260,26 @@ export interface HostCli {
   version?: string;
   /** Best effort, from the CLI's credentials file on the host: in / out / unknown (no check known for this CLI). */
   loggedIn: 'in' | 'out' | 'unknown';
+  /** HOSTTOOLS0343: the first stderr line of `<command> --version` when it failed (a launcher that cannot start). */
+  error?: string;
+}
+
+/**
+ * HOSTTOOLS0343 (WALL agentctl-932, 22.12): `node -v` and `npm -v` of the host, sampled with its capabilities. `problem`: a tool that is
+ * installed but cannot run (dyld "Library not loaded: libsimdjson.39.dylib" after `brew upgrade`): the host is degraded and holds every
+ * new start that needs a setup there. A tool that is not installed at all is listed in `missing` and degrades nothing.
+ */
+export interface HostToolchain { node?: string; npm?: string; missing?: string[]; problem?: string; /** When `npm -v` last ran (it is cached, see NPM_CHECK_TTL_MS). */ npmAt?: string }
+
+/**
+ * HOSTTOOLS0343: `node -v` (one native binary start) runs with every capability sample; `npm -v` (a whole node program) at most this
+ * often, and at once when node failed or changed, or the host is degraded, so the sample stays within its timeout on a loaded host.
+ */
+export const NPM_CHECK_TTL_MS = 5 * 60_000;
+
+/** Whether this sample runs `npm -v` (otherwise the last npm result is kept). */
+export function npmCheckDue(previous: HostToolchain | undefined, now: number): boolean {
+  return !previous?.npmAt || previous.problem !== undefined || now - Date.parse(previous.npmAt) >= NPM_CHECK_TTL_MS;
 }
 
 export interface HostRepo {
@@ -274,6 +294,8 @@ export interface HostRepo {
 export interface HostHealth {
   name: string;
   state: HostState;
+  /** HOSTPATH0343: the host's `$HOME` (absolute paths of an order inside another home do not exist here). */
+  home?: string;
   /** Wall time of the probe round trip (ssh connection establishment or reuse), when a connection happened. */
   latencyMs?: number;
   /** First stderr line when the state is not reachable. */
@@ -288,6 +310,7 @@ export interface HostHealth {
   diagnostics?: Record<string, string>;
   offlineSince?: string;
   tmux?: { present: boolean; version?: string };
+  toolchain?: HostToolchain;
   clis?: HostCli[];
   repos?: HostRepo[];
   capabilitiesAt?: string;
@@ -340,15 +363,35 @@ export function readHostsCache(env: NodeJS.ProcessEnv = process.env, now: number
   }
 }
 
-export async function writeHostsCache(runner: Runner, hosts: HostHealth[], env: NodeJS.ProcessEnv = process.env): Promise<void> {
+/** HOSTTOOLS0343: a change of a host's tools between two capability samples, said once (`changeId`). */
+export interface HostToolChange { host: string; text: string; changeId: string }
+
+/** HOSTTOOLS0343: what changed from the cached sample to a new one: a CLI that was present and is gone, a toolchain that broke or recovered. */
+export function hostToolChanges(previous: HostHealth | undefined, next: HostHealth): HostToolChange[] {
+  if (!previous || !next.capabilitiesAt || next.capabilitiesStale || next.capabilitiesAt === previous.capabilitiesAt) return [];
+  const changes: HostToolChange[] = [];
+  for (const cli of next.clis ?? []) {
+    if (cli.present || !previous.clis?.some(before => before.id === cli.id && before.present)) continue;
+    changes.push({ host: next.name, changeId: `${next.name}:cli:${cli.id}:${next.capabilitiesAt}`, text: `[${next.name}] ${cli.command}: CLI zniknął (był, teraz brak)${cli.error ? ` – ${cli.error}` : ''}` });
+  }
+  const before = previous.toolchain?.problem, after = next.toolchain?.problem;
+  if (after && after !== before) changes.push({ host: next.name, changeId: `${next.name}:toolchain:${next.capabilitiesAt}`, text: `[${next.name}] host zdegradowany: ${after}; nowe starty z setupem na tym hoście wstrzymane` });
+  else if (before && !after && next.toolchain) changes.push({ host: next.name, changeId: `${next.name}:toolchain-ok:${next.capabilitiesAt}`, text: `[${next.name}] node/npm znowu działają (${[next.toolchain.node && `node ${next.toolchain.node}`, next.toolchain.npm && `npm ${next.toolchain.npm}`].filter(Boolean).join(', ') || 'ok'}); starty z setupem wznowione` });
+  return changes;
+}
+
+/** Writes the cache; returns the tool changes against the previous sample of each host (HOSTTOOLS0343: the caller records them once). */
+export async function writeHostsCache(runner: Runner, hosts: HostHealth[], env: NodeJS.ProcessEnv = process.env): Promise<HostToolChange[]> {
   await runner.mkdir(path.dirname(hostsCachePath(env)));
   const previous = readHostsCache(env, runner.now());
+  const changes = hosts.flatMap(host => hostToolChanges(previous?.hosts.find(item => item.name === host.name), host));
   for (const host of hosts) {
     if (host.state === 'reachable') continue;
     const last = previous?.hosts.find(item => item.name === host.name);
     host.offlineSince = last?.state !== 'reachable' ? last?.offlineSince ?? last?.probedAt ?? host.probedAt : host.probedAt;
   }
   await runner.writeFile(hostsCachePath(env), JSON.stringify({ writtenAt: new Date().toISOString(), hosts }, null, 2));
+  return changes;
 }
 
 /** Compact per-host summary for the board header. */

@@ -3,8 +3,10 @@ import { activeProviders } from './providers/registry.ts';
 import { collectMachine } from './machine.ts';
 import type { GlobalConfig } from './config.ts';
 import { providerCommand } from './providers/registry.ts';
-import type { HostConfig, HostHealth, HostCli, HostRepo } from './hosts.ts';
-import { formatGb, hostCapabilitiesFresh, hostCapabilitiesStale, hostsCachePath, reachabilityAfterPing, readHostsCache } from './hosts.ts';
+import type { HostConfig, HostHealth, HostCli, HostRepo, HostToolchain } from './hosts.ts';
+import { formatGb, npmCheckDue, hostCapabilitiesFresh, hostCapabilitiesStale, hostsCachePath, reachabilityAfterPing, readHostsCache, writeHostsCache } from './hosts.ts';
+import { recordJournalOnce } from './journal.ts';
+import type { Context } from './context.ts';
 import { pingHost, probeTimedOut, runOnHost, SSH_COMMAND_TIMEOUT_MS } from './host-ssh.ts';
 import type { Runner } from './runner.ts';
 
@@ -33,7 +35,9 @@ function hostPath(value: string): string {
 }
 
 /** One remote shell script; sections are tagged so the parser below stays trivial. */
-export function healthScript(host: HostConfig, config: Pick<GlobalConfig, 'providersConfig'>, doctor = false): string {
+/** `toolchain`: the last toolchain of the host (HOSTTOOLS0343: npm runs when due, or when node fails or reports another version). */
+export function healthScript(host: HostConfig, config: Pick<GlobalConfig, 'providersConfig'>, doctor = false, toolchain?: { npmDue: boolean; node?: string }): string {
+  const first = `"$(printf '%s\\n' "$o" | grep -v '^[[:space:]]*$' | head -n 1 | tr -d '\\r')"`;
   const lines: string[] = [
     ...Object.entries(host.env ?? {}).map(([key, value]) => `export ${key}=${shQuote(value)}`),
     'echo ==df==',
@@ -46,6 +50,12 @@ export function healthScript(host: HostConfig, config: Pick<GlobalConfig, 'provi
     'gpu=$(command -v nvidia-smi.exe || command -v nvidia-smi); if [ -n "$gpu" ]; then "$gpu" --query-gpu=name,memory.total,memory.used,utilization.gpu --format=csv,noheader | head -1; else echo none; fi',
     'echo ==tmux==',
     'command -v tmux >/dev/null 2>&1 && tmux -V || echo none',
+    'echo ==home==',
+    'printf \'%s\\n\' "$HOME"',
+    // HOSTTOOLS0343: node and npm as a setup runs them; exit code and the first output line (a dyld error when the binary cannot load).
+    'echo ==toolchain==',
+    `o=$(node -v 2>&1); c=$?; l=${first}; printf 'node %s %s\\n' "$c" "$l"`,
+    `if [ ${toolchain?.npmDue === false ? 0 : 1} = 1 ] || [ "$c" -ne 0 ] || [ "$l" != ${shQuote(toolchain?.node ?? '')} ]; then o=$(npm -v 2>&1); c=$?; printf 'npm %s %s\\n' "$c" ${first}; fi`,
   ];
   if (host.availability?.processes.length) {
     lines.push('echo ==processes==');
@@ -67,13 +77,16 @@ export function healthScript(host: HostConfig, config: Pick<GlobalConfig, 'provi
     const command = providerCommand(config, id);
     lines.push(`echo ==cli== ${id} ${command}`);
     lines.push(`command -v ${shQuote(command)} 2>/dev/null || echo none`);
-    lines.push(`version=$(${shQuote(command)} --version 2>/dev/null | head -n 1); printf '%s\\n' "$version"`);
+    lines.push(`version=$(${shQuote(command)} --version 2>/dev/null); vc=$?; printf '%s\\n' "$version" | head -n 1`);
     lines.push(`echo ==auth== ${id}`);
     const authFile = AUTH_FILE[id];
     if (id === 'codex') lines.push(`if ${shQuote(command)} login status >/dev/null 2>&1; then echo in; elif [ -f "$HOME/.codex/auth.json" ] || [ -f "\${CODEX_HOME:-$HOME/.codex}/auth.json" ]; then echo unknown; else echo out; fi`);
     else if (id === 'claude') lines.push(`auth=$(${shQuote(command)} auth status --json 2>/dev/null); if printf '%s' "$auth" | grep -Eq '"loggedIn"[[:space:]]*:[[:space:]]*true'; then echo in; elif [ -f "$HOME/.claude/.credentials.json" ] || [ -f "\${CLAUDE_CONFIG_DIR:-$HOME/.claude}/.credentials.json" ]; then echo in; else echo out; fi`);
     else if (id === 'kimi') lines.push('test -s "\${KIMI_CODE_HOME:-$HOME/.kimi-code}/config.toml" && echo in || echo unknown');
     else lines.push(authFile ? `[ -f "${authFile}" ] && echo in || echo out` : 'echo unknown');
+    // HOSTTOOLS0343: an installed launcher whose --version fails cannot start; its first stderr line says why.
+    lines.push(`echo ==clierr== ${id}`);
+    lines.push(`if [ "$vc" -ne 0 ] && command -v ${shQuote(command)} >/dev/null 2>&1; then printf '%s %s\\n' "$vc" "$(${shQuote(command)} --version 2>&1 >/dev/null | grep -v '^[[:space:]]*$' | head -n 1 | tr -d '\\r')"; else echo 0; fi`);
   }
   for (const [name, dir] of Object.entries(host.repos)) {
     lines.push(`echo ==repo== ${name}`);
@@ -83,17 +96,36 @@ export function healthScript(host: HostConfig, config: Pick<GlobalConfig, 'provi
   return lines.join('\n');
 }
 
+/** HOSTTOOLS0343: `node -v` / `npm -v` results into the sample: exit 127 (not installed) is `missing`, any other failure the `problem`. */
+export function toolchainOf(results: readonly { tool: string; code: number; text: string }[], previous?: HostToolchain, at?: string): HostToolchain {
+  const toolchain: HostToolchain = {};
+  // npm not run this time: its last result stands (a failed npm makes the host degraded, and then npm runs every sample).
+  if (!results.some(r => r.tool === 'npm') && previous) {
+    if (previous.npm) toolchain.npm = previous.npm;
+    if (previous.missing?.includes('npm')) toolchain.missing = ['npm'];
+    if (previous.npmAt) toolchain.npmAt = previous.npmAt;
+  } else if (at) toolchain.npmAt = at;
+  for (const { tool, code, text } of results) {
+    const line = text.split(/\r?\n/).map(l => l.trim()).find(Boolean) ?? '';
+    if (code === 0) (toolchain as Record<string, string>)[tool] = /v?\d+(?:\.\d+)+/.exec(line)?.[0] ?? line;
+    else if (code === 127 || /(?:not found|ENOENT)/.test(line)) (toolchain.missing ??= []).push(tool);
+    else toolchain.problem ??= `${tool} -v (exit ${code}): ${line || 'no output'}`;
+  }
+  return toolchain;
+}
+
 function parseMiB(text: string): number {
   return Number(/(\d+)/.exec(text)?.[1] ?? 0) || 0;
 }
 
 /** The tagged script output back into fields; missing or malformed sections just stay undefined. `repoPaths` is the ordered remote path of each repos section. */
-export function parseHealthOutput(name: string, stdout: string, latencyMs: number | undefined, probedAt: string, repoPaths: string[] = []): Omit<HostHealth, 'state' | 'detail'> {
+export function parseHealthOutput(name: string, stdout: string, latencyMs: number | undefined, probedAt: string, repoPaths: string[] = [], previousToolchain?: HostToolchain): Omit<HostHealth, 'state' | 'detail'> {
   const health: Omit<HostHealth, 'state' | 'detail'> = { name, probedAt };
   if (latencyMs !== undefined) health.latencyMs = latencyMs;
   const lines = stdout.split('\n');
   let i = 0;
   const clis: HostCli[] = [];
+  const cliErrors = new Map<string, string>();
   const repos: HostRepo[] = [];
   while (i < lines.length) {
     const line = (lines[i] as string).trimEnd();
@@ -113,6 +145,19 @@ export function parseHealthOutput(name: string, stdout: string, latencyMs: numbe
     } else if (tag === '==processes==') {
       const row = (lines[i++] ?? '').trim();
       if (row !== 'unavailable') health.processes = row.split(/\s+/).filter(Boolean);
+    } else if (tag === '==toolchain==') {
+      const results: { tool: string; code: number; text: string }[] = [];
+      for (let m = /^(node|npm) (\d+) ?(.*)$/.exec((lines[i] ?? '').trim()); m; m = /^(node|npm) (\d+) ?(.*)$/.exec((lines[i] ?? '').trim())) {
+        results.push({ tool: m[1]!, code: Number(m[2]), text: m[3]! });
+        i++;
+      }
+      if (results.length) health.toolchain = toolchainOf(results, previousToolchain, probedAt);
+    } else if (tag === '==clierr==') {
+      const m = /^(\d+) ?(.*)$/.exec((lines[i] ?? '').trim());
+      if (m) { i++; if (m[1] !== '0') cliErrors.set(rest[0] ?? '', `${m[2] || 'no output'} (exit ${m[1]})`); }
+    } else if (tag === '==home==') {
+      const home = (lines[i] ?? '').trim();
+      if (home.startsWith('/')) { health.home = home; i++; }
     } else if (tag === '==doctor==') {
       (health.diagnostics ??= {})[rest[0]!] = (lines[i++] ?? '').trim();
     } else if (tag === '==gpu==') {
@@ -153,6 +198,8 @@ export function parseHealthOutput(name: string, stdout: string, latencyMs: numbe
       repos.push({ name: repoName, path: repoPaths[repos.length] ?? '', present: head !== 'missing' && head !== '', ...(head !== 'missing' && /^[0-9a-f]{7,40}$/i.test(head) ? { head } : {}), ...(remote !== 'noremote' && remote !== '' ? { remoteUrl: remote } : {}) });
     }
   }
+  // HOSTTOOLS0343: a launcher that is on PATH but cannot start is not a usable CLI.
+  for (const cli of clis) if (cliErrors.has(cli.id)) Object.assign(cli, { present: false, error: cliErrors.get(cli.id) });
   if (clis.length > 0) health.clis = clis;
   if (repos.length > 0) health.repos = repos;
   return health;
@@ -188,9 +235,10 @@ export async function probeHost(runner: Runner, name: string, host: HostConfig, 
     if (!opts.doctor && previous?.capabilitiesAt && !previous.capabilitiesStale && hostCapabilitiesFresh(previous, runner.now())) {
       health = { ...previous, ...sample, detail: undefined, offlineSince: undefined };
     } else {
-      const run = await runOnHost(runner, name, host, healthScript(host, config, opts.doctor), opts.timeoutMs ?? SSH_COMMAND_TIMEOUT_MS, opts.env, { readOnly: true });
+      const tools = { npmDue: npmCheckDue(previous?.toolchain, runner.now()), node: previous?.toolchain?.node };
+      const run = await runOnHost(runner, name, host, healthScript(host, config, opts.doctor, tools), opts.timeoutMs ?? SSH_COMMAND_TIMEOUT_MS, opts.env, { readOnly: true });
       if (run.state === 'reachable' && run.code === 0) {
-        const parsed = parseHealthOutput(name, run.stdout, sample.latencyMs, probedAt, Object.values(host.repos));
+        const parsed = parseHealthOutput(name, run.stdout, sample.latencyMs, probedAt, Object.values(host.repos), previous?.toolchain);
         if (parsed.disk) parsed.disk.workDir = host.workDir;
         health = { ...sample, ...parsed, capabilitiesAt: new Date(runner.now()).toISOString() };
       } else {
@@ -213,7 +261,7 @@ export function renderHostsHealth(health: HostHealth[]): string[] {
   for (const host of health) {
     const latency = host.latencyMs !== undefined ? ` · ${host.latencyMs}ms` : '';
     const stale = hostCapabilitiesStale(host, Date.now()) ? ' · capabilities stale' : '';
-    lines.push(`${host.name}  ${host.state}${latency}${stale}${host.detail ? ` — ${host.detail}` : ''}`);
+    lines.push(`${host.name}  ${host.state}${latency}${stale}${host.toolchain?.problem ? ' · DEGRADED' : ''}${host.detail ? ` — ${host.detail}` : ''}`);
     if (host.state !== 'reachable') continue;
     const parts: string[] = [];
     if (host.load !== undefined) parts.push(`load1 ${host.load} · RAM free ${formatGb(host.memoryFreeKb ?? 0)}`);
@@ -223,11 +271,27 @@ export function renderHostsHealth(health: HostHealth[]): string[] {
     if (host.disk) parts.push(`disk free ${formatGb(host.disk.freeKb)} of ${formatGb(host.disk.totalKb)} in ${host.disk.workDir}`);
     if (parts.length > 0) lines.push(`  ${parts.join(' · ')}`);
     if (host.tmux) lines.push(`  tmux ${host.tmux.present ? (host.tmux.version ?? 'present') : 'missing'}`);
+    if (host.toolchain) lines.push(`  ${toolchainText(host.toolchain)}`);
     if (host.diagnostics) for (const [key, value] of Object.entries(host.diagnostics)) lines.push(`  ${key}: ${value}`);
-    if (host.clis) lines.push(`  ${host.clis.map((cli) => `${cli.command}${cli.present ? ` ${cli.version ?? ''} (logged ${cli.loggedIn})` : ' (missing)'}`).join(' · ')}`);
+    if (host.clis) lines.push(`  ${host.clis.map((cli) => `${cli.command}${cli.present ? ` ${cli.version ?? ''} (logged ${cli.loggedIn})` : cli.error ? ` (cannot start: ${cli.error})` : ' (missing)'}`).join(' · ')}`);
     for (const repo of host.repos ?? []) lines.push(`  repo ${repo.name} ${repo.present ? `@ ${repo.path} · HEAD ${repo.head ?? 'n/d'} · origin ${repo.remoteUrl ?? 'n/d'}` : `missing at ${repo.path}`}`);
   }
   return lines;
+}
+
+/** `node v24.1.0 · npm 11.2.0`, and what is missing or broken. */
+export function toolchainText(toolchain: HostToolchain): string {
+  const parts = [`node ${toolchain.node ?? (toolchain.missing?.includes('node') ? 'missing' : 'n/d')}`, `npm ${toolchain.npm ?? (toolchain.missing?.includes('npm') ? 'missing' : 'n/d')}`];
+  return `${parts.join(' · ')}${toolchain.problem ? ` — DEGRADED: ${toolchain.problem}; new starts that need a setup here are held` : ''}`;
+}
+
+/**
+ * HOSTTOOLS0343: write host samples and record, once each, a CLI that went from present to absent (with its launcher's stderr) and a
+ * toolchain that broke or recovered.
+ */
+export async function writeHostsHealth(ctx: Context, hosts: HostHealth[], env: NodeJS.ProcessEnv = process.env): Promise<void> {
+  const changes = await writeHostsCache(ctx.runner, hosts, env);
+  for (const change of changes) await recordJournalOnce(ctx, { kind: 'host-toolchain', text: change.text, changeId: change.changeId }).catch(() => undefined);
 }
 
 /** The board `H` view and the `--json` shape share the cached HostHealth records as they are. */
@@ -237,6 +301,7 @@ export function hostsViewLines(health: HostHealth[] | undefined, writtenAt: stri
   for (const host of health) {
     const bits: string[] = [host.state];
     if (hostCapabilitiesStale(host, Date.now())) bits.push('capabilities stale');
+    if (host.toolchain?.problem) bits.push(`DEGRADED: ${host.toolchain.problem}`);
     if (host.gpu) bits.push(`${host.gpu.name} ${host.gpu.usedMiB}/${host.gpu.totalMiB} MiB`);
     else if (host.gpu === null) bits.push('GPU n/d');
     if (host.disk) bits.push(`free ${formatGb(host.disk.freeKb)}/${formatGb(host.disk.totalKb)}`);
@@ -254,12 +319,12 @@ export async function probeLocalHost(runner: Runner, config: GlobalConfig): Prom
   const availability = config.localHost?.availability;
   const previous = readHostsCache(process.env, runner.now())?.hosts.find(h => h.name === 'local');
   const sample: HostHealth = {
-    name: 'local', state: 'reachable', probedAt: new Date(runner.now()).toISOString(), load: machine.loadAverage[0],
+    name: 'local', state: 'reachable', home: os.homedir(), probedAt: new Date(runner.now()).toISOString(), load: machine.loadAverage[0],
     cpus: machine.cpuCount, memoryFreeKb: os.freemem() / 1024,
   };
   if (previous?.capabilitiesAt && !previous.capabilitiesStale && hostCapabilitiesFresh(previous, runner.now())) return { ...previous, ...sample };
   const opts = { readOnly: true, timeoutMs: 3000 };
-  const [providers, processes, gpu] = await Promise.all([
+  const [providers, processes, gpu, tools] = await Promise.all([
     Promise.all(activeProviders(config).map(async (id): Promise<{ cli?: HostCli; timedOut: boolean }> => {
       const command = providerCommand(config, id);
       const version = await runner.exec(command, ['--version'], opts);
@@ -268,15 +333,28 @@ export async function probeLocalHost(runner: Runner, config: GlobalConfig): Prom
         : id === 'claude' && version.code === 0 ? await runner.exec(command, ['auth', 'status', '--json'], opts) : undefined;
       const timedOut = login !== undefined && probeTimedOut(login.stderr);
       const authenticated = login?.code === 0 && (id === 'codex' || /"loggedIn"\s*:\s*true/.test(login.stdout));
-      return { timedOut, cli: { id, command, present: version.code === 0, loggedIn: authenticated ? 'in' : login && !timedOut ? 'out' : 'unknown' } };
+      const error = version.code !== 0 && version.code !== 127 ? `${`${version.stderr}\n${version.stdout}`.split(/\r?\n/).map(l => l.trim()).find(Boolean) ?? 'no output'} (exit ${version.code})` : undefined;
+      return { timedOut, cli: { id, command, present: version.code === 0, loggedIn: authenticated ? 'in' : login && !timedOut ? 'out' : 'unknown', ...(error ? { error } : {}) } };
     })),
     availability?.processes.length ? runner.exec('ps', ['-Aco', 'comm='], opts) : undefined,
     availability?.gpuBusyPct !== undefined ? runner.exec('nvidia-smi', ['--query-gpu=name,memory.total,memory.used,utilization.gpu', '--format=csv,noheader'], opts) : undefined,
+    // HOSTTOOLS0343: the node and npm a setup on this machine would run (npm when due, or when node failed or changed).
+    (async () => {
+      const node = await runner.exec('node', ['-v'], opts);
+      const runs = [{ tool: 'node', run: node }];
+      const version = node.code === 0 ? toolchainOf([{ tool: 'node', code: 0, text: node.stdout }]).node : undefined;
+      if (node.code !== 0 || version !== previous?.toolchain?.node || npmCheckDue(previous?.toolchain, runner.now())) runs.push({ tool: 'npm', run: await runner.exec('npm', ['-v'], opts) });
+      return runs;
+    })(),
   ]);
   const stale = providers.some(provider => provider.timedOut) || [processes, gpu].some(run => run && probeTimedOut(run.stderr));
+  // A tool check that timed out says nothing about the tools: the last result stands, and the capability sample is not made stale.
+  const toolsKnown = !tools.some(({ run }) => probeTimedOut(run.stderr));
+  const toolchain = toolsKnown ? toolchainOf(tools.map(({ tool, run }) => ({ tool, code: run.code, text: run.code === 0 ? run.stdout : `${run.stderr}\n${run.stdout}` })), previous?.toolchain, sample.probedAt) : previous?.toolchain;
   if (stale && previous) return { ...previous, ...sample, capabilitiesStale: true };
   return {
     ...sample, clis: providers.flatMap(({ cli }) => cli ? [cli] : []),
+    ...(toolchain ? { toolchain } : {}),
     ...(stale ? { capabilitiesStale: true } : { capabilitiesAt: new Date(runner.now()).toISOString() }),
     ...(processes?.code === 0 ? { processes: processes.stdout.trim().split(/\r?\n/).map(line => line.trim()) } : {}),
     ...(gpu?.code === 0 ? { gpu: parseHealthOutput('local', `==gpu==\n${gpu.stdout}`, undefined, '').gpu } : {}),

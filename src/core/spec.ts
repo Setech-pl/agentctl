@@ -299,7 +299,10 @@ export function resolveSpec(raw: RawSpec, ctx: ResolveContext): ResolvedSpec {
   return resolveSpecIn(raw, ctx, false);
 }
 
-type PlacementSpec = Pick<ResolvedSpec, 'repos' | 'setupFromTask' | 'reuseWorktree' | 'reviewOfAll' | 'review' | 'reviewMode' | 'mergeBaseCheck'>;
+type PlacementSpec = Pick<ResolvedSpec, 'repos' | 'setupFromTask' | 'reuseWorktree' | 'reviewOfAll' | 'review' | 'reviewMode' | 'mergeBaseCheck'> & {
+  /** HOSTPATH0343: the report path the full resolution would give (the one a remote start rewrites in the prompt); undefined when it needs a worktree placeholder. */
+  report?: string;
+};
 
 /** Queue placement reads current worktree and affinity settings. Launch resolves and checks the full spec. */
 export function resolveSpecForPlacement(raw: RawSpec, ctx: ResolveContext): PlacementSpec {
@@ -616,8 +619,11 @@ function resolveSpecIn(raw: RawSpec, ctx: ResolveContext, placementOnly: boolean
   }
   p.throwIfAny(`${label(raw)} is invalid:`, 'Run "agentctl spec example" to see the format.');
 
-  if (placementOnly) return {
+  if (placementOnly) {
+    const template = specReport[0] ?? project?.report ?? config.report ?? '{cache}/{task}/{TASK}.md';
+    return {
     repos: reviewMode ? repos.map(({ path, worktree }) => ({ path, worktree })) : repos,
+    ...(/\{worktree/.test(template) ? {} : { report: pathOf(template) }),
     ...(setupFromTask && h.read_only !== true ? { setupFromTask } : {}),
     ...(typeof h.reuse_worktree === 'string' ? { reuseWorktree: h.reuse_worktree } : {}),
     ...(reviewOfList.length ? { reviewOfAll: reviewOfList } : {}),
@@ -625,6 +631,7 @@ function resolveSpecIn(raw: RawSpec, ctx: ResolveContext, placementOnly: boolean
     ...(reviewMode ? { reviewMode } : {}),
     ...(mergeBaseCheck ? { mergeBaseCheck } : {}),
   };
+  }
 
   const basicFill = fill;
   fill = (text: string, allowMissingClosed = false): string => basicFill(text.replace(/\{worktree:([^{}|]+)(?:\|((?:[^{}]|\{task:[^{}]+\})+))?\}/g, (_match, name: string, fallback: string | undefined) => {

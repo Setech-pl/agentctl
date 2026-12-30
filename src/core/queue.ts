@@ -4,6 +4,8 @@ import { speedHoldText } from './speed.ts';
 import { HostUnreachable } from './host-runner.ts';
 import { choosePlacement } from './placement.ts';
 import { baseRouteLines } from './base-reach.ts';
+import { hostPathWarnings } from './host-paths.ts';
+import { readHostsCache } from './hosts.ts';
 import { exclusivePerf } from './perf-spec.ts';
 import { perfExpired, perfScheduleHold } from './perf-queue.ts';
 import { refreshHostHealth, sampleHostsForStart } from './disk.ts';
@@ -327,7 +329,9 @@ export async function planQueueAdd(ctx: Context, raws: RawSpec[], opts: { agent?
   const specs = items.map((i) => i.spec);
   for (const spec of specs) if (!spec.host) spec.linkWarnings = [...(spec.linkWarnings ?? []), ...await linkBaseWarnings(ctx.runner, spec.links, spec.repos)];
   const rows = await queueDependencyRows(ctx, [...entries, ...specs]);
-  const warnings = [...await touchWarnings(ctx, specs, { cachedOnly: true }), ...specs.flatMap(s => reportPathWarnings(ctx.config, s).map(w => `${s.task}: ${w}`)), ...specs.flatMap(s => [...(s.linkWarnings ?? []), ...(s.warnings ?? []), ...missingLinkTargets(s.links, s.repos[0]?.worktree)].map(w => `${s.task}: ${w}`))];
+  const samples = new Map((readHostsCache(process.env, ctx.runner.now())?.hosts ?? []).map(sample => [sample.name, sample]));
+  const warnings = [...await touchWarnings(ctx, specs, { cachedOnly: true }), ...specs.flatMap(s => reportPathWarnings(ctx.config, s).map(w => `${s.task}: ${w}`)),
+    ...items.flatMap(item => hostPathWarnings(config, item.raw, item.spec, samples).map(w => `${item.spec.task}: ${w}`)), ...specs.flatMap(s => [...(s.linkWarnings ?? []), ...(s.warnings ?? []), ...missingLinkTargets(s.links, s.repos[0]?.worktree)].map(w => `${s.task}: ${w}`))];
   const capacity = config.capacity.snapshot && !ctx.runner.dryRun ? capacitySnapshot(await collectCapacity(ctx, { cachedOnly: true, ...(opts.diskBudgetMs === undefined ? {} : { diskBudgetMs: opts.diskBudgetMs }) }), specs.map((s) => s.agent)) : undefined;
   if (opts.replace) warnings.push(...specs.map(s => `${s.task}: replace in one watch step${readMcpRequests(config).filter(r => r.tool === 'queue_rm' && r.task === s.task && ['pending', 'applying'].includes(r.status)).map(r => `; oczekuje queue_rm (request ${r.id})`).join('')}`));
   return { items, warnings, ...(capacity ? { capacity } : {}), summary: [...describeQueueAdd(ctx, specs, entries, await liveWindows(ctx), rows), ...usageSummaryLines(config, specs, ctx.runner.now()), ...(capacity ? snapshotLines(capacity) : []), ...warnings.map((w) => `⚠ ${w}`)] };
@@ -1085,7 +1089,10 @@ function queuePlacement(config: GlobalConfig, entry: QueueEntry, live: Parameter
     const first = reserving.find(e => e.host === entry.host);
     if (first && first.task !== entry.task) return { hold: `[${entry.host}] czeka na perf ${first.task}` };
   }
-  const slots = entry.perf ? live : [...live, ...reserving.map(e => ({host: e.host, agent: e.agent, perf: true, counted: false}))];
+  // HOSTPATH0343: a perf entry inside its reservation window (perfWaitSince … perf.wait_max) holds its host for every other start, as
+  // `new` admits it (waitingPerfReservation), also while its own start is held; automatic placement no longer picks a host `new` refuses.
+  const waiting = entries.filter(e => e.perf && e.status === 'queued' && e.host && e.perfWaitSince && e.task !== entry.task && !perfExpired(config, e, now) && !reserving.includes(e));
+  const slots = entry.perf ? live : [...live, ...[...reserving, ...waiting].map(e => ({host: e.host, agent: e.agent, perf: true, counted: false}))];
   try { return choosePlacement(config, entry, slots, now, volumes); }
   catch { return { host: entry.host, reason: `[${entry.host ?? 'local'}] walidacja spec przy starcie` }; }
 }
