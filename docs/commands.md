@@ -100,6 +100,13 @@ Task IDs are case-insensitive and a unique prefix is enough for `attach`, `peek`
 | [`peek`](#agentctl-peek) | Print the last lines of the task window (without the agent footer), to read along without attaching. A collapsed Codex question is named with its text (from the session log or the captured expanded view). A start that failed names its saved last screen (start-failure-screen.txt), and shows it when the window is gone. |
 | [`gate`](#agentctl-gate) | Release gates of the repository an agent works in (npm run gate) as seen from $AGENTCTL_LIVE_CACHE. |
 | [`gate wait`](#agentctl-gate-wait) | Block until the gate running in $AGENTCTL_LIVE_CACHE ends, or the timeout passes, then print its result, the last lines of its newest step log and the exit code: one call (at most 10 minutes) instead of polling every few seconds. Exit code 0 PASS, 1 FAIL, 124 still running, 2 no gate result. With no gate running, the newest result in the cache answers. |
+| [`room`](#agentctl-room) | ROOM: a live conversation of you, Claude and ChatGPT (Codex). You write once; agentctl relays every message to both models through their CLIs (your subscriptions, no API keys), and they answer in turn. Without a subcommand: the rooms. |
+| [`room list`](#agentctl-room-list) | The rooms: state (idle or which model is working), messages, last activity and models. |
+| [`room new`](#agentctl-room-new) | Create a room. Defaults: Claude claude-opus-5-6 (falls back to the opus alias when the CLI rejects it), Codex gpt-6.3-astra effort high, 2 auto-rounds. |
+| [`room say`](#agentctl-room-say) | Write to the room and wait for the answers (printed as they come). A turn already running elsewhere (room serve) is interrupted and answers there; Ctrl+C stops the turn. |
+| [`room show`](#agentctl-room-show) | The transcript of a room, oldest first, and who is working now. |
+| [`room stop`](#agentctl-room-stop) | Stop the turn of a room: the model answering now is stopped and nobody answers until your next message. |
+| [`room serve`](#agentctl-room-serve) | The local page of the rooms (transcript, who is typing, input, Stop) on http://127.0.0.1:\<port>/, live over SSE. Bound to the loopback interface only; runs the turns of every room until Ctrl+C. |
 | [`mcp`](#agentctl-mcp) | Local MCP server on stdio: lets a chat (the Claude app, Claude Code, VS Code) read status, window previews and reports. "mcp install" registers it; writing is off until mcp.allow says otherwise. |
 | [`mcp serve`](#agentctl-mcp-serve) | Serve the tools on stdin/stdout (this is what the app or Claude Code starts). Nothing else is ever printed to stdout. |
 | [`mcp check`](#agentctl-mcp-check) | Look for MCP server processes ("agentctl … mcp", started by the Claude app) that run older code than the stable copy: after "agentctl-update" the app keeps the old process until it is quit (⌘Q) and opened again. Prints a warning; stops nothing. |
@@ -2059,6 +2066,150 @@ Examples:
 ```sh
 npm run gate -- quick > "$AGENTCTL_LIVE_CACHE/logs/gate-quick.log" 2>&1 &   # start the gate in the background
 agentctl gate wait --timeout 600   # one blocking call; exit 124: still running, call again
+```
+
+## agentctl room
+
+ROOM: a live conversation of you, Claude and ChatGPT (Codex). You write once; agentctl relays every message to both models through their CLIs (your subscriptions, no API keys), and they answer in turn. Without a subcommand: the rooms.
+
+Subcommands: `room list`, `room new`, `room say`, `room show`, `room stop`, `room serve`. Without a subcommand: `list`.
+
+```
+agentctl room [options] [command]
+```
+
+Examples:
+
+```sh
+agentctl room                             # the rooms, idle or who is answering
+```
+
+## agentctl room list
+
+The rooms: state (idle or which model is working), messages, last activity and models.
+
+```
+agentctl room list [options]
+```
+
+| Option | Meaning | Notes |
+|---|---|---|
+| `--json` | machine-readable output |  |
+
+Examples:
+
+```sh
+agentctl room list --json
+```
+
+## agentctl room new
+
+Create a room. Defaults: Claude claude-opus-5-6 (falls back to the opus alias when the CLI rejects it), Codex gpt-6.3-astra effort high, 2 auto-rounds.
+
+```
+agentctl room new [options] <name>
+```
+
+| Argument | Meaning |
+|---|---|
+| `<name>` | room name: lower-case letters, digits and hyphens |
+
+| Option | Meaning | Notes |
+|---|---|---|
+| `--claude-model <model>` | Claude model (default claude-opus-5-6) |  |
+| `--codex-model <model>` | Codex model (default gpt-6.3-astra) |  |
+| `--codex-effort <effort>` | Codex reasoning effort: minimal, low, medium, high (default), xhigh |  |
+| `--rounds <n>` | extra rounds the models may answer each other after your message, 0–5 (default 2) |  |
+| `--timeout <s>` | seconds one model answer may take, 5–3600 (default 600) |  |
+
+Examples:
+
+```sh
+agentctl room new design
+agentctl room new quick --codex-effort medium --rounds 1
+agentctl room new deep --claude-model opus --codex-model gpt-6.3-astra --timeout 900
+```
+
+## agentctl room say
+
+Write to the room and wait for the answers (printed as they come). A turn already running elsewhere (room serve) is interrupted and answers there; Ctrl+C stops the turn.
+
+```
+agentctl room say [options] <name> <text...>
+```
+
+| Argument | Meaning |
+|---|---|
+| `<name>` | room name |
+| `<text...>` | your message ("-" reads it from stdin) |
+
+Examples:
+
+```sh
+agentctl room say design "Should the cache key include the locale?"
+pbpaste | agentctl room say design -
+```
+
+## agentctl room show
+
+The transcript of a room, oldest first, and who is working now.
+
+```
+agentctl room show [options] <name>
+```
+
+| Argument | Meaning |
+|---|---|
+| `<name>` | room name |
+
+| Option | Meaning | Notes |
+|---|---|---|
+| `--last <n>` | only the last n entries |  |
+| `--json` | machine-readable: settings, status and entries |  |
+
+Examples:
+
+```sh
+agentctl room show design
+agentctl room show design --last 10 --json
+```
+
+## agentctl room stop
+
+Stop the turn of a room: the model answering now is stopped and nobody answers until your next message.
+
+```
+agentctl room stop [options] <name>
+```
+
+| Argument | Meaning |
+|---|---|
+| `<name>` | room name |
+
+Examples:
+
+```sh
+agentctl room stop design
+```
+
+## agentctl room serve
+
+The local page of the rooms (transcript, who is typing, input, Stop) on http://127.0.0.1:\<port>/, live over SSE. Bound to the loopback interface only; runs the turns of every room until Ctrl+C.
+
+```
+agentctl room serve [options]
+```
+
+| Option | Meaning | Notes |
+|---|---|---|
+| `--port <port>` | port (default 8737; 0 picks a free one) |  |
+| `--host <host>` | loopback address to bind: 127.0.0.1 (default), localhost or ::1; any other is refused |  |
+
+Examples:
+
+```sh
+agentctl room serve                       # http://127.0.0.1:8737/
+agentctl room serve --port 0             # any free port
 ```
 
 ## agentctl mcp

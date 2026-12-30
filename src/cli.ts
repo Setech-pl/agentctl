@@ -119,6 +119,7 @@ import type { Runner } from './core/runner.ts';
 import { resolveSendSpec, resolveSpec, splitSpecs } from './core/spec.ts';
 import type { RawSpec } from './core/spec.ts';
 import { GATE_WAIT_MAX_S, renderGateWait, waitForGates } from './core/gate-wait.ts';
+import { registerRoomCommands } from './room/cli.ts';
 import { AgentctlError, cohortKey, cohortNameProblem, errorMessage, formatLocalTime, resolvePath, safeCwd, shellQuote, windowName } from './core/util.ts';
 
 export interface CliDeps {
@@ -2066,6 +2067,9 @@ export async function main(argv: string[], deps: CliDeps = defaultDeps()): Promi
         exitCode = result.exitCode;
       }),
     );
+
+  // ROOM0345: the three-way conversation owner + Claude + ChatGPT (src/room).
+  registerRoomCommands(program, { line, stderr: deps.stderr, guarded, config: () => contextFor(false, { migrate: false, silent: true }).config, env: deps.env ?? process.env, readStdin: deps.readStdin });
 
   const mcp = program
     .command('mcp')

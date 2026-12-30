@@ -120,6 +120,8 @@ Arguments marked ? are optional. Provider fields below include enabled optional 
 | `wall_reply` | write | `as?`, `reply_to?`, `body?`, `subject?`, `kind?`, `refs?`, `to?`, `confirm?`, `preview_token?` | Reply on the WALL |
 | `wall_set_status` | write | `as?`, `id?`, `status?`, `note?`, `owner_confirmed?`, `confirm?`, `preview_token?` | Set the status of a WALL message |
 | `response_page` | read | `as?`, `response_id`, `response_offset` | Continue a bounded response |
+| `room_list` | read | `as?` | List the ROOMs |
+| `room_read` | read | `as?`, `name`, `after?`, `last?` | Read a ROOM |
 
 ### Permission groups
 

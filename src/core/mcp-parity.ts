@@ -16,8 +16,13 @@ export const CLI_MCP: Record<string, string[]> = {
   wall: ['wall_read'], 'wall channels': ['wall_read'], 'wall read': ['wall_read'], 'wall post': ['wall_post'], 'wall reply': ['wall_reply'], 'wall status': ['wall_set_status'],
   ctx: ['ctx_audit'], 'ctx audit': ['ctx_audit'],
   hosts: ['hosts'], 'hosts pause': ['hosts_pause'], 'hosts resume': ['hosts_resume'],
+  room: ['room_list'], 'room list': ['room_list'], 'room show': ['room_read'],
 };
 export const CLI_MCP_EXCEPTIONS: Record<string, string> = {
+  'room new': 'ROOM-1: the owner creates rooms from the terminal; MCP is read-only for rooms.',
+  'room say': 'ROOM-1: the owner speaks in a room from the terminal or the local page; no MCP writes yet (ROOM-2).',
+  'room stop': 'ROOM-1: the owner stops a turn from the terminal or the local page.',
+  'room serve': 'Long-running local web page on the loopback interface, started by the owner.',
   dataset: 'Local dataset command group; CLI only.',
   'hosts add': 'Owner terminal writes the SSH endpoint to the dispatcher configuration.',
   'hosts doctor': 'Owner terminal diagnoses SSH and prints machine setup commands.',

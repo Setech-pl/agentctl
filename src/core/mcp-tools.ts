@@ -126,6 +126,7 @@ import { AGENT_NAMES } from './config.ts';
 import { wallAge, findMessage, MAX_BODY_BYTES, MAX_NOTE_CHARS, MAX_REF_CHARS, MAX_REFS, MAX_SUBJECT_CHARS, OWNER_KINDS, planPost, planStatus, postMessage, readThread, readWall, renderRead, renderThread, setStatus, subscribedChannels, readableChannels, WALL_KINDS, WALL_STATUSES, wallIdentity } from './wall.ts';
 import type { PostInput, WallIdentity, WallKind, WallMessage, WallStatus } from './wall.ts';
 import { AgentctlError, cohortKey, errorMessage, formatLocalTime, isObject, plural, resolvePath, windowName } from './util.ts';
+import { ROOM_MCP_TOOLS } from '../room/mcp.ts';
 
 /*
  * The tools of `agentctl mcp`. This file is data and functions only: the MCP SDK front (src/mcp/server.ts) registers them.
@@ -3156,6 +3157,9 @@ for (const tool of MCP_TOOLS) {
     }, deps.budgetClock, budgetS * 1000);
   };
 }
+
+// ROOM0345: the read-only view of the ROOM conversations (src/room/mcp.ts).
+MCP_TOOLS.push(...ROOM_MCP_TOOLS);
 
 /** Identity is accepted uniformly. Tools that do not consume it keep it out of confirmation hashes. */
 for (const tool of MCP_TOOLS) {
